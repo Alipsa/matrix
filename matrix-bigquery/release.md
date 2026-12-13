@@ -11,8 +11,12 @@
 - Include JSON escaping, field delimiters and Base64 expansion in InsertAll size estimates.
 - Support `java.sql.Date` and boxed `Byte[]` values on both write paths; accept TIME strings with
   one through six fractional digits while keeping six-digit TIME output.
-- Always attempt to close the upload stream after JSON serialization or flush failures, preserving
-  the original error and suppressing cleanup errors.
+- Finalize the upload stream only after successful JSON serialization and flushing. Failed
+  resumable uploads are abandoned without finalizing partial data; local JSON cleanup discards
+  buffered bytes. The SDK has no upload-cancel API, so abandoned sessions expire server-side.
+- Reject null elements in boxed byte arrays with column and zero-based row context before writing.
+- Count unpaired UTF-16 surrogates conservatively in InsertAll request-size estimates.
+- Isolate release-script tests from the machine's SDKMAN setup and installed Java version.
 - Run `testIntegration.sh` before individual releases when gcloud is installed, and abort on
   integration failure. Running `./matrix-bigquery/release.sh` from the repository root is supported.
 - Built with Groovy 6.0.1. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.

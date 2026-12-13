@@ -455,6 +455,50 @@ class InsertAppendSemanticsTest {
     assertTrue(Bq.estimateInsertAllRowBytes([bytes: expected], 'id') >= output.size())
   }
 
+  @Test
+  void unpairedSurrogatesCannotBypassTheRequestLimit() {
+    String high = String.valueOf((char) 0xD800)
+    String low = String.valueOf((char) 0xDC00)
+    String pair = high + low
+    assertEquals(6, Bq.estimateInsertAllRowBytes([value: high], 'id') - Bq.estimateInsertAllRowBytes([value: ''], 'id'))
+    assertEquals(6, Bq.estimateInsertAllRowBytes([value: low], 'id') - Bq.estimateInsertAllRowBytes([value: ''], 'id'))
+    assertEquals(4, Bq.estimateInsertAllRowBytes([value: pair], 'id') - Bq.estimateInsertAllRowBytes([value: ''], 'id'))
+
+    InsertAllTestState state = new InsertAllTestState(tableId('events'))
+    Bq bq = new Bq(fakeBigQueryFor(state), 'matrix-project')
+    Matrix oversized = Matrix.builder().columnNames(['name'])
+        .rows([[high * 2_000_000]]).types([String]).matrixName('events').build()
+    BqException exception = withWriteApiDisabled {
+      assertThrows(BqException) { bq.insertRows(oversized, state.tableId, true) } as BqException
+    }
+    assertTrue(exception.message.contains('exceeding BigQuery'))
+    assertEquals(0, state.insertAllCalls)
+  }
+
+  @Test
+  void nullBoxedBytesHaveRowAndColumnContextBeforeEitherWritePathMutatesTables() {
+    Matrix invalid = Matrix.builder().columnNames(['payload']).types([Byte[]])
+        .rows([[[65, 66, 67] as Byte[]], [[65, null, 67] as Byte[]]])
+        .matrixName('events').build()
+    InsertAllTestState state = new InsertAllTestState(tableId('events'))
+    Bq bq = new Bq(fakeBigQueryFor(state), 'matrix-project')
+
+    BqException writeFailure = assertThrows(BqException) {
+      bq.insertRows(invalid, state.tableId, false)
+    }
+    BqException insertAllFailure = withWriteApiDisabled {
+      assertThrows(BqException) { bq.insertRows(invalid, state.tableId, false) } as BqException
+    }
+    [writeFailure, insertAllFailure].each { BqException failure ->
+      assertTrue(failure.message.contains("column 'payload'"))
+      assertTrue(failure.message.contains('row 1 (zero-based)'))
+      assertTrue(failure.message.contains('null elements'))
+    }
+    assertEquals(0, state.insertAllCalls)
+    assertEquals(0, state.deleteCalls)
+    assertEquals(0, state.createCalls)
+  }
+
   private static Matrix sampleMatrix() {
     Matrix.builder()
         .columnNames(['id', 'name'])

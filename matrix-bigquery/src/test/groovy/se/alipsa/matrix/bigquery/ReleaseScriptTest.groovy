@@ -36,6 +36,8 @@ class ReleaseScriptTest {
   private Map runRelease(int integrationExitCode) {
     assumeFalse(System.getProperty('os.name').startsWith('Windows'))
     Files.copy(Path.of('release.sh'), directory.resolve('release.sh'))
+    writeExecutable('java', '#!/usr/bin/env bash\nprintf \'%s\' "$HOME" > child-home\nprintf \'openjdk version "21.0.1"\\n\' >&2\n')
+    writeExecutable('jdk21', '#!/usr/bin/env bash\n:\n')
     writeExecutable('gcloud', '#!/usr/bin/env bash\nexit 0\n')
     writeExecutable('testIntegration.sh', "#!/usr/bin/env bash\ntouch integration-ran\nexit ${integrationExitCode}\n")
     writeExecutable('gradlew', '#!/usr/bin/env bash\ntouch publish-ran\nexit 0\n')
@@ -43,10 +45,14 @@ class ReleaseScriptTest {
     ProcessBuilder builder = new ProcessBuilder('bash', directory.resolve('release.sh').toString())
     String searchPath = "${directory}:${System.getenv('PATH')}"
     builder.environment().put('PATH', searchPath)
+    builder.environment().put('HOME', directory.toString())
     builder.redirectErrorStream(true)
     Process process = builder.start()
     String output = process.inputStream.getText('UTF-8')
-    [exitCode: process.waitFor(), output: output]
+    int exitCode = process.waitFor()
+    assertTrue(Files.exists(directory.resolve('child-home')), 'The stub Java command must run')
+    assertEquals(directory.toString(), Files.readString(directory.resolve('child-home')))
+    [exitCode: exitCode, output: output]
   }
 
   private void writeExecutable(String name, String content) {

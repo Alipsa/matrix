@@ -779,6 +779,7 @@ class Bq {
 
   @PackageScope
   JobStatistics.LoadStatistics insertViaWriteChannel(Matrix matrix, TableId tableId, boolean append, JobId jobId) throws BqException {
+    validateBinaryValues(matrix)
     int rowIdx = 0
     Object lastValue = null
     final BigDecimal tickPercent = 0.05
@@ -792,14 +793,14 @@ class Bq {
 
     TableDataWriteChannel writer = bigQuery.writer(jobId, wcfg)
 
-    OutputStream out = null
+    AbortableUploadStream out = null
     JsonGenerator json = null
     try {
-      out = openWriterStream(writer)
+      out = new AbortableUploadStream(openWriterStream(writer))
       json = new JsonFactory().createGenerator(out, JsonEncoding.UTF8)
       json.disable(JsonGenerator.Feature.AUTO_CLOSE_TARGET)
     } catch (Exception e) {
-      closeOutputStream(out, e)
+      closeJsonGenerator(json, out, tableId, e)
       throw new BqException("Error opening BigQuery write channel for ${tableId}", e)
     }
 
@@ -809,6 +810,7 @@ class Bq {
     ProgressBar pb = createProgressBar("Inserting into ${tableId.dataset}.${tableId.table}", rowCount)
 
     Exception rowFailure = null
+    boolean allRowsWritten = false
     try {
       for (Row row : matrix.rows()) {
         rowIdx++
@@ -821,9 +823,13 @@ class Bq {
       if (pb != null) {
         pb.stepTo(rowIdx)
       }
+      allRowsWritten = true
     } catch (Exception e) {
       rowFailure = e
     } finally {
+      if (!allRowsWritten) {
+        out.abort()
+      }
       pb?.close()
       closeJsonGenerator(json, out, tableId, rowFailure)
     }
@@ -949,30 +955,26 @@ class Bq {
     Channels.newOutputStream(writer)
   }
 
-  private static void closeOutputStream(OutputStream out, Throwable primaryException) {
-    if (out == null) {
-      return
-    }
-
-    try {
-      out.close()
-    } catch (Exception closeException) {
-      primaryException.addSuppressed(closeException)
-    }
-  }
-
-  private static void closeJsonGenerator(JsonGenerator json, OutputStream out, TableId tableId,
+  private static void closeJsonGenerator(JsonGenerator json, AbortableUploadStream out, TableId tableId,
                                          Throwable rowFailure) throws BqException {
     Throwable failure = rowFailure
+    if (failure != null) {
+      out?.abort()
+    }
     try {
       json?.close()
     } catch (Exception jsonException) {
       failure = recordFailure(failure, jsonException)
-    } finally {
+      out?.abort()
+    }
+    // Closing the channel commits the upload; only a completely serialized and flushed
+    // document may reach this point. Failed sessions are abandoned, never finalized.
+    if (failure == null) {
       try {
         out?.close()
       } catch (Exception closeException) {
-        failure = recordFailure(failure, closeException)
+        failure = closeException
+        out?.abort()
       }
     }
     if (rowFailure == null && failure != null) {
@@ -1077,6 +1079,7 @@ class Bq {
   private BqInsertResult insertViaInsertAll(Matrix matrix, TableId tableId, boolean append, Exception originalException,
                                             String operationSalt) throws BqException {
     try {
+      validateBinaryValues(matrix)
       prepareInsertAllTargetTable(tableId, append)
       validateInsertAllBatchConfiguration()
       submitInsertAllBatches(matrix, tableId, operationSalt)
@@ -1228,14 +1231,24 @@ class Bq {
 
   @SuppressWarnings('DuplicateNumberLiteral')
   private static int estimateJsonStringBytes(String value) {
-    int bytes = value.getBytes(StandardCharsets.UTF_8).length + 2
+    int bytes = 2
     for (int i = 0; i < value.length(); i++) {
-      int character = value.charAt(i) as int
-      // Allow six-byte escapes for controls, HTML-sensitive characters and JS separators.
-      if (character < 32 || character == 0x2028 || character == 0x2029 || '<>&=\''.indexOf(character) >= 0) {
-        bytes += character < 128 ? 5 : 3
+      char character = value.charAt(i)
+      if (Character.isSurrogate(character)) {
+        if (Character.isHighSurrogate(character) && i + 1 < value.length()
+            && Character.isLowSurrogate(value.charAt(i + 1))) {
+          bytes += 4
+          i++
+        } else {
+          // JSON encoders can escape an unpaired UTF-16 surrogate as six ASCII bytes.
+          bytes += 6
+        }
+      } else if (character < 32 || character == 0x2028 || character == 0x2029 || '<>&=\''.indexOf(character as int) >= 0) {
+        bytes += 6
       } else if (character == 34 || character == 92) {
-        bytes++
+        bytes += 2
+      } else {
+        bytes += character < 128 ? 1 : (character < 2048 ? 2 : 3)
       }
     }
     bytes
@@ -1283,12 +1296,33 @@ class Bq {
     }.join(NEWLINE)
   }
 
+  private static void validateBinaryValues(Matrix matrix) throws BqException {
+    matrix.columns().each { column ->
+      column.eachWithIndex { Object value, int rowIndex ->
+        if (value instanceof Byte[]) {
+          try {
+            validateBinaryValue(value)
+          } catch (BqException e) {
+            throw new BqException("Invalid Byte[] in column '${column.name}' at row ${rowIndex} (zero-based): ${e.message}", e)
+          }
+        }
+      }
+    }
+  }
+
+  private static void validateBinaryValue(Byte[] value) throws BqException {
+    if (value.any { it == null }) {
+      throw new BqException('Byte[] values cannot contain null elements')
+    }
+  }
+
   @PackageScope
   static Object normalizeValue(Object value) {
     if (needsConversion(value)) {
       return sanitizeString(convertObjectValue(value))
     }
     if (value instanceof Byte[]) {
+      validateBinaryValue(value)
       return value as byte[]
     }
     if (value == null || value instanceof Number || value instanceof Boolean || value instanceof byte[]) {

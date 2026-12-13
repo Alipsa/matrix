@@ -34,6 +34,18 @@ import java.time.LocalDate
 class GtableTest {
 
   @Test
+  void meltTreatsNullDropMissingAsFalse() {
+    Gtable table = Gtable.create(
+        StringColumn.create('id', ['a', 'b']),
+        DoubleColumn.create('amount', [1.0d, Double.NaN] as double[]))
+    def measured = [table.doubleColumn('amount')]
+
+    assertEquals(2, table.melt(['id'], measured, (Boolean) null).rowCount())
+    assertEquals(2, table.melt(['id'], measured, Boolean.FALSE).rowCount())
+    assertEquals(1, table.melt(['id'], measured, Boolean.TRUE).rowCount())
+  }
+
+  @Test
   void testProgrammaticCreation() {
     def empData = [
         emp_id: 1..5,

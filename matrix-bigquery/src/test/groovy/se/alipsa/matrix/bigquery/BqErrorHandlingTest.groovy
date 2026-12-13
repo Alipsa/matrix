@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows
 import static org.junit.jupiter.api.Assertions.assertTrue
 import static org.mockito.Mockito.doThrow
 import static org.mockito.Mockito.mock
+import static org.mockito.Mockito.never
 import static org.mockito.Mockito.verify
 import static org.mockito.Mockito.when
 
@@ -40,12 +41,10 @@ import se.alipsa.matrix.core.Matrix
 class BqErrorHandlingTest {
 
   @Test
-  void flushFailureStillClosesTheStreamAndKeepsBothFailures() {
+  void flushFailureAbandonsUploadWithoutFinalizingIt() {
     OutputStream output = mock(OutputStream)
     IOException flushFailure = new IOException('flush failed')
-    IOException closeFailure = new IOException('close failed')
     doThrow(flushFailure).when(output).flush()
-    doThrow(closeFailure).when(output).close()
     LoadFailureClient bq = new LoadFailureClient(fakeBigQueryForWriter(), 'matrix-project',
         new BqException('must not wait for a failed upload'), output)
 
@@ -53,9 +52,46 @@ class BqErrorHandlingTest {
       bq.insertViaWriteChannel(sampleMatrix(), Bq.tableId('matrix-project', 'analytics', 'events'), false)
     }
 
-    verify(output).close()
+    verify(output, never()).close()
     assertSame(flushFailure, exception.cause)
-    assertTrue(exception.cause.suppressed.contains(closeFailure))
+  }
+
+  @Test
+  void rowFailureAfterPartialUploadNeverFinalizesEitherWriteDisposition() {
+    [false, true].each { boolean append ->
+      [false, true].each { boolean fatal ->
+        PendingUploadStream output = new PendingUploadStream()
+        LoadFailureClient bq = new LoadFailureClient(fakeBigQueryForWriter(), 'matrix-project',
+            new BqException('must not wait for a failed upload'), output)
+        Matrix matrix = Matrix.builder().columnNames(['value']).types([Object])
+            .rows([['valid' * 10_000], [new FailingValue(fatal)]]).matrixName('events').build()
+        Class<? extends Throwable> expectedType = fatal ? AssertionError : BqException
+
+        Throwable exception = assertThrows(expectedType) {
+          bq.insertViaWriteChannel(matrix, Bq.tableId('matrix-project', 'analytics', 'events'), append)
+        }
+
+        assertTrue(output.size() > 0, 'Non-final chunks were uploaded before the failure')
+        assertFalse(output.finalized, 'Failure must not finalize partial data')
+        assertEquals('scalar conversion failed', fatal ? exception.message : exception.cause.message)
+      }
+    }
+  }
+
+  @Test
+  void successfulSerializationFinalizesTheCompleteUpload() {
+    PendingUploadStream output = new PendingUploadStream()
+    BqException sentinel = new BqException('waiting reached after finalization')
+    LoadFailureClient bq = new LoadFailureClient(fakeBigQueryForWriter(), 'matrix-project', sentinel, output)
+
+    BqException exception = assertThrows(BqException) {
+      bq.insertViaWriteChannel(sampleMatrix(), Bq.tableId('matrix-project', 'analytics', 'events'), false)
+    }
+
+    assertSame(sentinel, exception)
+    assertTrue(output.finalized)
+    assertTrue(output.toString('UTF-8').contains('Alice'))
+    assertTrue(output.toString('UTF-8').contains('Bob'))
   }
 
   @Test
@@ -269,6 +305,31 @@ class BqErrorHandlingTest {
         getOptions: { -> options },
         query     : { Object ignored, Object... ignoredOptions -> throw new InterruptedException('test interruption') }
     ] as BigQuery
+  }
+
+  private static final class PendingUploadStream extends ByteArrayOutputStream {
+    boolean finalized
+
+    @Override
+    void close() {
+      finalized = true
+    }
+  }
+
+  private static final class FailingValue {
+    private final boolean fatal
+
+    FailingValue(boolean fatal) {
+      this.fatal = fatal
+    }
+
+    @Override
+    String toString() {
+      if (fatal) {
+        throw new AssertionError('scalar conversion failed')
+      }
+      throw new IllegalArgumentException('scalar conversion failed')
+    }
   }
 
   @SuppressWarnings('ClassName')
