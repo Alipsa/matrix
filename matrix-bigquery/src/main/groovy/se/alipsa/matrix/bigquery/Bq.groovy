@@ -640,9 +640,10 @@ class Bq {
   /**
    * Inserts a Matrix and returns a result for either supported write mechanism.
    *
-   * <p>On a write-channel connection failure, this method waits up to ten seconds for the
-   * known load job to appear before it permits an InsertAll fallback. If a job appears, its
-   * outcome is returned or reported; it is never submitted again through InsertAll.</p>
+   * <p>A connection failure before upload finalization falls back to InsertAll immediately.
+   * For failures during or after finalization, this method waits up to ten seconds for the
+   * known load job to appear before permitting a fallback. If a job appears, its outcome is
+   * returned or reported; it is never submitted again through InsertAll.</p>
    *
    * @param matrix rows to insert
    * @param tableId target table
@@ -666,6 +667,10 @@ class Bq {
       return new BqInsertResult(matrix.rowCount(), stats.outputRows, BqInsertResult.WriteMechanism.WRITE_CHANNEL, jobId, stats)
     } catch (Exception e) {
       if (isConnectionError(e)) {
+        if (e instanceof UploadAbandonedException) {
+          log.debug('Upload abandoned before finalization; falling back to InsertAll without load-job lookup')
+          return insertViaInsertAll(matrix, tableId, append, e, operationSalt)
+        }
         try {
           Job existingJob = findCreatedLoadJob(jobId, tableId)
           if (existingJob != null) {
@@ -791,17 +796,17 @@ class Bq {
         .setWriteDisposition(writeDisposition)
         .build()
 
-    TableDataWriteChannel writer = bigQuery.writer(jobId, wcfg)
-
+    TableDataWriteChannel writer
     AbortableUploadStream out = null
     JsonGenerator json = null
     try {
+      writer = bigQuery.writer(jobId, wcfg)
       out = new AbortableUploadStream(openWriterStream(writer))
       json = new JsonFactory().createGenerator(out, JsonEncoding.UTF8)
       json.disable(JsonGenerator.Feature.AUTO_CLOSE_TARGET)
     } catch (Exception e) {
       closeJsonGenerator(json, out, tableId, e)
-      throw new BqException("Error opening BigQuery write channel for ${tableId}", e)
+      throw new UploadAbandonedException("Error opening BigQuery write channel for ${tableId}", e)
     }
 
     List<String> columnNames = matrix.columnNames()
@@ -835,7 +840,7 @@ class Bq {
     }
 
     if (rowFailure != null) {
-      throw new BqException("Error writing value '${lastValue}' (type=${lastValue?.class?.name}) on row ${rowIdx}", rowFailure)
+      throw new UploadAbandonedException("Error writing value '${lastValue}' (type=${lastValue?.class?.name}) on row ${rowIdx}", rowFailure)
     }
 
     return waitForLoadJobAndGetStats(writer, tableId)
@@ -958,6 +963,7 @@ class Bq {
   private static void closeJsonGenerator(JsonGenerator json, AbortableUploadStream out, TableId tableId,
                                          Throwable rowFailure) throws BqException {
     Throwable failure = rowFailure
+    boolean finalizationAttempted = false
     if (failure != null) {
       out?.abort()
     }
@@ -971,6 +977,7 @@ class Bq {
     // document may reach this point. Failed sessions are abandoned, never finalized.
     if (failure == null) {
       try {
+        finalizationAttempted = true
         out?.close()
       } catch (Exception closeException) {
         failure = closeException
@@ -978,7 +985,11 @@ class Bq {
       }
     }
     if (rowFailure == null && failure != null) {
-      throw new BqException("Error closing BigQuery write channel for ${tableId}", failure)
+      String message = "Error closing BigQuery write channel for ${tableId}"
+      if (!finalizationAttempted) {
+        throw new UploadAbandonedException(message, failure)
+      }
+      throw new BqException(message, failure)
     }
   }
 

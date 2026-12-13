@@ -8,6 +8,12 @@ import static org.junit.jupiter.api.Assertions.assertNotNull
 import static org.junit.jupiter.api.Assertions.assertSame
 import static org.junit.jupiter.api.Assertions.assertThrows
 import static org.junit.jupiter.api.Assertions.assertTrue
+import static org.mockito.Mockito.any
+import static org.mockito.Mockito.anyInt
+import static org.mockito.Mockito.doThrow
+import static org.mockito.Mockito.mock
+import static org.mockito.Mockito.never
+import static org.mockito.Mockito.verify
 
 import groovy.transform.CompileDynamic
 import groovy.transform.CompileStatic
@@ -36,9 +42,11 @@ import com.google.cloud.bigquery.Schema
 import com.google.cloud.bigquery.StandardSQLTypeName
 import com.google.cloud.bigquery.StandardTableDefinition
 import com.google.cloud.bigquery.Table
+import com.google.cloud.bigquery.TableDataWriteChannel
 import com.google.cloud.bigquery.TableDefinition
 import com.google.cloud.bigquery.TableId
 import com.google.cloud.bigquery.TableInfo
+import com.google.cloud.bigquery.WriteChannelConfiguration
 import org.junit.jupiter.api.Test
 
 import se.alipsa.matrix.core.Matrix
@@ -499,6 +507,66 @@ class InsertAppendSemanticsTest {
     assertEquals(0, state.createCalls)
   }
 
+  @Test
+  void abandonedChunkAndFlushFailuresSkipLoadJobLookups() {
+    ['write', 'flush'].each { String stage ->
+      [new ConnectException('chunk unavailable'), new IOException('Connection refused')].each { IOException failure ->
+        InsertAllTestState state = new InsertAllTestState(tableId('events'))
+        OutputStream output = mock(OutputStream)
+        if (stage == 'write') {
+          doThrow(failure).when(output).write(any(byte[].class), anyInt(), anyInt())
+        } else {
+          doThrow(failure).when(output).flush()
+        }
+        UploadFailureClient bq = new UploadFailureClient(fakeBigQueryFor(state), output)
+        Matrix matrix = Matrix.builder().columnNames(['name']).types([String])
+            .rows([['value' * 10_000]]).matrixName('events').build()
+
+        BqInsertResult result = bq.insertRows(matrix, state.tableId, true)
+
+        assertEquals(BqInsertResult.WriteMechanism.INSERT_ALL, result.writeMechanism)
+        assertEquals(0, state.getJobCalls)
+        assertEquals(1, state.insertAllCalls)
+        verify(output, never()).close()
+      }
+    }
+  }
+
+  @Test
+  void connectionFailureOpeningTheUploadSkipsLoadJobLookups() {
+    InsertAllTestState state = new InsertAllTestState(tableId('events'))
+    state.writerFailure = new ConnectException('open unavailable')
+    UploadFailureClient bq = new UploadFailureClient(fakeBigQueryFor(state), mock(OutputStream))
+
+    BqInsertResult result = bq.insertRows(sampleMatrix(), state.tableId, true)
+
+    assertEquals(BqInsertResult.WriteMechanism.INSERT_ALL, result.writeMechanism)
+    assertEquals(0, state.getJobCalls)
+    assertEquals(1, state.insertAllCalls)
+  }
+
+  @Test
+  void finalizationAndJobWaitConnectionFailuresStillLookUpJobs() {
+    ['close', 'wait'].each { String stage ->
+      InsertAllTestState state = new InsertAllTestState(tableId('events'))
+      BigQuery fakeBigQuery = fakeBigQueryFor(state)
+      state.jobLookups.addAll([null, jobFrom(fakeBigQuery)])
+      OutputStream output = mock(OutputStream)
+      if (stage == 'close') {
+        doThrow(new ConnectException('close unavailable')).when(output).close()
+      }
+      UploadFailureClient bq = new UploadFailureClient(fakeBigQuery, output)
+
+      BqInsertResult result = bq.insertRows(sampleMatrix(), state.tableId, true)
+
+      assertEquals(BqInsertResult.WriteMechanism.WRITE_CHANNEL, result.writeMechanism)
+      assertEquals(2, state.getJobCalls)
+      assertEquals(1, bq.waitCalls)
+      assertEquals(0, state.insertAllCalls)
+      verify(output).close()
+    }
+  }
+
   private static Matrix sampleMatrix() {
     Matrix.builder()
         .columnNames(['id', 'name'])
@@ -542,6 +610,34 @@ class InsertAppendSemanticsTest {
       } else {
         System.setProperty('bigquery.enable_write_api', previous)
       }
+    }
+  }
+
+  private static final class UploadFailureClient extends Bq {
+    private final OutputStream output
+    int waitCalls
+
+    UploadFailureClient(BigQuery bigQuery, OutputStream output) {
+      super(bigQuery, 'matrix-project')
+      this.output = output
+      jobLookupGraceAttempts = 2
+      jobLookupGraceIntervalMs = 0L
+    }
+
+    @Override
+    OutputStream openWriterStream(TableDataWriteChannel writer) {
+      output
+    }
+
+    @Override
+    JobStatistics.LoadStatistics waitForLoadJobAndGetStats(TableDataWriteChannel writer, TableId tableId) {
+      throw new BqException('job wait unavailable', new ConnectException('wait unavailable'))
+    }
+
+    @Override
+    JobStatistics.LoadStatistics waitForLoadJobAndGetStats(Job job, TableId tableId) {
+      waitCalls++
+      loadStatistics(2)
     }
   }
 
@@ -617,6 +713,7 @@ class InsertAppendSemanticsTest {
     int insertAllCalls
     Exception insertAllFailure
     Exception lookupFailure
+    Exception writerFailure
     BigQueryException datasetLookupFailure
     Dataset dataset
     String optionsLocation
@@ -648,6 +745,12 @@ class InsertAppendSemanticsTest {
         getTable : { TableId requestedTableId, Object... ignored ->
           state.events << 'getTable'
           state.currentTable
+        },
+        writer   : { JobId ignored, WriteChannelConfiguration config ->
+          if (state.writerFailure != null) {
+            throw state.writerFailure
+          }
+          null as TableDataWriteChannel
         },
         getJob   : { JobId ignored, Object... ignoredOptions ->
           state.getJobCalls++

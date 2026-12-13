@@ -1,6 +1,8 @@
 # Matrix-bigquery Release History
 
 ## v0.8.0 (unreleased)
+- Fall back to InsertAll immediately after connection failures in uploads abandoned before
+  finalization. Retain the load-job lookup grace period for finalization and job-wait failures.
 - Use Google Cloud `libraries-bom` 26.96.0 to align BigQuery 2.79.0, BigQuery Storage 3.41.0,
   Resource Manager 1.107.0 and Google Auth 1.60.0 with their shared dependencies.
 - Update the shared Groovy runtime to 6.0.1 and Mockito to 5.25.0. Preserve core list behavior
