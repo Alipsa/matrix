@@ -54,7 +54,7 @@ class Row implements GroovyObject, List<Object> {
 
     Row(int rowNumber, List<?> rowContent, Matrix parent) {
         this.rowNumber = rowNumber
-        this.content = rowContent
+        this.content = rowContent as List<Object>
         columnNames = Collections.unmodifiableList(parent.columnNames().collect())
         types = Collections.unmodifiableList(parent.types().collect())
         this.parent = parent

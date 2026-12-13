@@ -57,7 +57,7 @@ class GeomSpec {
    * @return new GeomSpec
    */
   static GeomSpec of(CharmGeomType type, Map<String, Object> params) {
-    new GeomSpec(type, params)
+    new GeomSpec(type, params, [])
   }
 
   /**

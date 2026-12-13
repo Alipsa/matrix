@@ -735,7 +735,7 @@ class MatrixParquetWriter {
    * @return validated physical schema and metadata policies.
    */
   private static WriteSchema buildSchema(Matrix matrix, Map<String, int[]> explicitDecimalMeta, DecimalSchemaPolicy decimals = null) {
-    DecimalSchemaPolicy policy = decimals ?: new DecimalSchemaPolicy(explicitDecimalMeta ?: [:])
+    DecimalSchemaPolicy policy = decimals ?: new DecimalSchemaPolicy(explicitDecimalMeta ?: [:], true)
     Map<String, ColumnTypePolicy> types = matrix.columnNames().collectEntries { String name ->
       [(name): ColumnTypePolicy.resolve(name, matrix.column(name), matrix.type(name), policy.timestampUnit)]
     }

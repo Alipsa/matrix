@@ -34,9 +34,9 @@ dependencies {
   testImplementation project(':matrix-datasets')
   compileOnly libs.groovy
 
+  api platform(libs.google.cloud.bom)
   api libs.google.cloud.bigquery
   api libs.google.cloud.resourcemanager
-  implementation platform(libs.google.auth.library.bom)
   implementation libs.google.auth.library.oauth2.http
   implementation libs.google.cloud.bigquery.storage
   implementation libs.progressbar

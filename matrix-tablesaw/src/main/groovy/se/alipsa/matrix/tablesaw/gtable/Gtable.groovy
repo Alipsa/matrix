@@ -720,7 +720,7 @@ class Gtable extends Table {
    * @return a new Gtable
    */
   Gtable melt(List<String> idVariables, List<NumericColumn<? extends Number>> measuredVariables, Boolean dropMissing) {
-    create(super.melt(idVariables, measuredVariables, dropMissing))
+    create(super.melt(idVariables, measuredVariables as List, dropMissing.booleanValue()))
   }
 
   /**

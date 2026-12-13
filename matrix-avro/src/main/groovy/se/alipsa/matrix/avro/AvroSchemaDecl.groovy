@@ -57,7 +57,7 @@ abstract class AvroSchemaDecl {
       (Date)          : AvroScalarTypeDecl.TIMESTAMP_MILLIS,
       (LocalDateTime) : AvroScalarTypeDecl.LOCAL_TIMESTAMP_MICROS,
       (UUID)          : AvroScalarTypeDecl.UUID
-  ].asImmutable()
+  ].asImmutable() as Map<Class<?>, AvroScalarTypeDecl>
   /**
    * Creates a scalar schema declaration.
    *

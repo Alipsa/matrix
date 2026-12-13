@@ -2,6 +2,7 @@
 
 
 ## 4.0.0-SNAPSHOT (development)
+- Preserve nested list typing and Row backing-list behavior under Groovy 6.0.1 static checking.
 
 - Built with Groovy 6.0.0. A Groovy 6 runtime is now required: on Groovy 5, loading `Matrix` fails with `IllegalStateException`, and code paths that do not load `Matrix` first (e.g. `Stat.frequency(List)`) may fail with `NoSuchMethodError`.
 - Fix Row sublist assignment bounds and atomicity, and enforce Grid declared types through all row views.

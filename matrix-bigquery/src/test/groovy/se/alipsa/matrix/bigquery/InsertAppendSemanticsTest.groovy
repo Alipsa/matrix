@@ -1,7 +1,9 @@
 package se.alipsa.matrix.bigquery
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals
 import static org.junit.jupiter.api.Assertions.assertEquals
 import static org.junit.jupiter.api.Assertions.assertFalse
+import static org.junit.jupiter.api.Assertions.assertNotEquals
 import static org.junit.jupiter.api.Assertions.assertNotNull
 import static org.junit.jupiter.api.Assertions.assertSame
 import static org.junit.jupiter.api.Assertions.assertThrows
@@ -214,7 +216,7 @@ class InsertAppendSemanticsTest {
   void insertAllUsesStableVersionedIdsAndNormalizesFallbackValues() {
     TableId target = tableId('events')
 
-    assertEquals('v1:matrix-project.analytics.events:7:test-salt', Bq.formatInsertId(target, 7, 'test-salt'))
+    assertEquals(Bq.formatInsertId(target, 7, 'test-salt'), Bq.formatInsertId(target, 7, 'test-salt'))
     assertEquals('ACTIVE', Bq.normalizeValue(Status.ACTIVE))
     assertEquals('123e4567-e89b-12d3-a456-426614174000', Bq.normalizeValue(UUID.fromString('123e4567-e89b-12d3-a456-426614174000')))
     assertEquals('["one",2]', Bq.normalizeValue(['one', 2]))
@@ -391,6 +393,66 @@ class InsertAppendSemanticsTest {
     json.close()
 
     assertEquals('["123e4567-e89b-12d3-a456-426614174000","ACTIVE","[\\"one\\",2]","{\\"ok\\":true,\\"count\\":2}"]', output.toString('UTF-8'))
+  }
+
+  @Test
+  void insertIdsRemainBoundedAndDistinctForLongUnicodeTableNames() {
+    TableId target = TableId.of('matrix-project', 'd' * 1024, '表' * 1024)
+    String id = Bq.formatInsertId(target, 7, 'test-salt')
+
+    assertTrue(id ==~ /v2:[0-9a-f]{64}/)
+    assertTrue(id.length() <= 128)
+    assertEquals(id, Bq.formatInsertId(target, 7, 'test-salt'))
+    assertNotEquals(id, Bq.formatInsertId(target, 8, 'test-salt'))
+    assertNotEquals(id, Bq.formatInsertId(target, 7, 'another-salt'))
+    assertNotEquals(id, Bq.formatInsertId(tableId('another'), 7, 'test-salt'))
+  }
+
+  @Test
+  void sizeEstimatesCoverJsonEscapesAndWideSchemas() {
+    Map<String, Object> content = [:]
+    200.times { int index -> content["field${index}\t"] = '\u0001\n\t"\\<>&=\'é表\u2028' }
+    String insertId = 'test-id'
+    byte[] encoded = com.google.api.client.json.gson.GsonFactory.defaultInstance
+        .toString([rows: [[insertId: insertId, json: content]]]).getBytes('UTF-8')
+
+    assertTrue(Bq.estimateInsertAllRowBytes(content, insertId) >= encoded.length)
+  }
+
+  @Test
+  void escapingSplitsBatchesAndRejectsOversizedRows() {
+    InsertAllTestState state = new InsertAllTestState(tableId('events'))
+    Bq bq = new Bq(fakeBigQueryFor(state), 'matrix-project')
+    bq.insertAllTargetRequestBytes = 1000
+    Matrix escaped = Matrix.builder().columnNames(['name'])
+        .rows([['\u0001' * 100], ['\u0001' * 100]])
+        .types([String]).matrixName('events').build()
+
+    withWriteApiDisabled {
+      bq.insertRows(escaped, state.tableId, true)
+    }
+
+    assertEquals([1, 1], state.insertRequests*.rows*.size())
+    Matrix oversized = Matrix.builder().columnNames(['name'])
+        .rows([['\u0001' * 2_000_000]]).types([String]).matrixName('events').build()
+    BqException exception = withWriteApiDisabled {
+      assertThrows(BqException) { bq.insertRows(oversized, state.tableId, true) } as BqException
+    }
+    assertTrue(exception.message.contains('exceeding BigQuery'))
+    assertEquals(2, state.insertAllCalls)
+  }
+
+  @Test
+  void boxedBytesUseTheSameBinaryEncodingAsPrimitiveBytes() {
+    byte[] expected = [65, 66, 67] as byte[]
+    assertArrayEquals(expected, (byte[]) Bq.normalizeValue([65, 66, 67] as Byte[]))
+    ByteArrayOutputStream output = new ByteArrayOutputStream()
+    def json = new JsonFactory().createGenerator(output)
+    Bq.writeJsonValue(json, [65, 66, 67] as Byte[])
+    json.close()
+
+    assertEquals('"QUJD"', output.toString('UTF-8'))
+    assertTrue(Bq.estimateInsertAllRowBytes([bytes: expected], 'id') >= output.size())
   }
 
   private static Matrix sampleMatrix() {

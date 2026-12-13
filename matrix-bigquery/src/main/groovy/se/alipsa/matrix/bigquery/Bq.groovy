@@ -27,10 +27,13 @@ import se.alipsa.matrix.core.util.Logger
 
 import java.nio.channels.Channels
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import java.sql.Time
 import java.sql.Timestamp
 import java.time.*
 import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeFormatterBuilder
+import java.time.temporal.ChronoField
 import java.time.temporal.ChronoUnit
 
 /**
@@ -147,6 +150,15 @@ class Bq {
 
   /** Time formatter for BigQuery TIME type with optional microsecond precision. Thread-safe. */
   static final DateTimeFormatter BQ_TIME_FORMATTER = DateTimeFormatter.ofPattern('HH:mm:ss[.SSSSSS]')
+
+  /** TIME parser accepting optional fractions of one through six digits. */
+  @PackageScope
+  static final DateTimeFormatter BQ_TIME_PARSER = new DateTimeFormatterBuilder()
+      .appendPattern('HH:mm:ss')
+      .optionalStart()
+      .appendFraction(ChronoField.NANO_OF_SECOND, 1, 6, true)
+      .optionalEnd()
+      .toFormatter()
 
   /** @deprecated use {@link #BQ_DATE_FORMATTER}. */
   @Deprecated
@@ -785,6 +797,7 @@ class Bq {
     try {
       out = openWriterStream(writer)
       json = new JsonFactory().createGenerator(out, JsonEncoding.UTF8)
+      json.disable(JsonGenerator.Feature.AUTO_CLOSE_TARGET)
     } catch (Exception e) {
       closeOutputStream(out, e)
       throw new BqException("Error opening BigQuery write channel for ${tableId}", e)
@@ -812,7 +825,7 @@ class Bq {
       rowFailure = e
     } finally {
       pb?.close()
-      closeJsonGenerator(json, tableId, rowFailure)
+      closeJsonGenerator(json, out, tableId, rowFailure)
     }
 
     if (rowFailure != null) {
@@ -948,21 +961,33 @@ class Bq {
     }
   }
 
-  private static void closeJsonGenerator(JsonGenerator json, TableId tableId, Throwable rowFailure) throws BqException {
-    if (json == null) {
-      return
-    }
-
+  private static void closeJsonGenerator(JsonGenerator json, OutputStream out, TableId tableId,
+                                         Throwable rowFailure) throws BqException {
+    Throwable failure = rowFailure
     try {
-      json.flush()
-      json.close()
-    } catch (Exception closeException) {
-      if (rowFailure != null) {
-        rowFailure.addSuppressed(closeException)
-      } else {
-        throw new BqException("Error closing BigQuery write channel for ${tableId}", closeException)
+      json?.close()
+    } catch (Exception jsonException) {
+      failure = recordFailure(failure, jsonException)
+    } finally {
+      try {
+        out?.close()
+      } catch (Exception closeException) {
+        failure = recordFailure(failure, closeException)
       }
     }
+    if (rowFailure == null && failure != null) {
+      throw new BqException("Error closing BigQuery write channel for ${tableId}", failure)
+    }
+  }
+
+  private static Throwable recordFailure(Throwable primary, Exception secondary) {
+    if (primary == null) {
+      return secondary
+    }
+    if (primary != secondary) {
+      primary.addSuppressed(secondary)
+    }
+    primary
   }
 
   /**
@@ -1185,21 +1210,41 @@ class Bq {
   @PackageScope
   static int estimateInsertAllRowBytes(Map<String, Object> content, String insertId) {
     int contentBytes = content.collect { String name, Object value ->
-      name.getBytes(StandardCharsets.UTF_8).length + estimateInsertAllValueBytes(value)
+      estimateJsonStringBytes(name) + estimateInsertAllValueBytes(value) + 2
     }.sum(0) as int
     contentBytes + insertId.getBytes(StandardCharsets.UTF_8).length + INSERT_ALL_ROW_ENVELOPE_BYTES
   }
 
+  @SuppressWarnings('DuplicateNumberLiteral')
   private static int estimateInsertAllValueBytes(Object value) {
     if (value instanceof byte[]) {
-      return value.length * 2
+      return 4 * (value.length + 2).intdiv(3) + 2
+    }
+    if (value instanceof CharSequence) {
+      return estimateJsonStringBytes(value.toString())
     }
     String.valueOf(value).getBytes(StandardCharsets.UTF_8).length
   }
 
+  @SuppressWarnings('DuplicateNumberLiteral')
+  private static int estimateJsonStringBytes(String value) {
+    int bytes = value.getBytes(StandardCharsets.UTF_8).length + 2
+    for (int i = 0; i < value.length(); i++) {
+      int character = value.charAt(i) as int
+      // Allow six-byte escapes for controls, HTML-sensitive characters and JS separators.
+      if (character < 32 || character == 0x2028 || character == 0x2029 || '<>&=\''.indexOf(character) >= 0) {
+        bytes += character < 128 ? 5 : 3
+      } else if (character == 34 || character == 92) {
+        bytes++
+      }
+    }
+    bytes
+  }
+
   @PackageScope
   static String formatInsertId(TableId tableId, int rowOffset, String operationSalt) {
-    "v1:${tableId.project}.${tableId.dataset}.${tableId.table}:${rowOffset}:${operationSalt}"
+    String identity = JsonOutput.toJson([tableId.project, tableId.dataset, tableId.table, rowOffset, operationSalt])
+    "v2:${MessageDigest.getInstance('SHA-256').digest(identity.getBytes(StandardCharsets.UTF_8)).encodeHex()}"
   }
 
   @PackageScope
@@ -1242,6 +1287,9 @@ class Bq {
   static Object normalizeValue(Object value) {
     if (needsConversion(value)) {
       return sanitizeString(convertObjectValue(value))
+    }
+    if (value instanceof Byte[]) {
+      return value as byte[]
     }
     if (value == null || value instanceof Number || value instanceof Boolean || value instanceof byte[]) {
       return value
@@ -1362,6 +1410,9 @@ class Bq {
       Time t = (Time) orgVal
       LocalTime lt = t.toLocalTime().truncatedTo(ChronoUnit.MICROS)
       return BQ_TIME_FORMATTER.format(lt)
+    }
+    if (orgVal instanceof java.sql.Date) {
+      return orgVal.toLocalDate().format(BQ_DATE_FORMATTER)
     }
     if (orgVal instanceof Date) {
       Date date = (Date) orgVal

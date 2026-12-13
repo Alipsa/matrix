@@ -228,7 +228,7 @@ class TableUtil {
    * @return a Matrix with the same data and structure
    */
   static Matrix fromTablesaw(Table table) {
-    List<List<?>> rows = toRowList(table)
+    List<List<?>> rows = toRowList(table) as List<List<?>>
     List<Class<?>> columnTypes = []
     for (ColumnType type : table.types()) {
       columnTypes.add(classForColumnType(type))

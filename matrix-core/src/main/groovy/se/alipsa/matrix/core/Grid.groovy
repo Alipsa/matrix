@@ -289,8 +289,8 @@ class Grid<T> implements Iterable<List<T>> {
   }
 
   static <N> Grid<N> convert(Grid grid, Integer colNum, Class<N> type, NumberFormat format = null) {
-    List<List<N>> converted = convert(grid.data, colNum, type, format)
-    coversAllColumns(grid.data, [colNum]) ? new Grid<N>(converted, type) : new Grid<N>(converted)
+    List<List<N>> converted = convert(grid.data as List<List<?>>, colNum, type, format)
+    coversAllColumns(grid.data as List<List<?>>, [colNum]) ? new Grid<N>(converted, type) : new Grid<N>(converted)
   }
 
   // Null in means "no single target column was supplied", so preserve the legacy null result.
@@ -312,8 +312,8 @@ class Grid<T> implements Iterable<List<T>> {
   }
 
   static <N> Grid<N> convert(Grid grid, List<Integer> colNums, Class<N> type, NumberFormat format = null) {
-    List<List<?>> converted = convert(grid.data, colNums, type, format)
-    coversAllColumns(grid.data, colNums) ? new Grid<N>(converted as List<List<N>>, type) : new Grid<N>(converted as List<List<N>>)
+    List<List<?>> converted = convert(grid.data as List<List<?>>, colNums, type, format)
+    coversAllColumns(grid.data as List<List<?>>, colNums) ? new Grid<N>(converted as List<List<N>>, type) : new Grid<N>(converted as List<List<N>>)
   }
 
   @CompileDynamic
@@ -337,7 +337,7 @@ class Grid<T> implements Iterable<List<T>> {
   }
 
   static Grid convert(Grid grid, int colNum, Closure converter) {
-    new Grid(convert(grid.data, colNum, converter))
+    new Grid(convert(grid.data as List<List<?>>, colNum, converter))
   }
 
   static List<List<?>> convert(List<List<?>> rowList, int colNum, Closure converter) {
@@ -362,7 +362,7 @@ class Grid<T> implements Iterable<List<T>> {
   }
 
   static Grid transpose(Grid grid) {
-    new Grid(transpose(grid.data))
+    new Grid(transpose(grid.data as List<List<?>>))
   }
 
   // Preserve the historical null-in/null-out transpose contract.

@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse
 import static org.junit.jupiter.api.Assertions.assertSame
 import static org.junit.jupiter.api.Assertions.assertThrows
 import static org.junit.jupiter.api.Assertions.assertTrue
+import static org.mockito.Mockito.doThrow
 import static org.mockito.Mockito.mock
+import static org.mockito.Mockito.verify
 import static org.mockito.Mockito.when
 
 import groovy.transform.CompileDynamic
@@ -36,6 +38,25 @@ import se.alipsa.matrix.core.Matrix
  */
 @CompileStatic
 class BqErrorHandlingTest {
+
+  @Test
+  void flushFailureStillClosesTheStreamAndKeepsBothFailures() {
+    OutputStream output = mock(OutputStream)
+    IOException flushFailure = new IOException('flush failed')
+    IOException closeFailure = new IOException('close failed')
+    doThrow(flushFailure).when(output).flush()
+    doThrow(closeFailure).when(output).close()
+    LoadFailureClient bq = new LoadFailureClient(fakeBigQueryForWriter(), 'matrix-project',
+        new BqException('must not wait for a failed upload'), output)
+
+    BqException exception = assertThrows(BqException) {
+      bq.insertViaWriteChannel(sampleMatrix(), Bq.tableId('matrix-project', 'analytics', 'events'), false)
+    }
+
+    verify(output).close()
+    assertSame(flushFailure, exception.cause)
+    assertTrue(exception.cause.suppressed.contains(closeFailure))
+  }
 
   @Test
   void waitForTableWrapsInterruptedExceptionAndRestoresInterruptStatus() {
@@ -253,15 +274,18 @@ class BqErrorHandlingTest {
   @SuppressWarnings('ClassName')
   private static final class LoadFailureClient extends Bq {
     private final BqException loadFailure
+    private final OutputStream output
 
-    LoadFailureClient(BigQuery bigQuery, String projectId, BqException loadFailure) {
+    LoadFailureClient(BigQuery bigQuery, String projectId, BqException loadFailure,
+                      OutputStream output = new ByteArrayOutputStream()) {
       super(bigQuery, projectId)
       this.loadFailure = loadFailure
+      this.output = output
     }
 
     @Override
     OutputStream openWriterStream(TableDataWriteChannel writer) {
-      new ByteArrayOutputStream()
+      output
     }
 
     @Override

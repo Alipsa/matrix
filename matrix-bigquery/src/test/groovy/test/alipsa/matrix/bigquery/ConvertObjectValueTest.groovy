@@ -24,6 +24,11 @@ import java.time.ZonedDateTime
 class ConvertObjectValueTest {
 
   @Test
+  void sqlDatesUseTheirCalendarDate() {
+    assertEquals('2026-01-15', Bq.convertObjectValue(java.sql.Date.valueOf('2026-01-15')))
+  }
+
+  @Test
   void testConvertObjectValueBigDecimal() {
     BigDecimal bd = new BigDecimal("123.456789")
     String result = Bq.convertObjectValue(bd) as String

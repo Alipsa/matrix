@@ -7,6 +7,9 @@ if (command -v jdk21 >/dev/null 2>&1); then
   source jdk21
 fi
 
+set -e
+cd "$(dirname "${BASH_SOURCE[0]}")"
+
 javaVersion=$(java -version 2>&1 | head -1 | cut -d '"' -f2 | sed '/^1\./s///' | cut -d '.' -f1)
 
 if [ ! "$javaVersion" = 21 ]; then
@@ -15,7 +18,7 @@ if [ ! "$javaVersion" = 21 ]; then
 fi
 
 if (command -v gcloud >/dev/null 2>&1); then
-  ./testAll.sh
+  ./testIntegration.sh
 else
   echo "gcloud not found, skipping external tests"
 fi

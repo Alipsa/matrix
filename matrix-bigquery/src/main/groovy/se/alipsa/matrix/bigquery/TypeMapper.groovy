@@ -228,7 +228,7 @@ class TypeMapper {
       case StandardSQLTypeName.TIME -> {
         Object v = fv.getValue()
         if (v instanceof CharSequence) {
-          LocalTime.parse(v.toString(), Bq.BQ_TIME_FORMATTER)
+          LocalTime.parse(v.toString(), Bq.BQ_TIME_PARSER)
         } else if (v instanceof Number) {
           LocalTime.ofNanoOfDay(v.longValue() * NANOS_PER_MICRO)
         }
@@ -373,7 +373,7 @@ class TypeMapper {
       case StandardSQLTypeName.DATETIME -> LocalDateTime.parse(ValueConverter.asString(value))
       case StandardSQLTypeName.TIME -> {
         if (value instanceof CharSequence) {
-          LocalTime.parse(value.toString(), Bq.BQ_TIME_FORMATTER)
+          LocalTime.parse(value.toString(), Bq.BQ_TIME_PARSER)
         } else if (value instanceof Number) {
           long micros = ((Number) value).longValue()
           LocalTime.ofNanoOfDay(micros * NANOS_PER_MICRO)
