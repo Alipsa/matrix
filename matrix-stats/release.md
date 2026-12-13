@@ -1,6 +1,7 @@
 # Matrix stats release history
 
 ## v3.0.0 (unreleased)
+- Make all-null normalization result typing explicit for Groovy 6.0.1.
 
 - Built with Groovy 6.0.0. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.
 - Correct Shapiro-Wilk, Shapiro-Francia, Lilliefors, Cramér-von Mises and D'Agostino K² statistics and p-values. K² count products no longer overflow at n ≥ 211.

@@ -31,6 +31,17 @@ class TypeMapperTest {
   // Tests for toStandardSqlType(Class)
 
   @Test
+  void timeFractionsAcceptOneThroughSixDigits() {
+    ['1', '12', '123', '1234', '12345', '123456'].each { String fraction ->
+      String text = "12:34:56.${fraction}"
+      LocalTime expected = LocalTime.parse(text)
+      assertEquals(expected, TypeMapper.convert(text, StandardSQLTypeName.TIME))
+      FieldValue value = FieldValue.of(FieldValue.Attribute.PRIMITIVE, text)
+      assertEquals(expected, TypeMapper.convertFieldValue(value, StandardSQLTypeName.TIME))
+    }
+  }
+
+  @Test
   void testToStandardSqlTypeNumeric() {
     assertEquals(StandardSQLTypeName.BIGNUMERIC, TypeMapper.toStandardSqlType(BigDecimal))
     assertEquals(StandardSQLTypeName.INT64, TypeMapper.toStandardSqlType(BigInteger))

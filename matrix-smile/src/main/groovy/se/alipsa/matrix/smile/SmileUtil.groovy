@@ -95,7 +95,8 @@ class SmileUtil {
       ])
     }
 
-    List<Class<?>> types = [String]
+    List<Class<?>> types = []
+    types << String
     types.addAll(Collections.nCopies(numericColumns.size(), Object))
 
     Matrix.builder()

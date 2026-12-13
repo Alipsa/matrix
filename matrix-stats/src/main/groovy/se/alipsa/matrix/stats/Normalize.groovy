@@ -370,7 +370,7 @@ class Normalize {
 
     List<T> list = values.findAll { it != null } as List<T>
     if (!finiteValues(list as List<Number>)) {
-      return values.collect { null }
+      return values.collect { null } as List<Number>
     }
     BigDecimal mean = Stat.mean(list)
     BigDecimal stdDev = Stat.sd(list)

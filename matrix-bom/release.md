@@ -1,7 +1,8 @@
 # Maven-BOM release history
 
 ## v3.0.0 (unreleased)
-- The managed Matrix modules are built with Groovy 6.0.0 and require a Groovy 6 runtime; declare `org.apache.groovy` 6.0.0 or later.
+- Update the managed Groovy runtime from 6.0.0 to 6.0.1.
+- The managed Matrix modules are built with Groovy 6.0.1 and require a Groovy 6 runtime; declare `org.apache.groovy` 6.0.0 or later.
 
 ## v2.6.0, 2026-09-22
 

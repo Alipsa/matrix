@@ -1,6 +1,7 @@
 # Matrix-parquet Release History
 
 ## v0.8.0 (unreleased)
+- Disambiguate decimal-policy Map constructor dispatch under Groovy 6.0.1.
 
 - Built with Groovy 6.0.0. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.
 

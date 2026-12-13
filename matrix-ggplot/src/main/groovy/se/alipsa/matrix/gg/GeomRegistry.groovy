@@ -72,6 +72,7 @@ class GeomRegistry {
   // blank, point_sampled: utility geoms with no output or specialized sampling semantics.
   //
   // Keep all keys lowercase. Callers normalize with toLowerCase(Locale.ROOT) before lookup.
+  @SuppressWarnings('UnnecessaryCast') // Groovy 6.0.1 requires the explicit closure type for constructor inference.
   static final Map<String, Closure<Geom>> GEOM_REGISTRY = Collections.unmodifiableMap(new LinkedHashMap<String, Closure<Geom>>([
       area              : { Map p -> new GeomArea(p) },
       bar               : { Map p -> new GeomBar(p) },
@@ -118,5 +119,5 @@ class GeomRegistry {
       text              : { Map p -> new GeomText(p) },
       tile              : { Map p -> new GeomTile(p) },
       violin            : { Map p -> new GeomViolin(p) },
-  ]))
+  ] as Map<String, Closure<Geom>>))
 }

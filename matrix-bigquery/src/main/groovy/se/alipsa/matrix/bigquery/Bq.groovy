@@ -27,10 +27,13 @@ import se.alipsa.matrix.core.util.Logger
 
 import java.nio.channels.Channels
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import java.sql.Time
 import java.sql.Timestamp
 import java.time.*
 import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeFormatterBuilder
+import java.time.temporal.ChronoField
 import java.time.temporal.ChronoUnit
 
 /**
@@ -147,6 +150,15 @@ class Bq {
 
   /** Time formatter for BigQuery TIME type with optional microsecond precision. Thread-safe. */
   static final DateTimeFormatter BQ_TIME_FORMATTER = DateTimeFormatter.ofPattern('HH:mm:ss[.SSSSSS]')
+
+  /** TIME parser accepting optional fractions of one through six digits. */
+  @PackageScope
+  static final DateTimeFormatter BQ_TIME_PARSER = new DateTimeFormatterBuilder()
+      .appendPattern('HH:mm:ss')
+      .optionalStart()
+      .appendFraction(ChronoField.NANO_OF_SECOND, 1, 6, true)
+      .optionalEnd()
+      .toFormatter()
 
   /** @deprecated use {@link #BQ_DATE_FORMATTER}. */
   @Deprecated
@@ -628,9 +640,10 @@ class Bq {
   /**
    * Inserts a Matrix and returns a result for either supported write mechanism.
    *
-   * <p>On a write-channel connection failure, this method waits up to ten seconds for the
-   * known load job to appear before it permits an InsertAll fallback. If a job appears, its
-   * outcome is returned or reported; it is never submitted again through InsertAll.</p>
+   * <p>A connection failure before upload finalization falls back to InsertAll immediately.
+   * For failures during or after finalization, this method waits up to ten seconds for the
+   * known load job to appear before permitting a fallback. If a job appears, its outcome is
+   * returned or reported; it is never submitted again through InsertAll.</p>
    *
    * @param matrix rows to insert
    * @param tableId target table
@@ -654,6 +667,10 @@ class Bq {
       return new BqInsertResult(matrix.rowCount(), stats.outputRows, BqInsertResult.WriteMechanism.WRITE_CHANNEL, jobId, stats)
     } catch (Exception e) {
       if (isConnectionError(e)) {
+        if (e instanceof UploadAbandonedException) {
+          log.debug('Upload abandoned before finalization; falling back to InsertAll without load-job lookup')
+          return insertViaInsertAll(matrix, tableId, append, e, operationSalt)
+        }
         try {
           Job existingJob = findCreatedLoadJob(jobId, tableId)
           if (existingJob != null) {
@@ -767,6 +784,7 @@ class Bq {
 
   @PackageScope
   JobStatistics.LoadStatistics insertViaWriteChannel(Matrix matrix, TableId tableId, boolean append, JobId jobId) throws BqException {
+    validateBinaryValues(matrix)
     int rowIdx = 0
     Object lastValue = null
     final BigDecimal tickPercent = 0.05
@@ -778,16 +796,17 @@ class Bq {
         .setWriteDisposition(writeDisposition)
         .build()
 
-    TableDataWriteChannel writer = bigQuery.writer(jobId, wcfg)
-
-    OutputStream out = null
+    TableDataWriteChannel writer
+    AbortableUploadStream out = null
     JsonGenerator json = null
     try {
-      out = openWriterStream(writer)
+      writer = bigQuery.writer(jobId, wcfg)
+      out = new AbortableUploadStream(openWriterStream(writer))
       json = new JsonFactory().createGenerator(out, JsonEncoding.UTF8)
+      json.disable(JsonGenerator.Feature.AUTO_CLOSE_TARGET)
     } catch (Exception e) {
-      closeOutputStream(out, e)
-      throw new BqException("Error opening BigQuery write channel for ${tableId}", e)
+      closeJsonGenerator(json, out, tableId, e)
+      throw new UploadAbandonedException("Error opening BigQuery write channel for ${tableId}", e)
     }
 
     List<String> columnNames = matrix.columnNames()
@@ -796,6 +815,7 @@ class Bq {
     ProgressBar pb = createProgressBar("Inserting into ${tableId.dataset}.${tableId.table}", rowCount)
 
     Exception rowFailure = null
+    boolean allRowsWritten = false
     try {
       for (Row row : matrix.rows()) {
         rowIdx++
@@ -808,15 +828,19 @@ class Bq {
       if (pb != null) {
         pb.stepTo(rowIdx)
       }
+      allRowsWritten = true
     } catch (Exception e) {
       rowFailure = e
     } finally {
+      if (!allRowsWritten) {
+        out.abort()
+      }
       pb?.close()
-      closeJsonGenerator(json, tableId, rowFailure)
+      closeJsonGenerator(json, out, tableId, rowFailure)
     }
 
     if (rowFailure != null) {
-      throw new BqException("Error writing value '${lastValue}' (type=${lastValue?.class?.name}) on row ${rowIdx}", rowFailure)
+      throw new UploadAbandonedException("Error writing value '${lastValue}' (type=${lastValue?.class?.name}) on row ${rowIdx}", rowFailure)
     }
 
     return waitForLoadJobAndGetStats(writer, tableId)
@@ -936,33 +960,47 @@ class Bq {
     Channels.newOutputStream(writer)
   }
 
-  private static void closeOutputStream(OutputStream out, Throwable primaryException) {
-    if (out == null) {
-      return
+  private static void closeJsonGenerator(JsonGenerator json, AbortableUploadStream out, TableId tableId,
+                                         Throwable rowFailure) throws BqException {
+    Throwable failure = rowFailure
+    boolean finalizationAttempted = false
+    if (failure != null) {
+      out?.abort()
     }
-
     try {
-      out.close()
-    } catch (Exception closeException) {
-      primaryException.addSuppressed(closeException)
+      json?.close()
+    } catch (Exception jsonException) {
+      failure = recordFailure(failure, jsonException)
+      out?.abort()
+    }
+    // Closing the channel commits the upload; only a completely serialized and flushed
+    // document may reach this point. Failed sessions are abandoned, never finalized.
+    if (failure == null) {
+      try {
+        finalizationAttempted = true
+        out?.close()
+      } catch (Exception closeException) {
+        failure = closeException
+        out?.abort()
+      }
+    }
+    if (rowFailure == null && failure != null) {
+      String message = "Error closing BigQuery write channel for ${tableId}"
+      if (!finalizationAttempted) {
+        throw new UploadAbandonedException(message, failure)
+      }
+      throw new BqException(message, failure)
     }
   }
 
-  private static void closeJsonGenerator(JsonGenerator json, TableId tableId, Throwable rowFailure) throws BqException {
-    if (json == null) {
-      return
+  private static Throwable recordFailure(Throwable primary, Exception secondary) {
+    if (primary == null) {
+      return secondary
     }
-
-    try {
-      json.flush()
-      json.close()
-    } catch (Exception closeException) {
-      if (rowFailure != null) {
-        rowFailure.addSuppressed(closeException)
-      } else {
-        throw new BqException("Error closing BigQuery write channel for ${tableId}", closeException)
-      }
+    if (primary != secondary) {
+      primary.addSuppressed(secondary)
     }
+    primary
   }
 
   /**
@@ -1052,6 +1090,7 @@ class Bq {
   private BqInsertResult insertViaInsertAll(Matrix matrix, TableId tableId, boolean append, Exception originalException,
                                             String operationSalt) throws BqException {
     try {
+      validateBinaryValues(matrix)
       prepareInsertAllTargetTable(tableId, append)
       validateInsertAllBatchConfiguration()
       submitInsertAllBatches(matrix, tableId, operationSalt)
@@ -1185,21 +1224,51 @@ class Bq {
   @PackageScope
   static int estimateInsertAllRowBytes(Map<String, Object> content, String insertId) {
     int contentBytes = content.collect { String name, Object value ->
-      name.getBytes(StandardCharsets.UTF_8).length + estimateInsertAllValueBytes(value)
+      estimateJsonStringBytes(name) + estimateInsertAllValueBytes(value) + 2
     }.sum(0) as int
     contentBytes + insertId.getBytes(StandardCharsets.UTF_8).length + INSERT_ALL_ROW_ENVELOPE_BYTES
   }
 
+  @SuppressWarnings('DuplicateNumberLiteral')
   private static int estimateInsertAllValueBytes(Object value) {
     if (value instanceof byte[]) {
-      return value.length * 2
+      return 4 * (value.length + 2).intdiv(3) + 2
+    }
+    if (value instanceof CharSequence) {
+      return estimateJsonStringBytes(value.toString())
     }
     String.valueOf(value).getBytes(StandardCharsets.UTF_8).length
   }
 
+  @SuppressWarnings('DuplicateNumberLiteral')
+  private static int estimateJsonStringBytes(String value) {
+    int bytes = 2
+    for (int i = 0; i < value.length(); i++) {
+      char character = value.charAt(i)
+      if (Character.isSurrogate(character)) {
+        if (Character.isHighSurrogate(character) && i + 1 < value.length()
+            && Character.isLowSurrogate(value.charAt(i + 1))) {
+          bytes += 4
+          i++
+        } else {
+          // JSON encoders can escape an unpaired UTF-16 surrogate as six ASCII bytes.
+          bytes += 6
+        }
+      } else if (character < 32 || character == 0x2028 || character == 0x2029 || '<>&=\''.indexOf(character as int) >= 0) {
+        bytes += 6
+      } else if (character == 34 || character == 92) {
+        bytes += 2
+      } else {
+        bytes += character < 128 ? 1 : (character < 2048 ? 2 : 3)
+      }
+    }
+    bytes
+  }
+
   @PackageScope
   static String formatInsertId(TableId tableId, int rowOffset, String operationSalt) {
-    "v1:${tableId.project}.${tableId.dataset}.${tableId.table}:${rowOffset}:${operationSalt}"
+    String identity = JsonOutput.toJson([tableId.project, tableId.dataset, tableId.table, rowOffset, operationSalt])
+    "v2:${MessageDigest.getInstance('SHA-256').digest(identity.getBytes(StandardCharsets.UTF_8)).encodeHex()}"
   }
 
   @PackageScope
@@ -1238,10 +1307,34 @@ class Bq {
     }.join(NEWLINE)
   }
 
+  private static void validateBinaryValues(Matrix matrix) throws BqException {
+    matrix.columns().each { column ->
+      column.eachWithIndex { Object value, int rowIndex ->
+        if (value instanceof Byte[]) {
+          try {
+            validateBinaryValue(value)
+          } catch (BqException e) {
+            throw new BqException("Invalid Byte[] in column '${column.name}' at row ${rowIndex} (zero-based): ${e.message}", e)
+          }
+        }
+      }
+    }
+  }
+
+  private static void validateBinaryValue(Byte[] value) throws BqException {
+    if (value.any { it == null }) {
+      throw new BqException('Byte[] values cannot contain null elements')
+    }
+  }
+
   @PackageScope
   static Object normalizeValue(Object value) {
     if (needsConversion(value)) {
       return sanitizeString(convertObjectValue(value))
+    }
+    if (value instanceof Byte[]) {
+      validateBinaryValue(value)
+      return value as byte[]
     }
     if (value == null || value instanceof Number || value instanceof Boolean || value instanceof byte[]) {
       return value
@@ -1362,6 +1455,9 @@ class Bq {
       Time t = (Time) orgVal
       LocalTime lt = t.toLocalTime().truncatedTo(ChronoUnit.MICROS)
       return BQ_TIME_FORMATTER.format(lt)
+    }
+    if (orgVal instanceof java.sql.Date) {
+      return orgVal.toLocalDate().format(BQ_DATE_FORMATTER)
     }
     if (orgVal instanceof Date) {
       Date date = (Date) orgVal

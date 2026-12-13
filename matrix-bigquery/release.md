@@ -1,12 +1,27 @@
 # Matrix-bigquery Release History
 
 ## v0.8.0 (unreleased)
-- Built with Groovy 6.0.0. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.
-- Upgrade dependencies:
-  - com.google.cloud:google-cloud-bigquery 2.71.0 -> 2.73.0
-  - com.google.cloud:google-cloud-bigquerystorage 3.33.0 -> 3.35.0
-  - com.google.cloud:google-cloud-resourcemanager 1.99.0 -> 1.101.0
-  - com.google.auth:google-auth-library-bom 1.52.0 -> 1.54.0
+- Fall back to InsertAll immediately after connection failures in uploads abandoned before
+  finalization. Retain the load-job lookup grace period for finalization and job-wait failures.
+- Use Google Cloud `libraries-bom` 26.96.0 to align BigQuery 2.79.0, BigQuery Storage 3.41.0,
+  Resource Manager 1.107.0 and Google Auth 1.60.0 with their shared dependencies.
+- Update the shared Groovy runtime to 6.0.1 and Mockito to 5.25.0. Preserve core list behavior
+  with explicit generic types required by Groovy 6.0.1 static checking in core, Avro, Smile and
+  Stats; make Parquet decimal-policy constructor dispatch explicit.
+- Generate bounded `v2:<SHA-256>` InsertAll IDs from the target table, invocation salt and global
+  row offset. IDs remain stable within an invocation and distinct across explicit invocations.
+- Include JSON escaping, field delimiters and Base64 expansion in InsertAll size estimates.
+- Support `java.sql.Date` and boxed `Byte[]` values on both write paths; accept TIME strings with
+  one through six fractional digits while keeping six-digit TIME output.
+- Finalize the upload stream only after successful JSON serialization and flushing. Failed
+  resumable uploads are abandoned without finalizing partial data; local JSON cleanup discards
+  buffered bytes. The SDK has no upload-cancel API, so abandoned sessions expire server-side.
+- Reject null elements in boxed byte arrays with column and zero-based row context before writing.
+- Count unpaired UTF-16 surrogates conservatively in InsertAll request-size estimates.
+- Isolate release-script tests from the machine's SDKMAN setup and installed Java version.
+- Run `testIntegration.sh` before individual releases when gcloud is installed, and abort on
+  integration failure. Running `./matrix-bigquery/release.sh` from the repository root is supported.
+- Built with Groovy 6.0.1. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.
 
 ## v0.7.1, 2026-09-22
 - Add `insertRows(...)`, which reports the selected write mechanism and optional load-job metadata.

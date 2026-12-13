@@ -413,7 +413,7 @@ class Stat {
     }
 
     static List<BigDecimal> means(Grid grid, int scale = 9) {
-        return means(grid.getRowList(), scale)
+        return means(grid.getRowList() as List<List<?>>, scale)
     }
 
     static List<BigDecimal> means(List<List<?>> rowList, int scale = 9) {
