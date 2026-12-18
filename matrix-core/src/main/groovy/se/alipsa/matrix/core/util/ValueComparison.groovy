@@ -111,7 +111,21 @@ final class ValueComparison {
     (left.toBigDecimal() - right.toBigDecimal()).abs() > allowedDiff
   }
 
-  private static boolean isNonFiniteFloatingPoint(Number value) {
+  /**
+   * Tests whether a value is a floating NaN or infinity.
+   * @param value cell value to inspect
+   * @return true only for non-finite Double/Float values
+   */
+  static boolean isNonFiniteFloatingPoint(Object value) {
+    value instanceof Number && isNonFiniteFloatingPoint(value as Number)
+  }
+
+  /**
+   * Tests a numeric value for NaN or infinity.
+   * @param value numeric value to inspect (null is finite for this predicate)
+   * @return true only for non-finite Double/Float values
+   */
+  static boolean isNonFiniteFloatingPoint(Number value) {
     if (value instanceof Double || value instanceof Float) {
       double floatingPointValue = value.doubleValue()
       return Double.isNaN(floatingPointValue) || Double.isInfinite(floatingPointValue)

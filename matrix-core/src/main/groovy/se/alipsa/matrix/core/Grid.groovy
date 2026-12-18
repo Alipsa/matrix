@@ -75,6 +75,12 @@ class Grid<T> implements Iterable<List<T>> {
     }
   }
 
+  /**
+   * Fills a grid with the same value instance in every cell; use immutable values.
+   * @param value shared cell instance (not copied)
+   * @param nrow number of rows
+   * @param ncol number of columns
+   */
   Grid(T value, int nrow, int ncol) {
     data = new ArrayList<List<T>>(nrow)
     elementType = value == null ? Object : safeElementType(value.class)
@@ -84,7 +90,14 @@ class Grid<T> implements Iterable<List<T>> {
   }
 
   Grid(Map<String, Object> params) {
-    this((T) params.value, params.nrow as int, params.ncol as int)
+    this((T) params.value, requiredDimension(params, 'nrow'), requiredDimension(params, 'ncol'))
+  }
+
+  private static int requiredDimension(Map<String, Object> params, String key) {
+    if (params[key] == null) {
+      throw new IllegalArgumentException("Missing required Grid parameter: $key")
+    }
+    params[key] as int
   }
 
   List<T> getAt(int row) {
@@ -288,7 +301,18 @@ class Grid<T> implements Iterable<List<T>> {
     new Grid<T>(transpose(this.data), elementType as Class<T>)
   }
 
+  /**
+   * Converts one grid column, returning null when no column was supplied.
+   * @param grid source grid
+   * @param colNum zero-based column index, or null to return null
+   * @param type target type for the selected column
+   * @param format optional numeric format; null uses the converter default
+   * @return converted grid, or null when colNum is null
+   */
   static <N> Grid<N> convert(Grid grid, Integer colNum, Class<N> type, NumberFormat format = null) {
+    if (colNum == null) {
+      return null
+    }
     List<List<N>> converted = convert(grid.data as List<List<?>>, colNum, type, format)
     coversAllColumns(grid.data as List<List<?>>, [colNum]) ? new Grid<N>(converted, type) : new Grid<N>(converted)
   }

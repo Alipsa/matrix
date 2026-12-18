@@ -121,4 +121,18 @@ class ClipboardUtilTest {
 
   }
 
+
+  @Test
+  void testClipboardUnavailableIsWrapped() {
+    Clipboard clipboard = new Clipboard('unavailable') {
+      @Override
+      Object getData(DataFlavor flavor) {
+        throw new java.awt.IllegalComponentStateException('unavailable')
+      }
+    }
+    def exception = assertThrows(IllegalStateException) { ClipboardUtil.readText(clipboard) }
+    assertTrue(exception.message.contains('Failed to read clipboard text'))
+    assertInstanceOf(java.awt.IllegalComponentStateException, exception.cause)
+  }
+
 }

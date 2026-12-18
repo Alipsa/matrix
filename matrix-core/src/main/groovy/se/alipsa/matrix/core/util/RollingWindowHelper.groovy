@@ -80,13 +80,13 @@ class RollingWindowHelper {
   }
 
   /**
-   * Return only non-null numeric values from a window.
+   * Return only finite numeric values from a window.
    *
    * @param values the raw window values
    * @return the numeric values
    */
   static List<Number> nonNullNumbers(List<?> values) {
-    values.findAll { it instanceof Number } as List<Number>
+    values.findAll { it instanceof Number && !ValueComparison.isNonFiniteFloatingPoint(it) } as List<Number>
   }
 
   /**

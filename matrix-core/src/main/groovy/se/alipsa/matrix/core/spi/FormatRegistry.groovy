@@ -64,7 +64,7 @@ class FormatRegistry {
   MatrixFormatProvider getProvider(String extension) {
     ensureLoaded()
     Map<String, MatrixFormatProvider> snapshot = providers
-    snapshot[extension?.toLowerCase()]
+    snapshot[extension?.toLowerCase(Locale.ROOT)]
   }
 
   /**
@@ -103,7 +103,7 @@ class FormatRegistry {
     providerExtensions.each { MatrixFormatProvider p, Set<String> exts ->
       sb.append("\n${p.formatName()}\n")
       sb.append("${INDENT}Extensions: ${exts.join(EXTENSION_SEPARATOR)}\n")
-      sb.append("${INDENT}Read: ${p.canRead() ? 'yes' : 'no'}")
+      sb.append("${INDENT}Read: ${p.canRead() ? 'yes' : 'no'}\n")
       sb.append("${INDENT}Write: ${p.canWrite() ? 'yes' : 'no'}\n")
 
       if (p.canRead()) {
@@ -137,10 +137,10 @@ class FormatRegistry {
       return noProviderMessage(fileExtension)
     }
     if (!provider.canRead()) {
-      return "${provider.formatName()} (*.${fileExtension?.toLowerCase()}) does not support reading."
+      return "${provider.formatName()} (*.${fileExtension?.toLowerCase(Locale.ROOT)}) does not support reading."
     }
     List<OptionDescriptor> descriptors = provider.readOptionDescriptors()
-    "${provider.formatName()} (*.${fileExtension?.toLowerCase()}) Read Options\n" +
+    "${provider.formatName()} (*.${fileExtension?.toLowerCase(Locale.ROOT)}) Read Options\n" +
         (HEADER_LINE_CHAR * HEADER_LINE_WIDTH) + '\n' +
         (descriptors ? OptionDescriptor.describe(descriptors) : NO_OPTIONS_AVAILABLE)
   }
@@ -158,10 +158,10 @@ class FormatRegistry {
       return noProviderMessage(fileExtension)
     }
     if (!provider.canWrite()) {
-      return "${provider.formatName()} (*.${fileExtension?.toLowerCase()}) does not support writing."
+      return "${provider.formatName()} (*.${fileExtension?.toLowerCase(Locale.ROOT)}) does not support writing."
     }
     List<OptionDescriptor> descriptors = provider.writeOptionDescriptors()
-    "${provider.formatName()} (*.${fileExtension?.toLowerCase()}) Write Options\n" +
+    "${provider.formatName()} (*.${fileExtension?.toLowerCase(Locale.ROOT)}) Write Options\n" +
         (HEADER_LINE_CHAR * HEADER_LINE_WIDTH) + '\n' +
         (descriptors ? OptionDescriptor.describe(descriptors) : NO_OPTIONS_AVAILABLE)
   }
@@ -193,21 +193,21 @@ class FormatRegistry {
       return ''
     }
     int lastDot = baseName.lastIndexOf('.')
-    if (lastDot < 0 || lastDot == baseName.length() - 1) {
+    if (lastDot <= 0 || lastDot == baseName.length() - 1) {
       return ''
     }
-    baseName.substring(lastDot + 1).toLowerCase()
+    baseName.substring(lastDot + 1).toLowerCase(Locale.ROOT)
   }
 
   private MatrixFormatProvider resolveProvider(String fileExtension) {
     ensureLoaded()
-    String ext = fileExtension?.toLowerCase()
+    String ext = fileExtension?.toLowerCase(Locale.ROOT)
     Map<String, MatrixFormatProvider> snapshot = providers
     snapshot[ext]
   }
 
   private String noProviderMessage(String fileExtension) {
-    String ext = fileExtension?.toLowerCase()
+    String ext = fileExtension?.toLowerCase(Locale.ROOT)
     Map<String, MatrixFormatProvider> snapshot = providers
     "No provider found for extension '${ext}'. Available: ${snapshot.keySet().join(EXTENSION_SEPARATOR)}"
   }
@@ -230,7 +230,7 @@ class FormatRegistry {
     ServiceLoader<MatrixFormatProvider> loader = ServiceLoader.load(MatrixFormatProvider)
     for (MatrixFormatProvider provider : loader) {
       for (String ext : provider.supportedExtensions()) {
-        String lowerExt = ext.toLowerCase()
+        String lowerExt = ext.toLowerCase(Locale.ROOT)
         if (loadedProviders.containsKey(lowerExt)) {
           log.warn("Extension '${lowerExt}' already registered by ${loadedProviders[lowerExt].formatName()}, " +
               "ignoring ${provider.formatName()}")

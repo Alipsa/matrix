@@ -3,9 +3,12 @@ package se.alipsa.matrix.core
 import se.alipsa.matrix.core.util.RollingNumericAccumulator
 import se.alipsa.matrix.core.util.RollingWindowHelper
 import se.alipsa.matrix.core.util.RollingWindowOptions
+import se.alipsa.matrix.core.util.ValueComparison
 
 /**
  * Rolling window operations for a {@link Matrix}.
+ * Built-in numeric operations skip null and non-finite values and count only finite numbers
+ * toward minPeriods. Custom apply counts raw rows, unlike RollingColumn.apply's non-null values.
  */
 class RollingMatrix {
 
@@ -142,7 +145,7 @@ class RollingMatrix {
         IntRange windowRange = windowRangesByRowIndex[rowIndex]
         for (int orderedIndex = windowRange.from; orderedIndex <= windowRange.to; orderedIndex++) {
           Object value = sourceColumn[orderedRowIndices[orderedIndex]]
-          if (value instanceof Number) {
+          if (value instanceof Number && !ValueComparison.isNonFiniteFloatingPoint(value)) {
             values.add(value as Number)
           }
         }

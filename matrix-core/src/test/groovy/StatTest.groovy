@@ -28,7 +28,7 @@ class StatTest {
 
     assertEquals(2.0g, mean(matrix[0], 1))
     def m = means(matrix, [1, 2])
-    assertEquals(10 / 3, m[0])
+    assertEquals(10.0G.divide(3.0G, java.math.MathContext.DECIMAL128), m[0])
     assertEquals(1.95g, m[1])
 
     Matrix table = Matrix.builder().columnNames(["v0", "v1", "v2"]).rows(matrix).build()

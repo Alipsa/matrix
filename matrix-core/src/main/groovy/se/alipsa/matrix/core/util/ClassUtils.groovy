@@ -8,6 +8,17 @@ package se.alipsa.matrix.core.util
  */
 class ClassUtils {
 
+  /**
+   * Tests raw assignability, allowing null values and unconstrained declarations.
+   * @param declared column declaration, including primitives
+   * @param value incoming cell value
+   * @return true if validate(true) would accept the value
+   */
+  static boolean isCompatibleWith(Class declared, Object value) {
+    Class wrapped = primitiveWrapper(declared)
+    value == null || wrapped == null || wrapped == Object || wrapped.isInstance(value)
+  }
+
   static Class primitiveWrapper(Class it) {
     if (it == boolean) {
       return Boolean
@@ -66,13 +77,11 @@ class ClassUtils {
       return findNearestNumberClass(updatedClass as Class<? extends Number>, columnType as Class<? extends Number>)
     }
 
-    def previous = updatedClass
     while (!updatedClass.isAssignableFrom(columnType)) {
       updatedClass = updatedClass.getSuperclass()
       if (updatedClass == null) {
-        return previous
+        return Object
       }
-      previous = updatedClass
     }
 
     return updatedClass

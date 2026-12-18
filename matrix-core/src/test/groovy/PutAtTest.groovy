@@ -160,4 +160,22 @@ class PutAtTest {
     }
   }
 
+
+  @Test
+  void testAppendPadsWholeRowAndRejectsFractionalIndices() {
+    Matrix m = Matrix.builder().data(a: [1, 2], b: [3, 4]).build()
+    m[2, 0] = 9
+    assert m.column('a') == [1, 2, 9]
+    assert m.column('b') == [3, 4, null]
+    assert m.validate().isEmpty()
+    m[2, -1] = 8
+    assert m.row(2).toList() == [9, 8]
+    assertThrows(IndexOutOfBoundsException) { m[4, 0] = 1 }
+    assertThrows(IllegalArgumentException) { m[1.5, 0] = 1 }
+    assertThrows(IllegalArgumentException) { m[0, 0.5] = 1 }
+    m.column(1).remove(2)
+    assertThrows(IllegalArgumentException) { m[2, 1] = 1 }
+    assertThrows(IllegalArgumentException) { m[3, 0] = 1 }
+  }
+
 }

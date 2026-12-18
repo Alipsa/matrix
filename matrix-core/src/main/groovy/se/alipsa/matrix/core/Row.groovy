@@ -4,6 +4,7 @@ import groovy.transform.PackageScope
 
 import org.codehaus.groovy.runtime.DefaultGroovyMethods
 
+import se.alipsa.matrix.core.util.ClassUtils
 import se.alipsa.matrix.core.util.ValueComparison
 
 
@@ -29,6 +30,7 @@ class Row implements GroovyObject, List<Object> {
 
     private static final String UNSUPPORTED_MUTATION_MESSAGE = 'Adding and deleting values from a row is not supported.'
     private static final String UNSUPPORTED_SORT_MESSAGE = 'Sorting a row is not supported because it would move values across columns and can violate their declared types.'
+    private static final Set<Class> INTEGER_TARGETS = [Byte, Short, Integer, Long, BigInteger] as Set<Class>
     private static final String UNKNOWN_COLUMN_MESSAGE_PREFIX = 'Failed to find a column with the name '
 
     @PackageScope
@@ -52,7 +54,17 @@ class Row implements GroovyObject, List<Object> {
         this.parentVersion = parent.structuralVersion()
     }
 
+    /**
+     * Creates an attached snapshot using the supplied content.
+     * @param rowNumber parent row index
+     * @param rowContent values, one per parent column
+     * @param parent parent matrix
+     * @throws IllegalArgumentException if the content width differs from the parent
+     */
     Row(int rowNumber, List<?> rowContent, Matrix parent) {
+        if (rowContent == null || rowContent.size() != parent.columnCount()) {
+            throw new IllegalArgumentException('Row content size must match parent column count')
+        }
         this.rowNumber = rowNumber
         this.content = rowContent as List<Object>
         columnNames = Collections.unmodifiableList(parent.columnNames().collect())
@@ -241,7 +253,9 @@ class Row implements GroovyObject, List<Object> {
     }
 
     /**
-     * Change a value at the specified index
+     * Change a value at the specified index.
+     * Raw assignment does not enforce declared column types; use Matrix.validate(true)
+     * to check compatibility. Row.move validates destination types before writing.
      *
      * @param index index of the element to replace
      * @param element element to be stored at the specified position
@@ -407,24 +421,30 @@ class Row implements GroovyObject, List<Object> {
      * Short notation to get a value e.g. <code>def val = row[1]</code>
      *
      * @param index the column index
+     * Numeric integer targets truncate toward zero, then reject overflow;
+     * NaN/infinity return null. Unboxing a missing result fails rather than fabricating zero.
      * @return the value as the type specified in the types() assignment
+     * @throws IllegalArgumentException for numeric overflow or invalid integer text
      */
     <T> T getAt(int index) {
         Class<T> type = types[index] as Class<T>
         def value = get(index)
-        return value == null ? null : value.asType(type)
+        return coerceDefault(value, type)
     }
 
     /**
      * Short notation to get a value e.g. <code>def val = row[foo]</code>
      *
      * @param index the column index
+     * Numeric integer targets truncate toward zero, then reject overflow;
+     * NaN/infinity return null. Unboxing a missing result fails rather than fabricating zero.
      * @return the value as the type specified in the types() assignment
+     * @throws IllegalArgumentException for numeric overflow or invalid integer text
      */
     <T> T getAt(Number index) {
         Class<T> type = types[index.intValue()] as Class<T>
         def value = get(index.intValue())
-        return value == null ? null : value.asType(type)
+        return coerceDefault(value, type)
     }
 
     /**
@@ -433,17 +453,21 @@ class Row implements GroovyObject, List<Object> {
      *
      * @param index the index position of the variable (column) to get
      * @param type the class to convert the result to (using the ValueConverter)
+     * Integer targets truncate toward zero and return null for NaN/infinity.
      * @return the value converted to the type specified
      */
     <T> T getAt(Number index, Class<T> type) {
-        return ValueConverter.convert(get(index.intValue()), type)
+        return coerceTyped(get(index.intValue()), type, null)
     }
 
     /**
      * Short notation to get a value e.g. <code>def val = row['foo']</code>
      *
      * @param columnName the column name to get the value from
+     * Numeric integer targets truncate toward zero, then reject overflow;
+     * NaN/infinity return null. Unboxing a missing result fails rather than fabricating zero.
      * @return the value as the type specified in the types() assignment
+     * @throws IllegalArgumentException for numeric overflow or invalid integer text
      */
     <T> T getAt(String columnName) {
         int idx = columnNames.indexOf(columnName)
@@ -452,7 +476,7 @@ class Row implements GroovyObject, List<Object> {
         }
         Class<T> type = types[idx] as Class<T>
         def value = get(idx)
-        return value == null ? null : value.asType(type)
+        return coerceDefault(value, type)
     }
 
     /**
@@ -461,6 +485,7 @@ class Row implements GroovyObject, List<Object> {
      *
      * @param columnName the name of the variable (column) to get
      * @param type the class to convert the result to (using the ValueConverter)
+     * Integer targets truncate toward zero and return null for NaN/infinity.
      * @return the value converted to the type specified
      */
     <T> T getAt(String columnName, Class<T> type, T valueIfNull = null) {
@@ -468,7 +493,7 @@ class Row implements GroovyObject, List<Object> {
         if (idx == COLUMN_NOT_FOUND) {
             throw new IllegalArgumentException(UNKNOWN_COLUMN_MESSAGE_PREFIX + columnName)
         }
-        ValueConverter.convert(get(idx), type, null, null, valueIfNull)
+        coerceTyped(get(idx), type, valueIfNull)
     }
 
     /**
@@ -619,6 +644,74 @@ class Row implements GroovyObject, List<Object> {
         DefaultGroovyMethods.asType(this, type as Class<Object>)
     }
 
+  private static <T> T coerceTyped(Object value, Class<T> target, T valueIfNull) {
+    Class wrapped = ClassUtils.primitiveWrapper(target)
+    if ((wrapped == BigInteger && value instanceof Number) ||
+        (wrapped == Long && (value instanceof Double || value instanceof Float))) {
+      T converted = coerceDefault(value, target)
+      return converted == null ? valueIfNull : converted
+    }
+    ValueConverter.convert(value, target, null, null, valueIfNull)
+  }
+
+  private static <T> T coerceDefault(Object value, Class<T> target) {
+    if (value == null) {
+      return null
+    }
+    Class wrapped = ClassUtils.primitiveWrapper(target)
+    if (value instanceof Number && INTEGER_TARGETS.contains(wrapped)) {
+      if (ValueComparison.isNonFiniteFloatingPoint(value)) {
+        return null
+      }
+      if (wrapped == BigInteger) {
+        BigDecimal decimal = ValueConverter.asBigDecimal(value)
+        return decimal == null ? null : decimal.toBigInteger().asType(target)
+      }
+      long min = wrapped == Byte ? Byte.MIN_VALUE : wrapped == Short ? Short.MIN_VALUE : wrapped == Integer ? Integer.MIN_VALUE : Long.MIN_VALUE
+      long max = wrapped == Byte ? Byte.MAX_VALUE : wrapped == Short ? Short.MAX_VALUE : wrapped == Integer ? Integer.MAX_VALUE : Long.MAX_VALUE
+      if (value instanceof Byte || value instanceof Short || value instanceof Integer || value instanceof Long) {
+        long integral = value.longValue()
+        if (integral < min || integral > max) {
+          throw new IllegalArgumentException("Value $value is out of range for ${wrapped.simpleName}")
+        }
+        return value.asType(target)
+      }
+      if (value instanceof Double || value instanceof Float) {
+        double floating = value.doubleValue()
+        boolean fits = wrapped == Long
+            ? floating >= (double) Long.MIN_VALUE && floating < (double) Long.MAX_VALUE
+            : floating > (double) min - 1 && floating < (double) max + 1
+        if (!fits) {
+          throw new IllegalArgumentException("Value $value is out of range for ${wrapped.simpleName}")
+        }
+        return value.asType(target)
+      }
+      BigDecimal decimal = ValueConverter.asBigDecimal(value)
+      if (decimal == null) {
+        return null
+      }
+      BigInteger integral = decimal.toBigInteger()
+      if (integral < BigInteger.valueOf(min) || integral > BigInteger.valueOf(max)) {
+        throw new IllegalArgumentException("Value $value is out of range for ${wrapped.simpleName}")
+      }
+      return integral.asType(target)
+    }
+    try {
+      value.asType(target)
+    } catch (org.codehaus.groovy.runtime.typehandling.GroovyCastException exception) {
+      if (INTEGER_TARGETS.contains(wrapped)) {
+        throw new IllegalArgumentException("Cannot convert $value to ${wrapped.simpleName}", exception)
+      }
+      throw exception
+    }
+  }
+
+  /**
+   * Moves a cell within this row, rejecting incompatible destination types before mutation.
+   * @param fromIndex original position
+   * @param toIndex destination position
+   * @return this row
+   */
   Row move(int fromIndex, int toIndex) {
     if (fromIndex < 0 || fromIndex >= size() || toIndex < 0 || toIndex >= size()) {
       throw new IndexOutOfBoundsException('Invalid indices for move operation')
@@ -630,9 +723,13 @@ class Row implements GroovyObject, List<Object> {
 
     // 2. Add the element at the destination index
     values.add(toIndex, elementToMove)
+    List<Class> destinationTypes = parent == null ? types : parent.types()
     values.eachWithIndex { Object entry, int i ->
-      set(i, entry)
+      if (!ClassUtils.isCompatibleWith(destinationTypes[i], entry)) {
+        throw new IllegalArgumentException("Value at destination $i is incompatible with ${destinationTypes[i].name}")
+      }
     }
+    values.eachWithIndex { Object entry, int i -> set(i, entry) }
     this
   }
 

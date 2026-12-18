@@ -21,7 +21,8 @@ class RollingWindowOptions {
    * Create validated rolling options.
    *
    * @param window the rolling window size
-   * @param minPeriods the minimum number of values required for a result
+   * @param minPeriods minimum finite numeric count for built-ins; custom Matrix.apply counts
+   * raw rows and custom Column.apply counts non-null values
    * @param center whether the window should be centered on the current row
    * @param by optional matrix column name used for rolling order
    */

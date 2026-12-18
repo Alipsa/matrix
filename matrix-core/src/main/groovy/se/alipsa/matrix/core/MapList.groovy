@@ -9,14 +9,23 @@ package se.alipsa.matrix.core
 @SuppressWarnings('JavadocMissingParamDescription')
 class MapList<M,L> {
 
-  Map<M, List<L>> data = [:]
+  private final Map<M, List<L>> data = [:]
+
+  /**
+   * Returns an unmodifiable live map view; list values remain live and mutable.
+   * For example, {@code getData().get(key).add(value)} changes the stored list.
+   * @return the live map view
+   */
+  Map<M, List<L>> getData() {
+    Collections.unmodifiableMap(data)
+  }
 
   void add(M key, L value) {
     getOrCreate(key).add(value)
   }
 
   /**
-   * Fetches the entire list associated with the key
+   * Fetches the live mutable list associated with the key; changes update this MapList.
    * <code>
    *   MapList<Integer, String> ml = new MapList<>()
    *   ml[1] = 'Foo'

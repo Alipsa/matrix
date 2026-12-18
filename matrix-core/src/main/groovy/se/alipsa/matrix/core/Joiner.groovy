@@ -397,11 +397,7 @@ class Joiner {
       if (value == null) {
         return false
       }
-      if (value instanceof Double || value instanceof Float) {
-        double number = (value as Number).doubleValue()
-        return !Double.isNaN(number) && !Double.isInfinite(number)
-      }
-      true
+      !ValueComparison.isNonFiniteFloatingPoint(value)
     }
   }
 

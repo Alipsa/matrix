@@ -19,7 +19,7 @@ class Summary {
   }
 
   def getAt(String column, key) {
-    data[column][key]
+    data[column]?.get(key)
   }
 
   Object getProperty(String key) {

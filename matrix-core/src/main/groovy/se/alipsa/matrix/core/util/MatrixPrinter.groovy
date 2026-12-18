@@ -11,10 +11,10 @@ import se.alipsa.matrix.core.Matrix
 class MatrixPrinter {
 
   /**
-   * This method is primarily meant for human viewíng of the content of the matrix
+   * This method is primarily meant for human viewing of the content of the matrix
    *
    * @param rows the number of observations to include in the result
-   * @param includeHeader optional, defaults to false
+   * @param includeHeader optional, defaults to true
    * @param delimiter optional defaults to tab (\t)
    * @param lineEnding optional defaults to newline (\n)
    * @param maxColumnLength optional defaults to 50

@@ -2,6 +2,8 @@ package se.alipsa.matrix.core
 
 import groovy.transform.CompileDynamic
 
+import se.alipsa.matrix.core.util.ValueComparison
+
 /**
  * Represents the result of a {@code groupBy} operation on a {@link Matrix}.
  *
@@ -20,6 +22,7 @@ class GroupedMatrix {
 
   private final Matrix source
   private final List<String> groupColumns
+  private final Map<List<?>, Matrix> numericLookup = [:]
   private final Map<List<?>, Matrix> groups
 
   /**
@@ -56,6 +59,7 @@ class GroupedMatrix {
       }
       List<?> normalizedKey = Collections.unmodifiableList(new ArrayList<>(entry.key))
       normalizedGroups[normalizedKey] = entry.value
+      numericLookup.putIfAbsent(normalizedKey.collect { ValueComparison.normalizeKey(it) }, entry.value)
     }
     this.groups = Collections.unmodifiableMap(normalizedGroups)
   }
@@ -63,7 +67,9 @@ class GroupedMatrix {
   /**
    * Return the sub-matrix for the given compound key values.
    *
-   * <p>The number of keys must match the number of group columns.</p>
+   * <p>The number of keys must match the number of group columns. Numeric probes
+   * normalize across types, decimal scales and signed zero; displayed keys retain
+   * first-seen raw representatives.</p>
    *
    * @param keys the key values, one per group column
    * @return the sub-matrix, or null if no group matches
@@ -74,7 +80,7 @@ class GroupedMatrix {
           "Expected ${groupColumns.size()} key value(s) for group columns ${groupColumns} but got ${keys.length}"
       )
     }
-    groups[keys as List<?>]
+    numericLookup[keys.collect { ValueComparison.normalizeKey(it) }]
   }
 
   /**

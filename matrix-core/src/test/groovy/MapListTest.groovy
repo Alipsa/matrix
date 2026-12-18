@@ -65,4 +65,23 @@ class MapListTest {
     assertIterableEquals(['Bar'], ml.get(1))
   }
 
+
+  @Test
+  void testReadOnlyMapLiveListsAndFinalProperty() {
+    MapList<String, Integer> ml = new MapList<>()
+    ml.add('a', 1)
+    def view = ml.data
+    assertEquals(view, ml.getData())
+    assertFalse(MapList.methods.any { it.name == 'setData' && it.parameterTypes.toList() == [Map] })
+    assertThrows(ReadOnlyPropertyException) { ml.data = [:] }
+    assertThrows(UnsupportedOperationException) { view.put('b', [2]) }
+    assertThrows(UnsupportedOperationException) { view.remove('a') }
+    assertThrows(UnsupportedOperationException) { view.clear() }
+    assertThrows(UnsupportedOperationException) { view.entrySet().first().setValue([3]) }
+    ml.add('b', 2)
+    assertEquals([2], view.b)
+    view.a << 3
+    assertEquals([1, 3], ml.get('a'))
+  }
+
 }

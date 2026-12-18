@@ -5,6 +5,7 @@ import groovy.transform.PackageScope
 
 import se.alipsa.matrix.core.util.ClassUtils
 import se.alipsa.matrix.core.util.ClipboardUtil
+import se.alipsa.matrix.core.util.CsvHelper
 import se.alipsa.matrix.core.util.Logger
 import se.alipsa.matrix.core.util.SourceNameUtil
 
@@ -35,7 +36,6 @@ import java.time.YearMonth
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
-import java.util.regex.Pattern
 
 /**
  * Fluent builder for constructing matrices from rows, columns, files, streams, CSV text and JDBC results.
@@ -48,10 +48,8 @@ class MatrixBuilder {
   private static final List<String> DEFAULT_NULL_STRINGS = ['NULL', 'null', 'NA']
   private static final String DOT = '.'
   private static final String COMMA = ','
-  private static final int PRESERVE_EMPTY_FIELDS = -1
   private static final int UNKNOWN_SIZE = -1
   private static final int ARRAY_CLASS_PREFIX_LENGTH = 2
-  private static final int ESCAPED_QUOTE_COUNT = 2
   private static final String ARRAY_PREFIX = '['
   private static final Map<String, Class> PRIMITIVE_ARRAY_COMPONENTS = [
       Z: boolean,
@@ -139,13 +137,22 @@ class MatrixBuilder {
     this.matrixName = matrixName
   }
 
+  /**
+   * Replaces the column data and clears a previous zero-column row count.
+   * @param columns replacement column data
+   */
+  void setColumns(List<List> columns) {
+    this.@columns = columns
+    explicitRowCount = 0
+  }
+
   Matrix build() {
     Matrix m = new Matrix(matrixName, headerList, columns, dataTypes)
     if (explicitRowCount > 0) {
       m.setRowCount(explicitRowCount)
     }
     if (!metadata.isEmpty()) {
-      (m.metaData as Map<String, Object>).putAll(metadata)
+      m.metaData.putAll(metadata)
     }
     if (indexColumns != null && !indexColumns.isEmpty()) {
       m.createIndex(indexColumns as String[])
@@ -195,12 +202,14 @@ class MatrixBuilder {
     if (columns.size() > 0 && !(columns[0] instanceof List)) {
       throw new IllegalArgumentException("The List of columns does not contain lists but ${columns[0].class}")
     }
+    this.explicitRowCount = 0
     this.columns = columns
     this
   }
 
   MatrixBuilder columns(List... columns) {
     clearPendingIndexColumns()
+    this.explicitRowCount = 0
     this.columns = columns as List<List>
     this
   }
@@ -279,6 +288,9 @@ class MatrixBuilder {
       throw new IllegalArgumentException(
           "The number of elements in the row (${row.size()}) does not match the number of columns (${expectedSize})"
       )
+    }
+    if (!row.isEmpty()) {
+      explicitRowCount = 0
     }
     row.eachWithIndex { it, idx ->
       if (columns.size() <= idx) {
@@ -484,9 +496,10 @@ class MatrixBuilder {
    * matrix-csv library.
    *
    * @param file
-   * @param delimiter
-   * @param stringQuote
-   * @param firstRowAsHeader
+   * Physical-line reader: multiline quoted cells and comment directives are unsupported.
+   * @param delimiter column separator, default ','
+   * @param stringQuote quote token, default empty (disabled)
+   * @param firstRowAsHeader true by default
    * @return
    */
   MatrixBuilder data(File file, String delimiter = ',', String stringQuote = '', boolean firstRowAsHeader = true, List<String> nullStrings=DEFAULT_NULL_STRINGS) {
@@ -502,9 +515,10 @@ class MatrixBuilder {
    * matrix-csv library.
    *
    * @param file
-   * @param delimiter
-   * @param stringQuote
-   * @param firstRowAsHeader
+   * Physical-line reader: multiline quoted cells and comment directives are unsupported.
+   * @param delimiter column separator, default ','
+   * @param stringQuote quote token, default empty (disabled)
+   * @param firstRowAsHeader true by default
    * @return
    */
   MatrixBuilder data(Path file, String delimiter = ',', String stringQuote = '', boolean firstRowAsHeader = true, List<String> nullStrings=DEFAULT_NULL_STRINGS) {
@@ -521,9 +535,10 @@ class MatrixBuilder {
    * For a much more robust solution, use the CsvImporter in the matrix-csv library.
    *
    * @param url
-   * @param delimiter
-   * @param stringQuote
-   * @param firstRowAsHeader
+   * Physical-line reader: multiline quoted cells and comment directives are unsupported.
+   * @param delimiter column separator, default ','
+   * @param stringQuote quote token, default empty (disabled)
+   * @param firstRowAsHeader true by default
    * @return
    */
   MatrixBuilder data(URL url, String delimiter = ',', String stringQuote = '', boolean firstRowAsHeader = true, List<String> nullStrings=DEFAULT_NULL_STRINGS) {
@@ -558,9 +573,10 @@ class MatrixBuilder {
    * matrix-csv library.
    *
    * @param inputStream
-   * @param delimiter
-   * @param stringQuote
-   * @param firstRowAsHeader
+   * Physical-line reader: multiline quoted cells and comment directives are unsupported.
+   * @param delimiter column separator, default ','
+   * @param stringQuote quote token, default empty (disabled)
+   * @param firstRowAsHeader true by default
    * @return
    */
   MatrixBuilder data(InputStream inputStream, String delimiter = ',', String stringQuote = '', boolean firstRowAsHeader = true, List<String> nullStrings=DEFAULT_NULL_STRINGS) {
@@ -601,7 +617,12 @@ class MatrixBuilder {
    *   <li>String: all other values</li>
    * </ul>
    *
-   * @param csvContent the CSV string to parse
+   * Supports quoted embedded row delimiters. All cells are trimmed and configured
+   * nullStrings become null, even when quoted. A stray field-start quote closed on a
+   * later line can merge records indistinguishably from an intentional multiline cell.
+   * File/Path/URL/InputStream data methods read physical lines and do not support multiline
+   * quoted cells or comment directives; their default stringQuote is empty.
+   * @param content the CSV string to parse
    * @param options optional parameters:
    *   - quoteString (String) string quote, default '"'
    *   - delimiter (String) column delimiter, default ','
@@ -632,7 +653,7 @@ class MatrixBuilder {
         ? options.nullStrings as List<String>
         : DEFAULT_NULL_STRINGS
 
-    List<String> lines = content.split(Pattern.quote(rowDelimiter), PRESERVE_EMPTY_FIELDS) as List<String>
+    List<String> lines = CsvHelper.splitRecords(content, delimiter, rowDelimiter, quoteString, lineComment)
     while (!lines.isEmpty() && lines.last().isEmpty()) {
       lines.remove(lines.size() - 1)
     }
@@ -708,7 +729,7 @@ class MatrixBuilder {
       return false
     }
     String after = trimmed.substring(lineComment.length()).trim()
-    String lowerAfter = after.toLowerCase()
+    String lowerAfter = after.toLowerCase(Locale.ROOT)
     if (lowerAfter.startsWith(NAME_DIRECTIVE)) {
       String nameSpec = after.substring(NAME_DIRECTIVE.length()).trim()
       if (!nameSpec.isEmpty()) {
@@ -831,38 +852,7 @@ class MatrixBuilder {
    * to be treated as part of the current field — a warning is logged in that case.
    */
   private static List<String> splitDelimitedLine(String line, String delimiter, String quoteString) {
-    if (quoteString == null || quoteString.isEmpty()) {
-      return line.split(Pattern.quote(delimiter), PRESERVE_EMPTY_FIELDS) as List<String>
-    }
-
-    List<String> values = []
-    StringBuilder current = new StringBuilder()
-    boolean inQuotes = false
-    int i = 0
-    while (i < line.length()) {
-      if (line.startsWith(quoteString, i)) {
-        int nextQuoteIndex = i + quoteString.length()
-        if (inQuotes && line.startsWith(quoteString, nextQuoteIndex)) {
-          current.append(quoteString)
-          i += quoteString.length() * ESCAPED_QUOTE_COUNT
-        } else {
-          inQuotes = !inQuotes
-          i += quoteString.length()
-        }
-      } else if (!inQuotes && line.startsWith(delimiter, i)) {
-        values << current.toString()
-        current.setLength(0)
-        i += delimiter.length()
-      } else {
-        current.append(line.charAt(i))
-        i++
-      }
-    }
-    if (inQuotes) {
-      log.warn("Unclosed quote in CSV line — remainder treated as part of current field: ${line}")
-    }
-    values << current.toString()
-    values
+    CsvHelper.splitFields(line, delimiter, quoteString)
   }
 
   private static Class resolveTypeName(String rawName) {

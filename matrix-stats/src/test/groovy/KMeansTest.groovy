@@ -101,4 +101,12 @@ class KMeansTest {
     assertEquals(m.rowCount(), clustered.rowCount(), 'Should have same row count after clustering')
     assertTrue(clustered.columnNames().contains('Group'), "Matrix should contain 'Group' column")
   }
+
+  @Test
+  void testNullCellReportsColumnPosition() {
+    Matrix m = Matrix.builder().data(x: [1d, null, 3d], y: [1d, 2d, 3d]).types(Double, Double).build()
+    def exception = assertThrows(IllegalArgumentException) { new KMeans(m).fit(['x', 'y'], 2) }
+    assertTrue(exception.message.contains('index 0'))
+  }
+
 }

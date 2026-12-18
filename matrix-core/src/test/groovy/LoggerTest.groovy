@@ -163,4 +163,11 @@ class LoggerTest {
   private static String formatMessage(String format, Object... args) {
     FORMAT_MESSAGE.invoke(null, format, args as Object[]) as String
   }
+
+  @Test
+  void testLiteralPercentWithArgumentsNeverThrows() {
+    assertEquals('100% done for %s [x]', FORMAT_MESSAGE.invoke(null, '100% done for %s', ['x'] as Object[]))
+    Logger.getLogger('percent').info('100% done for %s', 'x')
+  }
+
 }

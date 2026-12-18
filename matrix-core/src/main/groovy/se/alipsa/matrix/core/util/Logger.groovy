@@ -160,7 +160,11 @@ class Logger {
     if (args == null || args.length == 0) {
       return normalizedFormat
     }
-    String.format(normalizedFormat, args)
+    try {
+      String.format(normalizedFormat, args)
+    } catch (IllegalArgumentException ignored) {
+      "$normalizedFormat ${Arrays.toString(args)}"
+    }
   }
 
   private static System.Logger.Level toSystemLevel(LogLevel level) {
