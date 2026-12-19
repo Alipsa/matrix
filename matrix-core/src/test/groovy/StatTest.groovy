@@ -28,7 +28,7 @@ class StatTest {
 
     assertEquals(2.0g, mean(matrix[0], 1))
     def m = means(matrix, [1, 2])
-    assertEquals(10 / 3, m[0])
+    assertEquals(10.0G.divide(3.0G, java.math.MathContext.DECIMAL128), m[0])
     assertEquals(1.95g, m[1])
 
     Matrix table = Matrix.builder().columnNames(["v0", "v1", "v2"]).rows(matrix).build()
@@ -268,10 +268,16 @@ class StatTest {
             ])
         .types([Number, double, Integer])
         .build()
-    assertIterableEquals([5.3, 3.0d, 6i], sum(table))
-    assertIterableEquals([3.0d, 6i], sum(table, 'v1', 'v2'))
-    assertIterableEquals([3.0d, 6i], sum(table, 1..2))
-    assertIterableEquals([5.3, 6i], sum(table, [0, 2]))
+    [[expected: [5.3, 3, 6], actual: sum(table)],
+     [expected: [3, 6], actual: sum(table, 'v1', 'v2')],
+     [expected: [3, 6], actual: sum(table, 1..2)],
+     [expected: [5.3, 6], actual: sum(table, [0, 2])]].each { Map example ->
+      assertEquals(example.expected.size(), example.actual.size())
+      example.expected.eachWithIndex { Number value, int i ->
+        assertEquals(value, example.actual[i])
+        assertInstanceOf(BigDecimal, example.actual[i])
+      }
+    }
   }
 
   @Test

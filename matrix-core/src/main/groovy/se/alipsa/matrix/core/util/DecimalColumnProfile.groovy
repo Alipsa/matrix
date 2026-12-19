@@ -38,14 +38,14 @@ final class DecimalColumnProfile {
 
   /**
    * Returns a profile that also accommodates the supplied decimal-compatible value.
-   * Null values leave this profile unchanged, allowing callers to profile streams
+   * Null and non-finite floating values leave this profile unchanged, allowing callers to profile streams
    * without materializing every value.
    *
    * @param value decimal-compatible value to include, or null
    * @return a profile that can represent this profile's values and {@code value}
    */
   DecimalColumnProfile include(Number value) {
-    if (value == null) {
+    if (value == null || ValueComparison.isNonFiniteFloatingPoint(value)) {
       return this
     }
     BigDecimal decimal = value instanceof BigDecimal

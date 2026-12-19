@@ -48,7 +48,7 @@ class MatrixCleaningTest {
     assertEquals(Integer, filled.column('a').get(0).getClass())
     assertEquals('unknown', filled[0, 'b'])
     assertEquals(1, filled.lookup(1).rowCount())
-    assertEquals(0, filled.lookup(1L).rowCount())
+    assertEquals(1, filled.lookup(1L).rowCount())
     assertEquals(1, matrix.lookup((Object) null).rowCount())
     assertEquals('fill', filled.matrixName)
     assertNull(matrix.column('a').get(0))

@@ -63,6 +63,20 @@ class FormatRegistryTest {
   }
 
   @Test
+  void testDescribeSeparatesReadAndWriteLines() {
+    def constructor = FormatRegistry.getDeclaredConstructor()
+    constructor.accessible = true
+    FormatRegistry registry = constructor.newInstance()
+    def providers = FormatRegistry.getDeclaredField('providers')
+    providers.accessible = true
+    providers.set(registry, [test: new RecordingProvider()])
+    def loaded = FormatRegistry.getDeclaredField('loaded')
+    loaded.accessible = true
+    loaded.setBoolean(registry, true)
+    assertTrue(registry.describe().contains('Read: yes\n  Write: yes\n'))
+  }
+
+  @Test
   void testDescribeWithNoProviders() {
     // At least verify describe() does not throw when no providers are loaded
     String desc = FormatRegistry.instance.describe()

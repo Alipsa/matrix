@@ -10,7 +10,9 @@ class OptionMaps {
   }
 
   /**
-   * Returns a new map with all keys lower-cased for case-insensitive lookups.
+   * Returns a new map with all keys lower-cased using Locale.ROOT.
+   * Case-insensitive collisions are resolved last-wins in iteration order;
+   * a null key becomes the string "null". No collision exception is thrown.
    *
    * @param options the original options map
    * @return a mutable map keyed by lower-case strings

@@ -1,6 +1,5 @@
 package se.alipsa.matrix.core
 
-import groovyjarjarantlr4.v4.runtime.misc.NotNull
 
 import java.sql.Date as SqlDate
 import java.text.NumberFormat
@@ -21,12 +20,12 @@ class ListConverter {
 
   private static final String ISO_LOCAL_DATE_FORMAT = 'yyyy-MM-dd'
 
-  static <T> List<T> convert(Collection<?> list, @NotNull Class<T> type, Locale numberFormat, T valueIfNull = null,
+  static <T> List<T> convert(Collection<?> list, Class<T> type, Locale numberFormat, T valueIfNull = null,
                              String dateTimeFormat = null) {
     convert(list, type, valueIfNull, dateTimeFormat, NumberFormat.getInstance(numberFormat))
   }
 
-  static <T> List<T> convert(Collection<?> list, @NotNull Class<T> type, T valueIfNull = null,
+  static <T> List<T> convert(Collection<?> list, Class<T> type, T valueIfNull = null,
                              String dateTimeFormat = null, NumberFormat numberFormat = null) {
     List<T> c = []
     list.eachWithIndex { it, idx ->
@@ -206,12 +205,19 @@ class ListConverter {
   }
 
   /**
-   * Commons math uses double arrays, so this makes usage of commons math simple
+   * Converts numeric values to a primitive array for numeric libraries.
+   * @param numbers numeric input list
+   * @return converted values
+   * @throws IllegalArgumentException naming the first null element index
    */
   static double[] toDoubleArray(List<? extends Number> numbers) {
     double[] list = new double[numbers.size()]
     for (int i = 0; i < list.length; i++) {
-      list[i] = numbers.get(i).doubleValue()
+      Number value = numbers.get(i)
+      if (value == null) {
+        throw new IllegalArgumentException("Null element at index $i cannot be converted to double")
+      }
+      list[i] = value.doubleValue()
     }
     return list
   }

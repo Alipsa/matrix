@@ -249,7 +249,7 @@ while IFS='|' read -r listing_path entries directories; do
   path_directories["$listing_path"]=$directories
 done <<< "$listing_output"
 if (( ${#releasing[@]} == 0 )); then
-  if [[ "$manifest_mode" != true && -e "$matrix_repo" ]] && find "$matrix_repo" -mindepth 1 -print -quit | grep -q .; then
+  if [[ "$manifest_mode" != true && -e "$matrix_repo" ]] && grep -q . < <(find "$matrix_repo" -mindepth 1 -print -quit); then
     echo "$matrix_repo is not empty although no modules were under release" >&2
     exit 1
   fi

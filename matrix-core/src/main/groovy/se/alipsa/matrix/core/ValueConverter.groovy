@@ -2,6 +2,8 @@ package se.alipsa.matrix.core
 
 import static se.alipsa.matrix.core.util.ClassUtils.primitiveWrapper
 
+import se.alipsa.matrix.core.util.ValueComparison
+
 import java.sql.Date
 import java.sql.Time
 import java.sql.Timestamp
@@ -168,11 +170,8 @@ class ValueConverter {
     if (num == null) {
       return null
     }
-    if (num instanceof Double || num instanceof Float) {
-      double v = num as double
-      if (Double.isNaN(v) || Double.isInfinite(v)) {
-        return null
-      }
+    if (ValueComparison.isNonFiniteFloatingPoint(num)) {
+      return null
     }
     try {
       num as BigDecimal
@@ -252,7 +251,7 @@ class ValueConverter {
     if (val == null) {
       return null
     }
-    return val.toLowerCase() in [ONE_TEXT, TRUE_TEXT, 'on', 'yes']
+    return val.toLowerCase(Locale.ROOT) in [ONE_TEXT, TRUE_TEXT, 'on', 'yes']
   }
 
   static Double asDouble(Double num) {
@@ -378,7 +377,7 @@ class ValueConverter {
       return LocalDateTime.ofInstant(Instant.ofEpochMilli(o.getTime()), ZoneId.systemDefault())
     }
     if (o instanceof Number) {
-      return LocalDateTime.ofEpochSecond(o.toLong(), 0, OffsetDateTime.now().getOffset())
+      return Instant.ofEpochSecond(o.toLong()).atZone(ZoneId.systemDefault()).toLocalDateTime()
     }
     if ("$o".isBlank()) {
       return valueIfNull
@@ -412,7 +411,8 @@ class ValueConverter {
     }
     BigInteger integral = decimal.toBigInteger()
     if (integral < BigInteger.valueOf(min) || integral > BigInteger.valueOf(max)) {
-      throw new IllegalArgumentException("Value ${reported == null ? value : reported} is out of range for $targetName ($min..$max)")
+      Object display = reported == null ? decimal.stripTrailingZeros().toPlainString() : reported
+      throw new IllegalArgumentException("Value $display is out of range for $targetName ($min..$max)")
     }
     integral
   }
@@ -433,7 +433,7 @@ class ValueConverter {
     if (o instanceof Boolean) {
       return o ? 1 : 0
     }
-    String strVal = String.valueOf(o).toLowerCase()
+    String strVal = String.valueOf(o).toLowerCase(Locale.ROOT)
     if (strVal == TRUE_TEXT) {
       return 1
     }
@@ -505,10 +505,12 @@ class ValueConverter {
       return o
     }
     if (o instanceof Number) {
-      int code = o.intValue()
-      return code >= Character.MIN_VALUE && code <= Character.MAX_VALUE
-          ? (Character) (char) code
-          : valueIfNull
+      BigDecimal decimal = asBigDecimal(o)
+      if (decimal == null || decimal.stripTrailingZeros().scale() > 0 ||
+          decimal < Character.MIN_VALUE || decimal > Character.MAX_VALUE) {
+        return valueIfNull
+      }
+      return (Character) (char) decimal.intValue()
     }
     String value = String.valueOf(o)
     value.size() == 1 ? value.charAt(0) : valueIfNull

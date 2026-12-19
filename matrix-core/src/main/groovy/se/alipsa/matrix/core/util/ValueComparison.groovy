@@ -22,13 +22,17 @@ final class ValueComparison {
    *
    * <p>Finite numeric values are represented by a scale-independent BigDecimal so
    * mathematically equal values of different numeric runtime types share the same
-   * hash and equality semantics. Other values, including non-finite floating-point
+   * hash and equality semantics. GStrings become Strings so interpolated and literal
+   * text share keys. Other values, including non-finite floating-point
    * numbers, are returned unchanged.</p>
    *
    * @param value the key value to normalize
-   * @return a canonical finite numeric value, or the original value otherwise
+   * @return a String for GString input, a canonical finite numeric value, or the original value otherwise
    */
   static Object normalizeKey(Object value) {
+    if (value instanceof GString) {
+      return value.toString()
+    }
     if (value instanceof Number && !isNonFiniteFloatingPoint(value)) {
       return value.toBigDecimal().stripTrailingZeros()
     }
@@ -111,7 +115,21 @@ final class ValueComparison {
     (left.toBigDecimal() - right.toBigDecimal()).abs() > allowedDiff
   }
 
-  private static boolean isNonFiniteFloatingPoint(Number value) {
+  /**
+   * Tests whether a value is a floating NaN or infinity.
+   * @param value cell value to inspect
+   * @return true only for non-finite Double/Float values
+   */
+  static boolean isNonFiniteFloatingPoint(Object value) {
+    value instanceof Number && isNonFiniteFloatingPoint(value as Number)
+  }
+
+  /**
+   * Tests a numeric value for NaN or infinity.
+   * @param value numeric value to inspect (null is finite for this predicate)
+   * @return true only for non-finite Double/Float values
+   */
+  static boolean isNonFiniteFloatingPoint(Number value) {
     if (value instanceof Double || value instanceof Float) {
       double floatingPointValue = value.doubleValue()
       return Double.isNaN(floatingPointValue) || Double.isInfinite(floatingPointValue)

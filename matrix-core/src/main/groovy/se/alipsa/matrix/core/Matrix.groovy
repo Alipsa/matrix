@@ -4,7 +4,6 @@ import static se.alipsa.matrix.core.util.ClassUtils.*
 
 import groovy.transform.CompileDynamic
 import groovy.transform.PackageScope
-import groovyjarjarantlr4.v4.runtime.misc.NotNull
 
 import se.alipsa.matrix.core.spi.FormatRegistry
 import se.alipsa.matrix.core.spi.MatrixFormatProvider
@@ -12,8 +11,11 @@ import se.alipsa.matrix.core.util.ClipboardUtil
 import se.alipsa.matrix.core.util.ComparisonHelper
 import se.alipsa.matrix.core.util.CompoundKeyUtil
 import se.alipsa.matrix.core.util.CsvHelper
+import se.alipsa.matrix.core.util.Grouping
 import se.alipsa.matrix.core.util.Logger
 import se.alipsa.matrix.core.util.MatrixPrinter
+import se.alipsa.matrix.core.util.MetadataCopy
+import se.alipsa.matrix.core.util.NumericKeyStrategy
 import se.alipsa.matrix.core.util.RollingWindowHelper
 import se.alipsa.matrix.core.util.RollingWindowOptions
 import se.alipsa.matrix.core.util.RowComparator
@@ -84,7 +86,7 @@ class Matrix implements Iterable<Row>, Cloneable {
   private String mName
   public static final Boolean ASC = Boolean.FALSE
   public static final Boolean DESC = Boolean.TRUE
-  private final Map<String, ?> metaData = [:]
+  private final Map<String, Object> metaData = [:]
 
   /** Column names over which an index has been created. Empty means no index. */
   private List<String> indexedColumnNames = []
@@ -92,6 +94,8 @@ class Matrix implements Iterable<Row>, Cloneable {
   private Map<List<?>, List<Integer>> indexMap = null
   /** Whether the index needs rebuilding before the next lookup. */
   private boolean indexDirty = false
+  /** Key strategies selected when building the current index. */
+  private List<NumericKeyStrategy> indexKeyStrategies = []
 
   static {
     int majorVersion = parseGroovyMajorVersion(GroovySystem.version)
@@ -128,7 +132,7 @@ class Matrix implements Iterable<Row>, Cloneable {
       Class declared = primitiveWrapper(column.type)
       if (checkTypes && declared != null && declared != Object) {
         column.eachWithIndex { Object value, int row ->
-          if (value != null && !declared.isInstance(value)) {
+          if (!isCompatibleWith(declared, value)) {
             issues << new MatrixValidationIssue(code: MatrixValidationCode.INCOMPATIBLE_CELL_TYPE,
                 columnIndex: index, columnName: column.name, rowIndex: row,
                 expectedType: declared, actualType: value.getClass())
@@ -248,14 +252,12 @@ class Matrix implements Iterable<Row>, Cloneable {
   }
 
   private static Object duplicateKey(Object value) {
-    if (value instanceof Double || value instanceof Float) {
+    if (ValueComparison.isNonFiniteFloatingPoint(value)) {
       double number = (value as Number).doubleValue()
       if (Double.isNaN(number)) {
         return NonfiniteDuplicateKey.NAN
       }
-      if (Double.isInfinite(number)) {
-        return number > 0 ? NonfiniteDuplicateKey.POSITIVE_INFINITY : NonfiniteDuplicateKey.NEGATIVE_INFINITY
-      }
+      return number > 0 ? NonfiniteDuplicateKey.POSITIVE_INFINITY : NonfiniteDuplicateKey.NEGATIVE_INFINITY
     }
     ValueComparison.normalizeKey(value)
   }
@@ -1225,8 +1227,7 @@ class Matrix implements Iterable<Row>, Cloneable {
    * @return a reference to this matrix
    */
   Matrix columnName(int index, Object name) {
-    mColumns[index].name = String.valueOf(name)
-    this
+    rename(index, String.valueOf(name))
   }
 
   /**
@@ -1240,10 +1241,9 @@ class Matrix implements Iterable<Row>, Cloneable {
     if (columnCount() != names.size()) {
       throw new IllegalArgumentException("Number of column names (${names.size()}) does not match number of columns (${columnCount()}) in this matrix")
     }
-    mColumns.eachWithIndex { Column col, int i ->
-      col.setName(names[i])
-    }
-    return this
+    Map<Integer, String> changes = [:]
+    names.eachWithIndex { Object name, int i -> changes[i] = name == null ? null : String.valueOf(name) }
+    applyRenames(changes)
   }
 
   /**
@@ -1819,6 +1819,11 @@ class Matrix implements Iterable<Row>, Cloneable {
    * The clone contains copies of the columns and rows so changes to the clone
    * do not affect the original matrix.
    *
+   * Acyclic standard mutable metadata Lists/Maps/Sets are recursively copied into
+   * ArrayList/LinkedHashMap/LinkedHashSet instances, preserving encounter order and aliases.
+   * Cyclic graphs, specialized collections (including Range, Column and Row), immutable
+   * wrappers, Date, arrays and other values remain shared. Copied sorted collections
+   * do not retain their comparators.
    * @return a deep copy of this matrix
    */
   @Override
@@ -1834,6 +1839,7 @@ class Matrix implements Iterable<Row>, Cloneable {
       copy.setRowCount(mRowCount)
     }
     copyIndexTo(copy)
+    MetadataCopy.copyInto(metaData, copy.metaData)
     copy
   }
 
@@ -1887,7 +1893,7 @@ class Matrix implements Iterable<Row>, Cloneable {
         thatRow = other.row(i)
         boolean valueDiff = false
         thisRow.eachWithIndex { Object entry, int c ->
-          if (ValueComparison.valuesAreDifferent(entry, thatRow[c], allowedDiff)) {
+          if (c < thatRow.size() && ValueComparison.valuesAreDifferent(entry, thatRow.get(c), allowedDiff)) {
             valueDiff = true
           }
         }
@@ -2732,10 +2738,26 @@ class Matrix implements Iterable<Row>, Cloneable {
   }
 
 
+  /** Validates an index without truncation or saturation. */
+  private static int exactIndex(Number value, String label) {
+    if (value instanceof Integer || value instanceof Short || value instanceof Byte) {
+      return value.intValue()
+    }
+    BigDecimal decimal = ValueConverter.asBigDecimal(value)
+    if (decimal == null || decimal.stripTrailingZeros().scale() > 0 ||
+        decimal < Integer.MIN_VALUE || decimal > Integer.MAX_VALUE) {
+      throw new IllegalArgumentException("$label must be a finite integer index: $value")
+    }
+    decimal.intValue()
+  }
+
+
   /**
    * Set a value by row and column indices.
    *
    * This is the backing method for the square-bracket assignment syntax.
+   * Appending at rowCount() pads every column; non-rectangular appends are rejected.
+   * Indices must be finite integers.
    *
    * Example:
    * <pre>
@@ -2748,14 +2770,24 @@ class Matrix implements Iterable<Row>, Cloneable {
    * @param value the value to set
    */
   void putAt(Number rowIndex, Number colIndex, Object value) {
-    def column = mColumns[colIndex.intValue()]
-    if (rowIndex < column.size()) {
-      column.set(rowIndex.intValue(), value)
-    } else if (rowIndex == column.size()) {
-      column.add(value)
+    int row = exactIndex(rowIndex, 'rowIndex')
+    int col = exactIndex(colIndex, 'colIndex')
+    if (col < 0) {
+      col += columnCount()
+    }
+    Objects.checkIndex(col, columnCount())
+    Column column = mColumns[col]
+    if (row < 0 || row > rowCount()) {
+      throw new IndexOutOfBoundsException("Row index ($rowIndex) is outside the size of the matrix ${rowCount()}")
+    }
+    if (row == column.size()) {
+      if (row != rowCount() || !mColumns.every { it.size() == rowCount() }) {
+        throw new IllegalArgumentException('Cannot append into a non-rectangular matrix')
+      }
+      mColumns.eachWithIndex { Column target, int index -> target.add(index == col ? value : null) }
       structureVersion++
     } else {
-      throw new IndexOutOfBoundsException("Row index ($rowIndex) is outside the size of the column ${column.size()}")
+      column.set(row, value)
     }
     invalidateIndex()
   }
@@ -3005,26 +3037,35 @@ class Matrix implements Iterable<Row>, Cloneable {
    * @return this matrix (mutated) to allow for method chaining
    */
   Matrix rename(int columnIndex, String after) {
-    String before = mColumns[columnIndex].name
-    mColumns[columnIndex].name = after
-    if (indexedColumnNames.contains(before)) {
-      this.@indexedColumnNames = indexedColumnNames.collect { it == before ? after : it } as List<String>
-      this.@indexMap = null
-      this.@indexDirty = true
-    }
-    this
+    applyRenames([(columnIndex): after])
   }
 
   /**
-   * Renames multiple columns at once.
+   * Renames columns simultaneously using their original names, supporting swaps.
+   * Unknown names throw before any mutation; duplicate original names resolve to the first.
+   * Example: {@code rename([a: 'b', b: 'a'])} swaps a and b while preserving indexes.
    *
    * @param nameMapping a map from existing column names to new column names
    * @return this matrix (mutated) to allow for method chaining
    */
   Matrix rename(Map<String, String> nameMapping) {
-    nameMapping.each { String before, String after ->
-      rename(before, after)
+    Map<Integer, String> changes = [:]
+    nameMapping.each { String before, String after -> changes[requireColumnIndex(before)] = after }
+    applyRenames(changes)
+  }
+
+  // Duplicate names resolve to the first occurrence, as requireColumnIndex does.
+  private Matrix applyRenames(Map<Integer, String> changes) {
+    List<String> original = columnNames()
+    List<Integer> positions = indexedColumnNames.collect { String name ->
+      int position = original.indexOf(name)
+      if (position < 0) {
+        throw new IllegalStateException("Indexed column '$name' no longer exists")
+      }
+      position
     }
+    changes.each { Integer position, String name -> mColumns[position].name = name }
+    this.@indexedColumnNames = positions.collect { int position -> mColumns[position].name }
     this
   }
 
@@ -3507,20 +3548,20 @@ class Matrix implements Iterable<Row>, Cloneable {
    * split is used to create a map of matrices for each unique value in the column.
    * This is useful for e.g. countBy or sumBy (see Stat.countBy() and Stat.countBy())
    *
-   * @param columnName
-   * @return a map of matrices for each unique value in the column where the key is the value
+   * Numeric keys merge by mathematical value, including signed zero and decimal scale.
+   * The returned plain map uses first-seen raw keys: if a key is Double 1.0, use
+   * {@code parts.get(1.0d)}, not {@code parts.get(1)}. For normalized probes use groupBy().get().
+   * @param columnName column to group by
+   * @return a map of matrices keyed by the first-seen raw value
    */
   Map<?, Matrix> split(String columnName) {
     List col = column(columnName)
-    Map<Object, List<Integer>> groups = [:]
-    for (int i = 0; i < col.size(); i++) {
-      groups.computeIfAbsent(col[i], k -> []).add(i)
-    }
+    Map<List<?>, List<Integer>> groups = Grouping.rowBuckets([col], col.size())
     Map<Object, Matrix> tables = [:]
     for (entry in groups) {
-      tables.put(entry.key,
+      tables.put(entry.key[0],
           builder()
-              .matrixName(String.valueOf(entry.key))
+              .matrixName(String.valueOf(entry.key[0]))
               .columnNames(columnNames())
               .rows(rows(entry.value) as List<List>)
               .types(types())
@@ -3588,7 +3629,7 @@ class Matrix implements Iterable<Row>, Cloneable {
    * @param condition a closure containing the condition for what to retain
    * @return the subset of the matrix (a new Matrix, the original one is unaffected)
    */
-  Matrix subset(@NotNull String columnName, @NotNull Closure<Boolean> condition) {
+  Matrix subset(String columnName, Closure<Boolean> condition) {
     List<Integer> r = column(columnName).findIndexValues(condition) as List<Integer>
     buildSubset(this.rows(r) as List<List>)
   }
@@ -3736,7 +3777,13 @@ class Matrix implements Iterable<Row>, Cloneable {
    * Metadata will be included as comment headers (#metadata.key: value).
    * If the matrix has an index (via {@link #createIndex}), it will be included as a comment header
    * (#index: col1,col2) so that the index can be restored on round-trip.
-   * These comment headers can be read back using Matrix.builder().csvString() to fully restore the matrix.
+   * These comment headers can be read back using Matrix.builder().csvString().
+   * Quoted embedded row delimiters and comment-prefixed cells are supported by csvString.
+   * Reader limitations: cells are trimmed and configured NA/null literals become null even
+   * when quoted. A stray field-start quote closed on a later line can merge records.
+   * Stream/file data methods do not support multiline quoted cells or comment directives.
+   * The Map overload defaults includeTypes to false; the no-arg overload passes true.
+   * Example: {@code Matrix.builder().csvString(m.toCsvString()).build()}.
    *
    * <p><b>Metadata Constraints:</b> Only metadata values of the following types can be serialized and round-tripped:
    * <ul>
@@ -3750,7 +3797,7 @@ class Matrix implements Iterable<Row>, Cloneable {
    *
    * @param options optional parameters:
    *   - quoteString (String) string quote, default '\"'
-   *   - delimiter (String) column delimiter, default ', '
+   *   - delimiter (String) column delimiter, default ','
    *   - rowDelimiter (String) row delimiter, default '\\n'
    *   - lineComment (String) comment prefix, default '#'
    *   - includeHeader (boolean) include header row, default true
@@ -3807,7 +3854,7 @@ class Matrix implements Iterable<Row>, Cloneable {
 
     boolean wroteHeader = false
     if (includeHeader) {
-      sb.append(CsvHelper.buildCsvRow(columnNames(), quoteString, delimiter, rowDelimiter, null, customQuoteString))
+      sb.append(CsvHelper.buildCsvRow(columnNames(), quoteString, delimiter, rowDelimiter, null, customQuoteString, lineComment))
       wroteHeader = true
     }
 
@@ -3817,7 +3864,7 @@ class Matrix implements Iterable<Row>, Cloneable {
       if (wroteHeader || i > 0 || includeHeader) {
         sb.append(rowDelimiter)
       }
-      sb.append(CsvHelper.buildCsvRow(row(i), quoteString, delimiter, rowDelimiter, columnTypes, customQuoteString))
+      sb.append(CsvHelper.buildCsvRow(row(i), quoteString, delimiter, rowDelimiter, columnTypes, customQuoteString, lineComment))
       wroteHeader = true
     }
     sb.toString()
@@ -3826,24 +3873,31 @@ class Matrix implements Iterable<Row>, Cloneable {
   /**
    * Copy this matrix to the system clipboard in CSV format.
    *
-   * Defaults: quoteString = '\"', delimiter = ', ', rowDelimiter = '\\n', includeHeader = true, includeTypes = true
+   * Defaults: quoteString = '\"', delimiter = ',', rowDelimiter = '\\n', includeHeader = true, includeTypes = true
    *
    * @param options optional parameters:
    *   - quoteString (String) string quote, default '\"'
-   *   - delimiter (String) column delimiter, default ', '
+   *   - delimiter (String) column delimiter, default ','
    *   - rowDelimiter (String) row delimiter, default '\\n'
    *   - lineComment (String) comment prefix, default '#'
    *   - includeHeader (boolean) include header row, default true
    *   - includeTypes (boolean) include a types comment header, default true
    */
   void toClipboard(Map options = [:]) {
+    ClipboardUtil.writeText(toCsvString(clipboardOptions(options)))
+  }
+
+  /** Applies clipboard defaults to a copy, leaving caller options unchanged. */
+  @groovy.transform.PackageScope
+  static Map clipboardOptions(Map options) {
+    options = new LinkedHashMap(options)
     if (!options.containsKey(CSV_INCLUDE_TYPES_OPTION)) {
       options.includeTypes = true
     }
     if (!options.containsKey(INCLUDE_HEADER_OPTION)) {
       options.includeHeader = true
     }
-    ClipboardUtil.writeText(toCsvString(options))
+    options
   }
 
 
@@ -3960,7 +4014,7 @@ class Matrix implements Iterable<Row>, Cloneable {
     }
     if (alignment.isEmpty() && autoAlign) {
       columnNames().eachWithIndex { String colName, int idx ->
-        if (Number.isAssignableFrom(type(idx))) {
+        if (Number.isAssignableFrom(primitiveWrapper(type(idx)))) {
           alignment.put(colName, 'right')
         }
       }
@@ -4114,7 +4168,7 @@ class Matrix implements Iterable<Row>, Cloneable {
   private List<String> calculateAlignment() {
     List<String> alignment = []
     for (type in types()) {
-      if (Number.isAssignableFrom(type)) {
+      if (Number.isAssignableFrom(primitiveWrapper(type))) {
         alignment.add('---:')
       } else {
         alignment.add('---')
@@ -4350,7 +4404,7 @@ class Matrix implements Iterable<Row>, Cloneable {
    *
    * @return the metaData Map&lt;String,?&gt;
    */
-  Map<String, ?> getMetaData() {
+  Map<String, Object> getMetaData() {
     return metaData
   }
 
@@ -4455,11 +4509,13 @@ class Matrix implements Iterable<Row>, Cloneable {
         throw new IllegalStateException("Indexed column '${indexedColumnNames[i]}' no longer exists in the matrix")
       }
     }
+    List<List<?>> keyColumns = colIndices.collect { int col -> mColumns[col] as List<?> }
+    indexKeyStrategies = keyColumns.collect { List<?> column -> new NumericKeyStrategy(column) }
     Map<List<?>, List<Integer>> map = [:]
     List<Object> probe = CompoundKeyUtil.createProbe(nLevels)
     for (int r = 0; r < nRows; r++) {
       for (int i = 0; i < nLevels; i++) {
-        probe.set(i, mColumns[colIndices[i]][r])
+        probe.set(i, indexKeyStrategies[i].key(keyColumns[i].get(r)))
       }
       CompoundKeyUtil.getOrCreateRowBucket(map, probe).add(r)
     }
@@ -4511,6 +4567,7 @@ class Matrix implements Iterable<Row>, Cloneable {
     this.@indexedColumnNames = []
     this.@indexMap = null
     this.@indexDirty = false
+    this.@indexKeyStrategies = []
     this
   }
 
@@ -4573,31 +4630,37 @@ class Matrix implements Iterable<Row>, Cloneable {
   /**
    * Look up row indices by indexed column values.
    *
-   * <p>Supports partial keys (matching the first N levels).</p>
+   * <p>Supports partial keys (matching the first N levels). Finite numeric keys match
+   * by mathematical value across numeric types and decimal scales.</p>
    *
    * @param keys the key values to match
    * @return list of matching row indices
    * @throws IllegalStateException if no index has been created
    * @throws IllegalArgumentException if no keys are provided or more keys than indexed columns are provided
    */
+  @SuppressWarnings('ExplicitCallToEqualsMethod') // Prefixes must use the same boxed equality as full map lookups.
   List<Integer> lookupIndices(Object... keys) {
     validateLookupKeys(keys)
     if (indexDirty) {
       buildIndex()
     }
+    List<Object> normalizedKeys = CompoundKeyUtil.createProbe(keys.length)
+    for (int i = 0; i < keys.length; i++) {
+      normalizedKeys[i] = indexKeyStrategies[i].probeKey(keys[i])
+    }
     int keyLen = keys.length
     if (keyLen == indexedColumnNames.size()) {
       // Full key — direct map lookup; return unmodifiable view to protect internal state
-      List<Integer> result = indexMap[keys as List<?>]
+      List<Integer> result = indexMap[normalizedKeys]
       return result != null
           ? Collections.unmodifiableList(new ArrayList<>(result))
           : Collections.emptyList()
     }
     // Partial key — scan keys that match the prefix, sort to preserve original row order
-    List<?> prefix = keys as List<?>
+    List<?> prefix = normalizedKeys
     List<Integer> result = []
     for (Map.Entry<List<?>, List<Integer>> entry : indexMap.entrySet()) {
-      if (entry.key.subList(0, keyLen) == prefix) {
+      if (entry.key.subList(0, keyLen).equals((Object) prefix)) {
         result.addAll(entry.value)
       }
     }
@@ -4777,16 +4840,8 @@ class Matrix implements Iterable<Row>, Cloneable {
   }
 
   private static void requireFiniteNumber(Number n, String label) {
-    if (n instanceof Double) {
-      double d = (double) n
-      if (Double.isNaN(d) || Double.isInfinite(d)) {
-        throw new IllegalArgumentException("$label must be finite: was $n")
-      }
-    } else if (n instanceof Float) {
-      float f = (float) n
-      if (Float.isNaN(f) || Float.isInfinite(f)) {
-        throw new IllegalArgumentException("$label must be finite: was $n")
-      }
+    if (ValueComparison.isNonFiniteFloatingPoint(n)) {
+      throw new IllegalArgumentException("$label must be finite: was $n")
     }
   }
 
@@ -4815,7 +4870,8 @@ class Matrix implements Iterable<Row>, Cloneable {
 
   /**
    * Return a metadata Matrix describing each column: name, type, non-null count,
-   * null count, and count of distinct non-null values.
+   * null count, and count of distinct non-null values. Finite numbers count as one
+   * value across numeric types and decimal scales.
    *
    * <p>The returned Matrix has columns: {@code column} (String), {@code type} (String),
    * {@code nonNullCount} (Integer), {@code nullCount} (Integer), {@code unique} (Integer).
@@ -4834,7 +4890,8 @@ class Matrix implements Iterable<Row>, Cloneable {
       Column col = column(i)
       colNames << name
       colTypes << (columnTypes[i]?.simpleName ?: 'Object')
-      Map<Object, Integer> groups = col.countBy { it } as Map<Object, Integer>
+      NumericKeyStrategy strategy = new NumericKeyStrategy(col)
+      Map<Object, Integer> groups = col.countBy { strategy.key(it) } as Map<Object, Integer>
       boolean hasNull = groups.containsKey(null)
       int nullCount = hasNull ? groups.get(null) : 0
       nonNullCounts << (col.size() - nullCount)

@@ -34,7 +34,7 @@ final class ClipboardUtil {
     try {
       def content = clipboard.getData(DataFlavor.stringFlavor)
       return content == null ? null : content.toString()
-    } catch (UnsupportedFlavorException | IOException e) {
+    } catch (UnsupportedFlavorException | IOException | IllegalStateException e) {
       throw new IllegalStateException("Failed to read clipboard text: ${e.message}", e)
     }
   }

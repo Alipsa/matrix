@@ -3,9 +3,12 @@ package se.alipsa.matrix.core
 import se.alipsa.matrix.core.util.RollingNumericAccumulator
 import se.alipsa.matrix.core.util.RollingWindowHelper
 import se.alipsa.matrix.core.util.RollingWindowOptions
+import se.alipsa.matrix.core.util.ValueComparison
 
 /**
- * Rolling window operations for a single {@link Column}.
+ * Rolling window operations for a {@link Column}.
+ * Built-in numeric operations skip non-finite values. Custom apply counts non-null values
+ * toward minPeriods, unlike RollingMatrix.apply's raw-row count.
  */
 class RollingColumn {
 
@@ -32,7 +35,7 @@ class RollingColumn {
   /**
    * Compute the rolling mean for the column.
    *
-   * Null values are ignored, and a row yields null when the window contains
+   * Null and non-finite floating values are ignored, and a row yields null when the window contains
    * fewer than {@code minPeriods} non-null numeric values.
    *
    * @return a new column containing the rolling means
@@ -44,7 +47,7 @@ class RollingColumn {
   /**
    * Compute the rolling sum for the column.
    *
-   * Null values are ignored, and a row yields null when the window contains
+   * Null and non-finite floating values are ignored, and a row yields null when the window contains
    * fewer than {@code minPeriods} non-null numeric values.
    *
    * @return a new column containing the rolling sums
@@ -56,7 +59,7 @@ class RollingColumn {
   /**
    * Compute the rolling minimum for the column.
    *
-   * Null values are ignored, and a row yields null when the window contains
+   * Null and non-finite floating values are ignored, and a row yields null when the window contains
    * fewer than {@code minPeriods} non-null values.
    *
    * @return a new column containing the rolling minima
@@ -70,7 +73,7 @@ class RollingColumn {
   /**
    * Compute the rolling maximum for the column.
    *
-   * Null values are ignored, and a row yields null when the window contains
+   * Null and non-finite floating values are ignored, and a row yields null when the window contains
    * fewer than {@code minPeriods} non-null values.
    *
    * @return a new column containing the rolling maxima
@@ -84,7 +87,7 @@ class RollingColumn {
   /**
    * Compute the rolling sample standard deviation for the column.
    *
-   * Null values are ignored, and a row yields null when the window contains
+   * Null and non-finite floating values are ignored, and a row yields null when the window contains
    * fewer than {@code minPeriods} non-null numeric values or when the sampled
    * window is too small for the existing {@link Stat#sd(List)} semantics.
    *
@@ -146,7 +149,7 @@ class RollingColumn {
     Class resultType = source.type != null ? source.type : Object
     Column result = new Column(source.name, resultType)
     for (int rowIndex = 0; rowIndex < source.size(); rowIndex++) {
-      List<?> values = RollingWindowHelper.nonNullValues(slice(rowIndex))
+      List<?> values = RollingWindowHelper.nonNullValues(slice(rowIndex)).findAll { !ValueComparison.isNonFiniteFloatingPoint(it) }
       result.add(values.size() < options.minPeriods ? null : function.call(values))
     }
     result

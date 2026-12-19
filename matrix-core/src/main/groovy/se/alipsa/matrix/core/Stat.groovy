@@ -2,9 +2,12 @@ package se.alipsa.matrix.core
 
 import static ValueConverter.asBigDecimal
 
-import se.alipsa.matrix.core.util.CompoundKeyUtil
+import se.alipsa.matrix.core.util.ClassUtils
+import se.alipsa.matrix.core.util.Grouping
 import se.alipsa.matrix.core.util.Logger
+import se.alipsa.matrix.core.util.ValueComparison
 
+import java.math.MathContext
 import java.math.RoundingMode
 
 /**
@@ -25,7 +28,6 @@ class Stat {
     private static final String LEGACY_GROUP_KEY_SEPARATOR = '_'
     private static final int PERCENT_SCALE = 2
     private static final int PERCENT_BASE = 100
-    private static final int DEFAULT_MEAN_SCALE = 16
     static final String FREQUENCY_VALUE = 'Value'
     static final String FREQUENCY_FREQUENCY = 'Frequency'
     static final String FREQUENCY_PERCENT = 'Percent'
@@ -147,6 +149,7 @@ class Stat {
      * @param list values to sum
      * @param type requested result type
      * @return the sum converted to type
+     * @throws IllegalArgumentException if the sum exceeds the requested integer type range
      */
     static <T> T sum(List<?> list, Class<T> type) {
         BigDecimal s = DECIMAL_ZERO
@@ -158,9 +161,15 @@ class Stat {
                 }
             }
         }
-        return s.asType(type)
+        return ValueConverter.convert(s, type)
     }
 
+    /**
+     * Sums finite numeric cells without narrowing to the declared column type.
+     * @param matrix source data
+     * @param columnNames selected columns; defaults to all columns
+     * @return BigDecimal sums, or null for nonnumeric columns
+     */
     static List<Number> sum(Matrix matrix, String... columnNames) {
         List<Number> sums = []
         List<String> columns
@@ -171,9 +180,9 @@ class Stat {
         }
         for (columnName in columns) {
             Column column = matrix.column(columnName)
-            Class type = matrix.type(columnName)
+            Class type = ClassUtils.primitiveWrapper(matrix.type(columnName))
             if (Number.isAssignableFrom(type)) {
-                sums.add(sum(column, type as Class<Object>) as Number)
+                sums.add(sum(column))
             } else {
                 log.info("${matrix.matrixName}: $columnName is not a Numeric column but of type ${type.simpleName}")
                 sums.add(null)
@@ -182,17 +191,29 @@ class Stat {
         return sums
     }
 
+    /**
+     * Sums selected numeric columns without integer overflow.
+     * @param matrix source data
+     * @param columnIndices selected column range
+     * @return BigDecimal sums, or null for nonnumeric columns
+     */
     static List<Number> sum(Matrix matrix, IntRange columnIndices) {
         return sum(matrix, columnIndices as List)
     }
 
+    /**
+     * Sums selected numeric columns without integer overflow.
+     * @param matrix source data
+     * @param columnIndices selected column positions
+     * @return BigDecimal sums, or null for nonnumeric columns
+     */
     static List<Number> sum(Matrix matrix, List<Integer> columnIndices) {
         List<Number> sums = []
         columnIndices.each { colIdx ->
             def column = matrix.column(colIdx)
-            def type = matrix.type(colIdx)
+            Class type = ClassUtils.primitiveWrapper(matrix.type(colIdx))
             if (Number.isAssignableFrom(type)) {
-                sums.add(sum(column, type as Class<Object>) as Number)
+                sums.add(sum(column))
             } else {
                 sums << null
             }
@@ -289,7 +310,7 @@ class Stat {
     static Matrix meanBy(Matrix table, String meanColumn, String groupBy, int scale = 9) {
         Matrix means = funBy(table, meanColumn, groupBy, Stat.&mean, BigDecimal)
         means = means.apply(meanColumn) { BigDecimal it ->
-            it.setScale(scale, RoundingMode.HALF_UP)
+            it?.setScale(scale, RoundingMode.HALF_UP)
         }
         means.setMatrixName("${table.matrixName}-means by $groupBy")
         return means
@@ -349,14 +370,8 @@ class Stat {
             cachedColumns[i] = table.column(colIndices[i])
         }
         // Build groups by compound key (keys are immutable to protect map integrity)
-        Map<List<?>, List<Integer>> keyToRows = [:]
-        List<Object> probe = CompoundKeyUtil.createProbe(nLevels)
-        for (int r = 0; r < nRows; r++) {
-            for (int i = 0; i < nLevels; i++) {
-                probe.set(i, cachedColumns[i][r])
-            }
-            CompoundKeyUtil.getOrCreateRowBucket(keyToRows, probe).add(r)
-        }
+        Map<List<?>, List<Integer>> keyToRows = Grouping.rowBuckets(
+            cachedColumns.toList() as List<List<?>>, nRows)
         // Build sub-matrices
         Map<List<?>, Matrix> groups = [:]
         List<String> cachedColumnNames = table.columnNames()
@@ -450,7 +465,7 @@ class Stat {
         }
         List<BigDecimal> means = []
         for (int i = 0; i < colNums.size(); i++) {
-            means << (ncols[i] == 0 ? null : sums[i] / ncols[i])
+            means << (ncols[i] == 0 ? null : sums[i].divide(ncols[i] as BigDecimal, MathContext.DECIMAL128))
         }
         return means
     }
@@ -473,7 +488,7 @@ class Stat {
                 }
             }
             // Handle division by zero for empty columns or columns with no numeric values
-            results << (count == 0 ? null : sum.divide(count as BigDecimal, DEFAULT_MEAN_SCALE, RoundingMode.HALF_UP))
+            results << (count == 0 ? null : sum.divide(count as BigDecimal, MathContext.DECIMAL128))
         }
         return results
     }
@@ -519,11 +534,45 @@ class Stat {
         means
     }
 
-    static BigDecimal mean(BigDecimal[] values, int scale = DEFAULT_MEAN_SCALE) {
+    /**
+     * Computes a mean rounded to fixed decimal places with HALF_UP.
+     * @param values array values to average; null entries are skipped
+     * @param scale requested decimal places
+     * @return rounded mean or null if no eligible values exist
+     */
+    static BigDecimal mean(BigDecimal[] values, int scale) {
         return mean(values as List<BigDecimal>, scale)
     }
 
-    static BigDecimal mean(List<?> list, int scale = DEFAULT_MEAN_SCALE) {
+    /**
+     * Computes a finite-numeric mean with 34 significant digits (DECIMAL128).
+     * @param values numeric array, null and non-numeric/missing values are skipped
+     * @return the mean or null if no finite numeric value exists
+     */
+    static BigDecimal mean(BigDecimal[] values) {
+        mean(values as List<BigDecimal>)
+    }
+
+    /**
+     * Computes a finite-numeric mean with 34 significant digits (DECIMAL128).
+     * @param list input values; nonnumeric and non-finite values are skipped
+     * @return the mean or null when no finite numeric values exist
+     */
+    static BigDecimal mean(List<?> list) {
+        meanOf(list, null)
+    }
+
+    /**
+     * Computes a mean rounded to a fixed number of decimal places with HALF_UP.
+     * @param list values to average; nonnumeric and non-finite values are skipped
+     * @param scale requested decimal places (small values may round to zero)
+     * @return rounded mean or null if no eligible values exist
+     */
+    static BigDecimal mean(List<?> list, int scale) {
+        meanOf(list, scale)
+    }
+
+    private static BigDecimal meanOf(List<?> list, Integer scale) {
         if (list == null || list.isEmpty()) {
             return null
         }
@@ -541,10 +590,9 @@ class Stat {
         if (nVals == 0) {
             return null
         }
-        if (sum == 0) {
-            return BigDecimal.ZERO.setScale(scale, RoundingMode.HALF_UP)
-        }
-        return sum.divide(nVals as BigDecimal, scale, RoundingMode.HALF_UP)
+        scale == null
+            ? sum.divide(nVals as BigDecimal, MathContext.DECIMAL128)
+            : sum.divide(nVals as BigDecimal, scale, RoundingMode.HALF_UP)
     }
 
     static BigDecimal mean(Matrix table, String colName) {
@@ -665,7 +713,9 @@ class Stat {
      * The quartiles of a ranked set of data values are three points which divide the data into exactly four equal parts,
      * each part comprising of quarter data. As Q2 is the median only Q1 and Q3 is returned here
      * @param values a list of numbers to use
-     * @return a list of the 1:st and 3:rd quartile
+     * Uses sorted finite numeric values at indices round((n-1)*p), p=0.25/0.75,
+     * with HALF_UP rounding. This is neither nearest-rank nor type-7 interpolation.
+     * @return Q1 and Q3, or [null, null] when no finite numeric values exist
      */
     @SuppressWarnings('DuplicateNumberLiteral')
     static  List<Number> quartiles(List<?> values) {
@@ -674,7 +724,7 @@ class Stat {
         }
 
         // Rank order the numeric, non-null values
-        List<Number> v = values.findAll { it instanceof Number } as List<Number>
+        List<Number> v = values.findAll { it instanceof Number && !ValueComparison.isNonFiniteFloatingPoint(it) } as List<Number>
         v.sort()
 
         if (v.isEmpty()) {
@@ -711,7 +761,7 @@ class Stat {
 
     /**
      * Finds the minimum among comparable non-null values.
-     * @param list input values; non-Comparable values are skipped
+     * @param list input values; non-Comparable and non-finite floating values are skipped
      * @param ignoreNonNumerics false by default; true keeps only Numbers
      * @return extremum or null when no eligible values exist
      * @throws IllegalArgumentException when exactly one value in a compared pair is a Number
@@ -719,7 +769,7 @@ class Stat {
     static <T> T min(List<T> list, boolean ignoreNonNumerics = false) {
         def minVal = null
         for (value in list) {
-            boolean skip = false
+            boolean skip = ValueComparison.isNonFiniteFloatingPoint(value)
             if (ignoreNonNumerics && !(value instanceof Number)) {
                 skip = true
             }
@@ -753,8 +803,8 @@ class Stat {
         for (row in matrix) {
             idx = 0
             for (colNum in colNums) {
-                boolean skip = false
                 value = row[colNum]
+                boolean skip = ValueComparison.isNonFiniteFloatingPoint(value)
                 if (ignoreNonNumerics && !(value instanceof Number)) {
                     skip = true
                 }
@@ -777,7 +827,7 @@ class Stat {
 
     /**
      * Finds the maximum among comparable non-null values.
-     * @param list input values; non-Comparable values are skipped
+     * @param list input values; non-Comparable and non-finite floating values are skipped
      * @param ignoreNonNumerics false by default; true keeps only Numbers
      * @return extremum or null when no eligible values exist
      * @throws IllegalArgumentException when exactly one value in a compared pair is a Number
@@ -785,7 +835,7 @@ class Stat {
     static <T> T max(List<T> list, boolean ignoreNonNumerics = false) {
         def maxVal = null
         for (value in list) {
-            boolean skip = false
+            boolean skip = ValueComparison.isNonFiniteFloatingPoint(value)
             if (ignoreNonNumerics && !(value instanceof Number)) {
                 skip = true
             }
@@ -819,8 +869,8 @@ class Stat {
         for (row in matrix) {
             idx = 0
             for (colNum in colNums) {
-                boolean skip = false
                 value = row[colNum]
+                boolean skip = ValueComparison.isNonFiniteFloatingPoint(value)
                 if (ignoreNonNumerics && !(value instanceof Number)) {
                     skip = true
                 }
@@ -889,7 +939,7 @@ class Stat {
             BigDecimal diff = v - mean
             sum += diff * diff
         }
-        return sum / (values.length - 1)
+        return sum.divide((values.length - 1) as BigDecimal, MathContext.DECIMAL128)
     }
 
     static BigDecimal variance(BigDecimal[] values, boolean isBiasCorrected = true) {
@@ -909,7 +959,7 @@ class Stat {
                 }
             }
         }
-        BigDecimal m = mean(nullFreeNumbers, DEFAULT_MEAN_SCALE)
+        BigDecimal m = mean(nullFreeNumbers)
         List<BigDecimal> squaredDeviations = []
         nullFreeNumbers.each {
             BigDecimal deviation = it - m
@@ -920,7 +970,7 @@ class Stat {
         if (size <= 0) {
             return null
         }
-        return sumOfSquares / size
+        return (sumOfSquares as BigDecimal).divide(size as BigDecimal, MathContext.DECIMAL128)
     }
 
     static BigDecimal sd(Matrix table, String columnName, boolean isBiasCorrected = true) {
@@ -946,19 +996,43 @@ class Stat {
         return sd(population, false)
     }
 
+    private static String frequencyLabel(Object key) {
+        key instanceof BigDecimal ? (key as BigDecimal).toPlainString() : String.valueOf(key)
+    }
+
+    /**
+     * Counts values, merging finite numbers by mathematical value.
+     * Ambiguous display labels use Number for numeric keys and the runtime type otherwise; remaining collisions
+     * receive a numeric suffix so every returned label is distinct.
+     * @param column values to count, including null
+     * @return value labels, frequencies and percentages in descending frequency order
+     */
     static Matrix frequency(List<?> column) {
-        Map<String, Integer> freq = [:]
+        Map<Object, Integer> freq = [:]
         column.each { v ->
-            String key = String.valueOf(v)
+            Object key = ValueComparison.normalizeKey(v)
             freq[key] = (freq[key] ?: 0) + 1
         }
         int size = column.size()
         List<List<?>> matrix = []
         def percent
-        for (Map.Entry<String, Integer> entry : freq.entrySet()) {
+        Map<String, Integer> labelCounts = freq.keySet().countBy { Object key -> frequencyLabel(key) }
+        Set<String> usedLabels = [] as LinkedHashSet
+        for (Map.Entry<Object, Integer> entry : freq.entrySet()) {
             int numOccurrence = entry.getValue()
             percent = (numOccurrence * PERCENT_BASE / size).setScale(PERCENT_SCALE, RoundingMode.HALF_EVEN)
-            matrix.add([String.valueOf(entry.getKey()), numOccurrence, percent])
+            Object key = entry.key
+            String label = frequencyLabel(key)
+            if (labelCounts[label] > 1) {
+                label = "$label [${key == null ? 'null' : key instanceof Number ? 'Number' : key.getClass().simpleName}]"
+            }
+            String baseLabel = label
+            int suffix = 1
+            while (!usedLabels.add(label)) {
+                suffix++
+                label = "$baseLabel ($suffix)"
+            }
+            matrix.add([label, numOccurrence, percent])
         }
         Matrix.builder()
             .columnNames([FREQUENCY_VALUE, FREQUENCY_FREQUENCY, FREQUENCY_PERCENT])

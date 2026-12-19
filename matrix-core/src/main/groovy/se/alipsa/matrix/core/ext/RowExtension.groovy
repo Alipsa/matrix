@@ -19,7 +19,7 @@ class RowExtension {
     }
     if (indices.size() == 2) {
       def column = indices[0]
-      if (column instanceof String) {
+      if (column instanceof String && indices[1] instanceof Class) {
         return self.getAt(indices[0] as String, indices[1] as Class)
       }
       if (column instanceof Number && indices[1] instanceof Class) {
@@ -33,9 +33,7 @@ class RowExtension {
       }
     }
     if (indices.size() == 3 && indices[0] instanceof String && indices[1] instanceof Class) {
-      if (indices[0] instanceof String) {
-        return self.getAt(indices[0] as String, indices[1] as Class, indices[2])
-      }
+      return self.getAt(indices[0] as String, indices[1] as Class, indices[2])
     }
     if (!indices.any { !(it instanceof Number) }) {
       return self.subList(indices)
