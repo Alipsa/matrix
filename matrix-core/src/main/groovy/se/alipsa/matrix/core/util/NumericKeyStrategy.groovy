@@ -51,9 +51,6 @@ final class NumericKeyStrategy {
    * @return compatible key, or an internal nonmatching sentinel
    */
   Object probeKey(Object value) {
-    if (value instanceof GString) {
-      value = value.toString()
-    }
     if (homogeneousType == null || value == null || value.getClass() == homogeneousType) {
       return key(value)
     }

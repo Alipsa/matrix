@@ -22,13 +22,17 @@ final class ValueComparison {
    *
    * <p>Finite numeric values are represented by a scale-independent BigDecimal so
    * mathematically equal values of different numeric runtime types share the same
-   * hash and equality semantics. Other values, including non-finite floating-point
+   * hash and equality semantics. GStrings become Strings so interpolated and literal
+   * text share keys. Other values, including non-finite floating-point
    * numbers, are returned unchanged.</p>
    *
    * @param value the key value to normalize
-   * @return a canonical finite numeric value, or the original value otherwise
+   * @return a String for GString input, a canonical finite numeric value, or the original value otherwise
    */
   static Object normalizeKey(Object value) {
+    if (value instanceof GString) {
+      return value.toString()
+    }
     if (value instanceof Number && !isNonFiniteFloatingPoint(value)) {
       return value.toBigDecimal().stripTrailingZeros()
     }
