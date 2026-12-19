@@ -4515,7 +4515,9 @@ class Matrix implements Iterable<Row>, Cloneable {
     List<Object> probe = CompoundKeyUtil.createProbe(nLevels)
     for (int r = 0; r < nRows; r++) {
       for (int i = 0; i < nLevels; i++) {
-        probe.set(i, indexKeyStrategies[i].key(keyColumns[i].get(r)))
+        Object value = keyColumns[i].get(r)
+        probe.set(i, value instanceof GString
+            ? indexKeyStrategies[i].probeKey(value) : indexKeyStrategies[i].key(value))
       }
       CompoundKeyUtil.getOrCreateRowBucket(map, probe).add(r)
     }

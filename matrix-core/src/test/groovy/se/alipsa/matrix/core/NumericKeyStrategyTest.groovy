@@ -2,12 +2,46 @@ package se.alipsa.matrix.core
 
 import static org.junit.jupiter.api.Assertions.*
 
+import groovy.transform.CompileStatic
+
 import org.junit.jupiter.api.Test
 
 import se.alipsa.matrix.core.util.NumericKeyStrategy
 
 /** Verifies fast numeric keys retain exact cross-type lookup semantics. */
 class NumericKeyStrategyTest {
+
+  @Test
+  @CompileStatic
+  void testGStringLookupKeysMatchForFullAndPartialIndexes() {
+    Matrix matrix = Matrix.builder()
+        .data(country: ['SE', 'SE', 'NO'], q: ['Q1', 'Q2', 'Q1'], v: [1, 2, 3]).build()
+    String country = 'SE'
+    String quarter = 'Q1'
+    GString countryKey = "${country}"
+    GString quarterKey = "${quarter}"
+    matrix.createIndex('country', 'q')
+    assertEquals([0, 1], matrix.lookupIndices(countryKey))
+    assertEquals([0], matrix.lookupIndices(countryKey, quarterKey))
+    assertEquals(2, matrix.lookup(countryKey).rowCount())
+    assertEquals(1, matrix.lookup(countryKey, quarterKey).rowCount())
+    matrix.createIndex('country', 'q', 'v')
+    assertEquals([0], matrix.lookupIndices(countryKey, quarterKey))
+    assertEquals([0], matrix.lookupIndices(countryKey, quarterKey, 1L))
+    matrix.createIndex('country')
+    assertEquals([0, 1], matrix.lookupIndices(countryKey))
+    Matrix interpolated = Matrix.builder()
+        .data(country: [countryKey], q: [quarterKey]).types(Object, Object).build()
+        .createIndex('country', 'q')
+    assertInstanceOf(GString, interpolated.column('country').get(0))
+    assertEquals([0], interpolated.lookupIndices(country))
+    assertEquals([0], interpolated.lookupIndices(countryKey))
+    assertEquals([0], interpolated.lookupIndices(country, quarter))
+    assertEquals([0], interpolated.lookupIndices(countryKey, quarterKey))
+    matrix.createIndex('v')
+    GString numericText = "${1}"
+    assertEquals([], matrix.lookupIndices(numericText))
+  }
 
   @Test
   void testHomogeneousKeysRetainValuesAndMatchCrossTypeProbes() {

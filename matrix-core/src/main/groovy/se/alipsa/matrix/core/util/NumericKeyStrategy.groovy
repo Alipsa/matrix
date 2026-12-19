@@ -44,12 +44,16 @@ final class NumericKeyStrategy {
 
   /**
    * Creates a lookup key compatible with this column's stored keys.
+   * GStrings use their String text for indexed matching.
    * Cross-type conversions must preserve mathematical value exactly. A fractional,
    * overflowing or rounded conversion cannot match a stored key.
    * @param value lookup argument, including null
    * @return compatible key, or an internal nonmatching sentinel
    */
   Object probeKey(Object value) {
+    if (value instanceof GString) {
+      value = value.toString()
+    }
     if (homogeneousType == null || value == null || value.getClass() == homogeneousType) {
       return key(value)
     }
