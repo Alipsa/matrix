@@ -2,6 +2,7 @@ package se.alipsa.matrix.core
 
 import static ValueConverter.asBigDecimal
 
+import se.alipsa.matrix.core.util.ClassUtils
 import se.alipsa.matrix.core.util.Grouping
 import se.alipsa.matrix.core.util.Logger
 import se.alipsa.matrix.core.util.ValueComparison
@@ -163,6 +164,12 @@ class Stat {
         return ValueConverter.convert(s, type)
     }
 
+    /**
+     * Sums finite numeric cells without narrowing to the declared column type.
+     * @param matrix source data
+     * @param columnNames selected columns; defaults to all columns
+     * @return BigDecimal sums, or null for nonnumeric columns
+     */
     static List<Number> sum(Matrix matrix, String... columnNames) {
         List<Number> sums = []
         List<String> columns
@@ -173,9 +180,9 @@ class Stat {
         }
         for (columnName in columns) {
             Column column = matrix.column(columnName)
-            Class type = matrix.type(columnName)
+            Class type = ClassUtils.primitiveWrapper(matrix.type(columnName))
             if (Number.isAssignableFrom(type)) {
-                sums.add(sum(column, type as Class<Object>) as Number)
+                sums.add(sum(column))
             } else {
                 log.info("${matrix.matrixName}: $columnName is not a Numeric column but of type ${type.simpleName}")
                 sums.add(null)
@@ -184,17 +191,29 @@ class Stat {
         return sums
     }
 
+    /**
+     * Sums selected numeric columns without integer overflow.
+     * @param matrix source data
+     * @param columnIndices selected column range
+     * @return BigDecimal sums, or null for nonnumeric columns
+     */
     static List<Number> sum(Matrix matrix, IntRange columnIndices) {
         return sum(matrix, columnIndices as List)
     }
 
+    /**
+     * Sums selected numeric columns without integer overflow.
+     * @param matrix source data
+     * @param columnIndices selected column positions
+     * @return BigDecimal sums, or null for nonnumeric columns
+     */
     static List<Number> sum(Matrix matrix, List<Integer> columnIndices) {
         List<Number> sums = []
         columnIndices.each { colIdx ->
             def column = matrix.column(colIdx)
-            def type = matrix.type(colIdx)
+            Class type = ClassUtils.primitiveWrapper(matrix.type(colIdx))
             if (Number.isAssignableFrom(type)) {
-                sums.add(sum(column, type as Class<Object>) as Number)
+                sums.add(sum(column))
             } else {
                 sums << null
             }
@@ -983,7 +1002,7 @@ class Stat {
 
     /**
      * Counts values, merging finite numbers by mathematical value.
-     * Ambiguous display labels include the normalized key type; remaining collisions
+     * Ambiguous display labels use Number for numeric keys and the runtime type otherwise; remaining collisions
      * receive a numeric suffix so every returned label is distinct.
      * @param column values to count, including null
      * @return value labels, frequencies and percentages in descending frequency order
@@ -1005,7 +1024,7 @@ class Stat {
             Object key = entry.key
             String label = frequencyLabel(key)
             if (labelCounts[label] > 1) {
-                label = "$label [${key == null ? 'null' : key.getClass().simpleName}]"
+                label = "$label [${key == null ? 'null' : key instanceof Number ? 'Number' : key.getClass().simpleName}]"
             }
             String baseLabel = label
             int suffix = 1

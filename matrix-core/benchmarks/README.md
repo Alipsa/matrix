@@ -51,3 +51,51 @@ change is retained with these costs documented; no general speedup is claimed. L
 more forks should guide future optimization. All snapshots preserve source data and first-seen keys.
 Grouping regression tests cover mixed types, BigDecimal scale variants, signed zero, aggregate parity,
 and raw-key split lookups.
+
+
+## Index and unique-count benchmark (2026-12-19)
+
+`indexing.groovy` measures `createIndex('k')` and `info()` on 10,000 rows, with 20 warmup
+calls and 40 measured calls per case. JVM and heap settings match the grouping benchmark.
+Inputs declare Number to preserve their actual runtime classes; the mixed case uses
+separate return paths to avoid Groovy ternary numeric promotion. There are ten distinct
+mathematical keys, except signed zero (two). CSV columns are case, operation, mean
+milliseconds and current-thread allocated bytes per call; the script has no arguments.
+
+`results/index-before.csv` uses a separate build of e63ec1e0 (per-cell canonical
+normalization); `results/index-after.csv` uses NumericKeyStrategy. Measurements ran in
+separate JVMs sequentially with the same script. To reproduce both from the repository
+root with Java 21 (baseline output comes first):
+
+```sh
+MATRIX_INDEX_BEFORE=$(mktemp -d)
+git archive e63ec1e0 | tar -x -C "$MATRIX_INDEX_BEFORE"
+MATRIX_INDEX_SCRIPT="$PWD/matrix-core/benchmarks/indexing.groovy"
+MATRIX_INDEX_GROOVY_JAR=$(rg --files "$HOME/.gradle/caches/modules-2/files-2.1/org.apache.groovy/groovy/6.0.1" | rg '/groovy-6.0.1.jar$')
+for MATRIX_INDEX_ROOT in "$MATRIX_INDEX_BEFORE" "$PWD"; do
+  ./gradlew -p "$MATRIX_INDEX_ROOT" :matrix-core:classes
+  java -Xms512m -Xmx512m -cp "$MATRIX_INDEX_GROOVY_JAR:$MATRIX_INDEX_ROOT/matrix-core/build/classes/groovy/main:$MATRIX_INDEX_ROOT/matrix-core/build/resources/main:$MATRIX_INDEX_ROOT/matrix-groovy-ext/build/classes/groovy/main:$MATRIX_INDEX_ROOT/matrix-groovy-ext/build/resources/main" groovy.ui.GroovyMain "$MATRIX_INDEX_SCRIPT"
+done
+```
+
+| Case | Operation | Before ms | After ms | Before MB | After MB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| integer | index | 0.491 | 0.488 | 0.347 | 0.348 |
+| integer | info | 0.229 | 0.205 | 0.158 | 0.158 |
+| long | index | 0.766 | 0.638 | 0.326 | 0.326 |
+| long | info | 0.163 | 0.120 | 0.152 | 0.151 |
+| double | index | 0.772 | 0.242 | 2.036 | 0.324 |
+| double | info | 0.365 | 0.175 | 1.863 | 0.150 |
+| mixed | index | 1.040 | 0.920 | 3.102 | 2.902 |
+| mixed | info | 0.555 | 0.504 | 2.924 | 2.724 |
+| decimal | index | 0.163 | 0.240 | 0.323 | 0.324 |
+| decimal | info | 0.126 | 0.126 | 0.147 | 0.147 |
+| zero | index | 0.280 | 0.822 | 1.765 | 0.405 |
+| zero | info | 0.269 | 0.210 | 1.603 | 0.243 |
+
+Double key allocation fell about 84% for index construction and 92% for `info()`;
+signed-zero cases fell about 77% and 85%. Small Integer/Long inputs were already cheap
+with cached decimal values and remain close to baseline allocation. Mixed and scaled
+inputs keep canonical numeric semantics. These short timing runs are illustrative,
+include JIT effects, and contain regressions as well as improvements; they do not
+establish a general throughput speedup.

@@ -411,7 +411,8 @@ class ValueConverter {
     }
     BigInteger integral = decimal.toBigInteger()
     if (integral < BigInteger.valueOf(min) || integral > BigInteger.valueOf(max)) {
-      throw new IllegalArgumentException("Value ${reported == null ? value : reported} is out of range for $targetName ($min..$max)")
+      Object display = reported == null ? decimal.stripTrailingZeros().toPlainString() : reported
+      throw new IllegalArgumentException("Value $display is out of range for $targetName ($min..$max)")
     }
     integral
   }

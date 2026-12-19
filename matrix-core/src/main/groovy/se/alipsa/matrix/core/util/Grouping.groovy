@@ -9,16 +9,11 @@ final class Grouping {
    * @param rowCount number of rows to group
    * @return row buckets indexed by immutable first-seen raw compound keys
    */
-  @SuppressWarnings('DuplicateNumberLiteral') // Float and Double need distinct signed-zero constants.
   static Map<List<?>, List<Integer>> rowBuckets(List<List<?>> columns, int rowCount) {
     List[] keyColumns = columns.toArray(new List[0])
-    boolean[] homogeneous = new boolean[keyColumns.length]
+    NumericKeyStrategy[] strategies = new NumericKeyStrategy[keyColumns.length]
     for (int col = 0; col < keyColumns.length; col++) {
-      List<?> column = keyColumns[col]
-      Object first = column.find { it != null }
-      Class type = first?.getClass()
-      homogeneous[col] = type in [Byte, Short, Integer, Long, Float, Double] &&
-          column.every { it == null || it.getClass() == type }
+      strategies[col] = new NumericKeyStrategy(keyColumns[col])
     }
     Map<List<?>, List<Integer>> normalized = [:]
     Map<List<?>, List<Integer>> representatives = [:]
@@ -26,17 +21,7 @@ final class Grouping {
     for (int row = 0; row < rowCount; row++) {
       for (int col = 0; col < columns.size(); col++) {
         Object value = keyColumns[col].get(row)
-        if (homogeneous[col]) {
-          // Same runtime types already share equality, except floating signed zero.
-          if (value instanceof Double && Double.compare(value.doubleValue(), -0.0d) == 0) {
-            value = 0.0d
-          } else if (value instanceof Float && Float.compare(value.floatValue(), -0.0f) == 0) {
-            value = 0.0f
-          }
-          probe.set(col, value)
-        } else {
-          probe.set(col, ValueComparison.normalizeKey(value))
-        }
+        probe.set(col, strategies[col].key(value))
       }
       List<Integer> bucket = normalized.get(probe)
       if (bucket == null) {

@@ -15,6 +15,7 @@ import se.alipsa.matrix.core.util.Grouping
 import se.alipsa.matrix.core.util.Logger
 import se.alipsa.matrix.core.util.MatrixPrinter
 import se.alipsa.matrix.core.util.MetadataCopy
+import se.alipsa.matrix.core.util.NumericKeyStrategy
 import se.alipsa.matrix.core.util.RollingWindowHelper
 import se.alipsa.matrix.core.util.RollingWindowOptions
 import se.alipsa.matrix.core.util.RowComparator
@@ -93,6 +94,8 @@ class Matrix implements Iterable<Row>, Cloneable {
   private Map<List<?>, List<Integer>> indexMap = null
   /** Whether the index needs rebuilding before the next lookup. */
   private boolean indexDirty = false
+  /** Key strategies selected when building the current index. */
+  private List<NumericKeyStrategy> indexKeyStrategies = []
 
   static {
     int majorVersion = parseGroovyMajorVersion(GroovySystem.version)
@@ -4506,11 +4509,13 @@ class Matrix implements Iterable<Row>, Cloneable {
         throw new IllegalStateException("Indexed column '${indexedColumnNames[i]}' no longer exists in the matrix")
       }
     }
+    List<List<?>> keyColumns = colIndices.collect { int col -> mColumns[col] as List<?> }
+    indexKeyStrategies = keyColumns.collect { List<?> column -> new NumericKeyStrategy(column) }
     Map<List<?>, List<Integer>> map = [:]
     List<Object> probe = CompoundKeyUtil.createProbe(nLevels)
     for (int r = 0; r < nRows; r++) {
       for (int i = 0; i < nLevels; i++) {
-        probe.set(i, ValueComparison.normalizeKey(mColumns[colIndices[i]][r]))
+        probe.set(i, indexKeyStrategies[i].key(keyColumns[i].get(r)))
       }
       CompoundKeyUtil.getOrCreateRowBucket(map, probe).add(r)
     }
@@ -4562,6 +4567,7 @@ class Matrix implements Iterable<Row>, Cloneable {
     this.@indexedColumnNames = []
     this.@indexMap = null
     this.@indexDirty = false
+    this.@indexKeyStrategies = []
     this
   }
 
@@ -4632,12 +4638,16 @@ class Matrix implements Iterable<Row>, Cloneable {
    * @throws IllegalStateException if no index has been created
    * @throws IllegalArgumentException if no keys are provided or more keys than indexed columns are provided
    */
+  @SuppressWarnings('ExplicitCallToEqualsMethod') // Prefixes must use the same boxed equality as full map lookups.
   List<Integer> lookupIndices(Object... keys) {
     validateLookupKeys(keys)
     if (indexDirty) {
       buildIndex()
     }
-    List<?> normalizedKeys = keys.collect { Object key -> ValueComparison.normalizeKey(key) }
+    List<Object> normalizedKeys = CompoundKeyUtil.createProbe(keys.length)
+    for (int i = 0; i < keys.length; i++) {
+      normalizedKeys[i] = indexKeyStrategies[i].probeKey(keys[i])
+    }
     int keyLen = keys.length
     if (keyLen == indexedColumnNames.size()) {
       // Full key — direct map lookup; return unmodifiable view to protect internal state
@@ -4650,7 +4660,7 @@ class Matrix implements Iterable<Row>, Cloneable {
     List<?> prefix = normalizedKeys
     List<Integer> result = []
     for (Map.Entry<List<?>, List<Integer>> entry : indexMap.entrySet()) {
-      if (entry.key.subList(0, keyLen) == prefix) {
+      if (entry.key.subList(0, keyLen).equals((Object) prefix)) {
         result.addAll(entry.value)
       }
     }
@@ -4880,7 +4890,8 @@ class Matrix implements Iterable<Row>, Cloneable {
       Column col = column(i)
       colNames << name
       colTypes << (columnTypes[i]?.simpleName ?: 'Object')
-      Map<Object, Integer> groups = col.countBy { ValueComparison.normalizeKey(it) } as Map<Object, Integer>
+      NumericKeyStrategy strategy = new NumericKeyStrategy(col)
+      Map<Object, Integer> groups = col.countBy { strategy.key(it) } as Map<Object, Integer>
       boolean hasNull = groups.containsKey(null)
       int nullCount = hasNull ? groups.get(null) : 0
       nonNullCounts << (col.size() - nullCount)

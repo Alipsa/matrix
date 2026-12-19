@@ -40,8 +40,8 @@ class PolishReviewTest {
     Matrix result = Stat.frequency(['1', 1, 1.0d, null, 'null', '1 [String]'])
     List labels = result.column('Value').toList()
     assertEquals(labels.size(), labels.toSet().size())
-    assertTrue(labels.contains('1 [BigDecimal]'))
-    assertEquals(2, result.column('Frequency')[labels.indexOf('1 [BigDecimal]')])
+    assertTrue(labels.contains('1 [Number]'))
+    assertEquals(2, result.column('Frequency')[labels.indexOf('1 [Number]')])
     assertEquals('100', Stat.frequency([100])[0, 'Value'])
     assertEquals(Stat.frequency([1, '1']).column('Value').toSet(),
         Stat.frequency(['1', 1d]).column('Value').toSet())
@@ -96,15 +96,26 @@ class PolishReviewTest {
   }
 
   @Test
-  void testSumRejectsOverflowForAllMatrixColumnSelectors() {
-    Matrix m = Matrix.builder().data(a: [1]).types(Integer).build()
+  void testMatrixSumsWidenAndExplicitTypesRejectOverflow() {
+    Matrix m = Matrix.builder().data(a: [2_000_000_000, 2_000_000_000]).types(Integer).build()
+    [Stat.sum(m), Stat.sum(m, 'a'), Stat.sum(m, [0]), Stat.sum(m, 0..0)].each { List result ->
+      assertInstanceOf(BigDecimal, result[0])
+      assertEquals(4_000_000_000G, result[0])
+    }
     m[0, 0] = 5_000_000_000L
-    assertThrows(IllegalArgumentException) { Stat.sum(m, 'a') }
-    assertThrows(IllegalArgumentException) { Stat.sum(m, [0]) }
-    assertThrows(IllegalArgumentException) { Stat.sum(m, 0..0) }
-    [Byte, Short, Integer, Long].each { Class type ->
+    assertEquals(7_000_000_000G, Stat.sum(m, 'a')[0])
+    [Byte, Short, Integer, Long, byte, short, int, long].each { Class type ->
+      Matrix integral = Matrix.builder().data(a: [1, 2]).types(type).build()
+      assertEquals(3G, Stat.sum(integral, 'a')[0])
+      assertInstanceOf(BigDecimal, Stat.sum(integral, [0])[0])
       assertThrows(IllegalArgumentException) { Stat.sum([Long.MAX_VALUE, 1], type) }
     }
-    assertEquals([3], Stat.sum(Matrix.builder().data(a: [1, 2]).types(Integer).build(), 'a'))
+    Matrix longs = Matrix.builder().data(a: [Long.MAX_VALUE, Long.MAX_VALUE]).types(Long).build()
+    assertEquals(18_446_744_073_709_551_614G, Stat.sum(longs, 'a')[0])
+    def failure = assertThrows(IllegalArgumentException) { Stat.sum([2_000_000_000, 2_000_000_000], Integer) }
+    assertTrue(failure.message.startsWith('Value 4000000000 is out of range'))
+    Matrix mixed = Matrix.builder().data(a: [1d, Double.NaN], b: ['x', 'y']).types(Double, String).build()
+    assertEquals(1G, Stat.sum(mixed)[0])
+    assertNull(Stat.sum(mixed)[1])
   }
 }
