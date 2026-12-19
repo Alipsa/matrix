@@ -1,29 +1,58 @@
 package se.alipsa.matrix.core.util
 
-/** Copies metadata collection graphs, preserving aliases and rejecting collection cycles. */
+/** Copies metadata collection graphs, preserving aliases and sharing cyclic or specialized values. */
 final class MetadataCopy {
 
   /**
-   * Copies Lists, Maps and Sets into mutable encounter-ordered collections.
-   * Other values (including arrays and Date) are shared. Comparators and wrappers are not retained.
+   * Copies acyclic standard mutable Lists, Maps and Sets into encounter-ordered collections.
+   * Cyclic graphs, specialized collections (including Range, Column and Row), immutable
+   * wrappers and other values are shared. Comparators on copied sorted collections are not retained.
    * @param source original metadata
    * @param target empty destination metadata
-   * @throws IllegalArgumentException if the collection graph contains a cycle
    */
   static void copyInto(Map<String, Object> source, Map<String, Object> target) {
     IdentityHashMap<Object, Object> copies = new IdentityHashMap<>()
     Set<Object> active = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>())
     copies.put(source, target)
-    active.add(source)
-    source.each { String key, Object value -> target[key] = copyValue(value, copies, active) }
+    source.each { String key, Object value ->
+      target[key] = isAcyclic(value, active, Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>()))
+          ? copyValue(value, copies, active) : value
+    }
+  }
+
+  private static boolean isStandardCollection(Object value) {
+    value != null && value.getClass() in [ArrayList, LinkedList, HashMap, LinkedHashMap,
+        TreeMap, HashSet, LinkedHashSet, TreeSet]
+  }
+
+  private static boolean isAcyclic(Object value, Set<Object> active, Set<Object> completed) {
+    if (!isStandardCollection(value) || completed.contains(value)) {
+      return true
+    }
+    if (!active.add(value)) {
+      return false
+    }
+    try {
+      boolean acyclic
+      if (value instanceof Map) {
+        acyclic = value.entrySet().every { Map.Entry entry ->
+          isAcyclic(entry.key, active, completed) && isAcyclic(entry.value, active, completed)
+        }
+      } else {
+        acyclic = (value as Collection).every { Object item -> isAcyclic(item, active, completed) }
+      }
+      if (acyclic) {
+        completed.add(value)
+      }
+      acyclic
+    } finally {
+      active.remove(value)
+    }
   }
 
   private static Object copyValue(Object value, IdentityHashMap<Object, Object> copies, Set<Object> active) {
-    if (!(value instanceof Map || value instanceof List || value instanceof Set)) {
+    if (!isStandardCollection(value)) {
       return value
-    }
-    if (active.contains(value)) {
-      throw new IllegalArgumentException('Cyclic metadata collections are not supported')
     }
     if (copies.containsKey(value)) {
       return copies.get(value)

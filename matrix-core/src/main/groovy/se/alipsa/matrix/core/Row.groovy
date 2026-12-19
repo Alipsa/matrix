@@ -420,9 +420,10 @@ class Row implements GroovyObject, List<Object> {
     /**
      * Short notation to get a value e.g. <code>def val = row[1]</code>
      *
-     * @param index the column index
      * Numeric integer targets truncate toward zero, then reject overflow;
      * NaN/infinity return null. Unboxing a missing result fails rather than fabricating zero.
+     *
+     * @param index the column index
      * @return the value as the type specified in the types() assignment
      * @throws IllegalArgumentException for numeric overflow or invalid integer text
      */
@@ -435,9 +436,10 @@ class Row implements GroovyObject, List<Object> {
     /**
      * Short notation to get a value e.g. <code>def val = row[foo]</code>
      *
-     * @param index the column index
      * Numeric integer targets truncate toward zero, then reject overflow;
      * NaN/infinity return null. Unboxing a missing result fails rather than fabricating zero.
+     *
+     * @param index the column index
      * @return the value as the type specified in the types() assignment
      * @throws IllegalArgumentException for numeric overflow or invalid integer text
      */
@@ -451,9 +453,10 @@ class Row implements GroovyObject, List<Object> {
      * This override is registered in RowExtension allowing for the short notation to work
      * Example: <code>row[2, BigDecimal]</code>
      *
+     * Integer targets truncate toward zero and return null for NaN/infinity.
+     *
      * @param index the index position of the variable (column) to get
      * @param type the class to convert the result to (using the ValueConverter)
-     * Integer targets truncate toward zero and return null for NaN/infinity.
      * @return the value converted to the type specified
      */
     <T> T getAt(Number index, Class<T> type) {
@@ -463,9 +466,10 @@ class Row implements GroovyObject, List<Object> {
     /**
      * Short notation to get a value e.g. <code>def val = row['foo']</code>
      *
-     * @param columnName the column name to get the value from
      * Numeric integer targets truncate toward zero, then reject overflow;
      * NaN/infinity return null. Unboxing a missing result fails rather than fabricating zero.
+     *
+     * @param columnName the column name to get the value from
      * @return the value as the type specified in the types() assignment
      * @throws IllegalArgumentException for numeric overflow or invalid integer text
      */
@@ -483,9 +487,10 @@ class Row implements GroovyObject, List<Object> {
      * This override is registered in RowExtension allowing for the short notation to work
      * Example: <code>row['foo', BigDecimal]</code>
      *
+     * Integer targets truncate toward zero and return null for NaN/infinity.
+     *
      * @param columnName the name of the variable (column) to get
      * @param type the class to convert the result to (using the ValueConverter)
-     * Integer targets truncate toward zero and return null for NaN/infinity.
      * @return the value converted to the type specified
      */
     <T> T getAt(String columnName, Class<T> type, T valueIfNull = null) {
@@ -659,6 +664,9 @@ class Row implements GroovyObject, List<Object> {
       return null
     }
     Class wrapped = ClassUtils.primitiveWrapper(target)
+    if (wrapped == value.getClass()) {
+      return (T) value
+    }
     if (value instanceof Number && INTEGER_TARGETS.contains(wrapped)) {
       if (ValueComparison.isNonFiniteFloatingPoint(value)) {
         return null
@@ -724,12 +732,13 @@ class Row implements GroovyObject, List<Object> {
     // 2. Add the element at the destination index
     values.add(toIndex, elementToMove)
     List<Class> destinationTypes = parent == null ? types : parent.types()
-    values.eachWithIndex { Object entry, int i ->
-      if (!ClassUtils.isCompatibleWith(destinationTypes[i], entry)) {
+    IntRange affected = fromIndex <= toIndex ? fromIndex..toIndex : toIndex..fromIndex
+    affected.each { int i ->
+      if (!ClassUtils.isCompatibleWith(destinationTypes[i], values[i])) {
         throw new IllegalArgumentException("Value at destination $i is incompatible with ${destinationTypes[i].name}")
       }
     }
-    values.eachWithIndex { Object entry, int i -> set(i, entry) }
+    affected.each { int i -> set(i, values[i]) }
     this
   }
 

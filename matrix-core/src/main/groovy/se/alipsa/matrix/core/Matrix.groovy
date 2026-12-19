@@ -1816,10 +1816,11 @@ class Matrix implements Iterable<Row>, Cloneable {
    * The clone contains copies of the columns and rows so changes to the clone
    * do not affect the original matrix.
    *
-   * Metadata Lists/Maps/Sets are recursively copied to mutable ArrayList/LinkedHashMap/
-   * LinkedHashSet instances in encounter order, preserving acyclic repeated references.
-   * Comparators and unmodifiable wrappers are not preserved. Other metadata values,
-   * including Date and arrays, remain shared. Collection cycles throw IllegalArgumentException.
+   * Acyclic standard mutable metadata Lists/Maps/Sets are recursively copied into
+   * ArrayList/LinkedHashMap/LinkedHashSet instances, preserving encounter order and aliases.
+   * Cyclic graphs, specialized collections (including Range, Column and Row), immutable
+   * wrappers, Date, arrays and other values remain shared. Copied sorted collections
+   * do not retain their comparators.
    * @return a deep copy of this matrix
    */
   @Override
@@ -1889,7 +1890,7 @@ class Matrix implements Iterable<Row>, Cloneable {
         thatRow = other.row(i)
         boolean valueDiff = false
         thisRow.eachWithIndex { Object entry, int c ->
-          if (c < thatRow.size() && ValueComparison.valuesAreDifferent(entry, thatRow[c], allowedDiff)) {
+          if (c < thatRow.size() && ValueComparison.valuesAreDifferent(entry, thatRow.get(c), allowedDiff)) {
             valueDiff = true
           }
         }
@@ -2736,6 +2737,9 @@ class Matrix implements Iterable<Row>, Cloneable {
 
   /** Validates an index without truncation or saturation. */
   private static int exactIndex(Number value, String label) {
+    if (value instanceof Integer || value instanceof Short || value instanceof Byte) {
+      return value.intValue()
+    }
     BigDecimal decimal = ValueConverter.asBigDecimal(value)
     if (decimal == null || decimal.stripTrailingZeros().scale() > 0 ||
         decimal < Integer.MIN_VALUE || decimal > Integer.MAX_VALUE) {
@@ -3059,8 +3063,6 @@ class Matrix implements Iterable<Row>, Cloneable {
     }
     changes.each { Integer position, String name -> mColumns[position].name = name }
     this.@indexedColumnNames = positions.collect { int position -> mColumns[position].name }
-    this.@indexMap = null
-    invalidateIndex()
     this
   }
 
@@ -3543,10 +3545,10 @@ class Matrix implements Iterable<Row>, Cloneable {
    * split is used to create a map of matrices for each unique value in the column.
    * This is useful for e.g. countBy or sumBy (see Stat.countBy() and Stat.countBy())
    *
-   * @param columnName
    * Numeric keys merge by mathematical value, including signed zero and decimal scale.
    * The returned plain map uses first-seen raw keys: if a key is Double 1.0, use
    * {@code parts.get(1.0d)}, not {@code parts.get(1)}. For normalized probes use groupBy().get().
+   * @param columnName column to group by
    * @return a map of matrices keyed by the first-seen raw value
    */
   Map<?, Matrix> split(String columnName) {
@@ -4508,7 +4510,7 @@ class Matrix implements Iterable<Row>, Cloneable {
     List<Object> probe = CompoundKeyUtil.createProbe(nLevels)
     for (int r = 0; r < nRows; r++) {
       for (int i = 0; i < nLevels; i++) {
-        probe.set(i, mColumns[colIndices[i]][r])
+        probe.set(i, ValueComparison.normalizeKey(mColumns[colIndices[i]][r]))
       }
       CompoundKeyUtil.getOrCreateRowBucket(map, probe).add(r)
     }
@@ -4622,7 +4624,8 @@ class Matrix implements Iterable<Row>, Cloneable {
   /**
    * Look up row indices by indexed column values.
    *
-   * <p>Supports partial keys (matching the first N levels).</p>
+   * <p>Supports partial keys (matching the first N levels). Finite numeric keys match
+   * by mathematical value across numeric types and decimal scales.</p>
    *
    * @param keys the key values to match
    * @return list of matching row indices
@@ -4634,16 +4637,17 @@ class Matrix implements Iterable<Row>, Cloneable {
     if (indexDirty) {
       buildIndex()
     }
+    List<?> normalizedKeys = keys.collect { Object key -> ValueComparison.normalizeKey(key) }
     int keyLen = keys.length
     if (keyLen == indexedColumnNames.size()) {
       // Full key — direct map lookup; return unmodifiable view to protect internal state
-      List<Integer> result = indexMap[keys as List<?>]
+      List<Integer> result = indexMap[normalizedKeys]
       return result != null
           ? Collections.unmodifiableList(new ArrayList<>(result))
           : Collections.emptyList()
     }
     // Partial key — scan keys that match the prefix, sort to preserve original row order
-    List<?> prefix = keys as List<?>
+    List<?> prefix = normalizedKeys
     List<Integer> result = []
     for (Map.Entry<List<?>, List<Integer>> entry : indexMap.entrySet()) {
       if (entry.key.subList(0, keyLen) == prefix) {
@@ -4856,7 +4860,8 @@ class Matrix implements Iterable<Row>, Cloneable {
 
   /**
    * Return a metadata Matrix describing each column: name, type, non-null count,
-   * null count, and count of distinct non-null values.
+   * null count, and count of distinct non-null values. Finite numbers count as one
+   * value across numeric types and decimal scales.
    *
    * <p>The returned Matrix has columns: {@code column} (String), {@code type} (String),
    * {@code nonNullCount} (Integer), {@code nullCount} (Integer), {@code unique} (Integer).
@@ -4875,7 +4880,7 @@ class Matrix implements Iterable<Row>, Cloneable {
       Column col = column(i)
       colNames << name
       colTypes << (columnTypes[i]?.simpleName ?: 'Object')
-      Map<Object, Integer> groups = col.countBy { it } as Map<Object, Integer>
+      Map<Object, Integer> groups = col.countBy { ValueComparison.normalizeKey(it) } as Map<Object, Integer>
       boolean hasNull = groups.containsKey(null)
       int nullCount = hasNull ? groups.get(null) : 0
       nonNullCounts << (col.size() - nullCount)

@@ -495,8 +495,9 @@ class MatrixBuilder {
    * The cvs parsing is fast but rather primitive. For a much more thorough solution, use the CsvImporter in the
    * matrix-csv library.
    *
-   * @param file
    * Physical-line reader: multiline quoted cells and comment directives are unsupported.
+   *
+   * @param file
    * @param delimiter column separator, default ','
    * @param stringQuote quote token, default empty (disabled)
    * @param firstRowAsHeader true by default
@@ -514,8 +515,9 @@ class MatrixBuilder {
    * The cvs parsing is fast but rather primitive. For a much more thorough solution, use the CsvImporter in the
    * matrix-csv library.
    *
-   * @param file
    * Physical-line reader: multiline quoted cells and comment directives are unsupported.
+   *
+   * @param file
    * @param delimiter column separator, default ','
    * @param stringQuote quote token, default empty (disabled)
    * @param firstRowAsHeader true by default
@@ -534,8 +536,9 @@ class MatrixBuilder {
    * Note: The cvs parsing is reasonably fast but rather primitive and does not handle BOMs or irregularities well.
    * For a much more robust solution, use the CsvImporter in the matrix-csv library.
    *
-   * @param url
    * Physical-line reader: multiline quoted cells and comment directives are unsupported.
+   *
+   * @param url
    * @param delimiter column separator, default ','
    * @param stringQuote quote token, default empty (disabled)
    * @param firstRowAsHeader true by default
@@ -572,8 +575,9 @@ class MatrixBuilder {
    * The cvs parsing is fast but rather primitive. For a much more thorough solution, use the CsvImporter in the
    * matrix-csv library.
    *
-   * @param inputStream
    * Physical-line reader: multiline quoted cells and comment directives are unsupported.
+   *
+   * @param inputStream
    * @param delimiter column separator, default ','
    * @param stringQuote quote token, default empty (disabled)
    * @param firstRowAsHeader true by default

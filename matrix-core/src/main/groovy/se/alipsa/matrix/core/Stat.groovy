@@ -148,6 +148,7 @@ class Stat {
      * @param list values to sum
      * @param type requested result type
      * @return the sum converted to type
+     * @throws IllegalArgumentException if the sum exceeds the requested integer type range
      */
     static <T> T sum(List<?> list, Class<T> type) {
         BigDecimal s = DECIMAL_ZERO
@@ -159,7 +160,7 @@ class Stat {
                 }
             }
         }
-        return s.asType(type)
+        return ValueConverter.convert(s, type)
     }
 
     static List<Number> sum(Matrix matrix, String... columnNames) {
@@ -976,6 +977,17 @@ class Stat {
         return sd(population, false)
     }
 
+    private static String frequencyLabel(Object key) {
+        key instanceof BigDecimal ? (key as BigDecimal).toPlainString() : String.valueOf(key)
+    }
+
+    /**
+     * Counts values, merging finite numbers by mathematical value.
+     * Ambiguous display labels include the normalized key type; remaining collisions
+     * receive a numeric suffix so every returned label is distinct.
+     * @param column values to count, including null
+     * @return value labels, frequencies and percentages in descending frequency order
+     */
     static Matrix frequency(List<?> column) {
         Map<Object, Integer> freq = [:]
         column.each { v ->
@@ -985,11 +997,22 @@ class Stat {
         int size = column.size()
         List<List<?>> matrix = []
         def percent
+        Map<String, Integer> labelCounts = freq.keySet().countBy { Object key -> frequencyLabel(key) }
+        Set<String> usedLabels = [] as LinkedHashSet
         for (Map.Entry<Object, Integer> entry : freq.entrySet()) {
             int numOccurrence = entry.getValue()
             percent = (numOccurrence * PERCENT_BASE / size).setScale(PERCENT_SCALE, RoundingMode.HALF_EVEN)
             Object key = entry.key
-            String label = key instanceof BigDecimal ? (key as BigDecimal).toPlainString() : String.valueOf(key)
+            String label = frequencyLabel(key)
+            if (labelCounts[label] > 1) {
+                label = "$label [${key == null ? 'null' : key.getClass().simpleName}]"
+            }
+            String baseLabel = label
+            int suffix = 1
+            while (!usedLabels.add(label)) {
+                suffix++
+                label = "$baseLabel ($suffix)"
+            }
             matrix.add([label, numOccurrence, percent])
         }
         Matrix.builder()

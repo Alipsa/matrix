@@ -267,7 +267,7 @@ class Polish400Test {
   }
 
   @Test
-  void testCloneCopiesMetadataGraphsAndRejectsCycles() {
+  void testCloneCopiesMetadataGraphsAndSharesCycles() {
     Matrix m = Matrix.builder('m').data(a: [1]).build()
     List shared = [[x: [1]], [2] as LinkedHashSet]
     Date date = new Date()
@@ -285,20 +285,21 @@ class Polish400Test {
     assertInstanceOf(LinkedHashMap, copy.metaData.get('sorted'))
     assertInstanceOf(LinkedHashSet, copy.metaData.first[1])
     assertEquals(['a', 'z'], copy.metaData.get('sorted').keySet().toList())
-    copy.metaData.readonly << 4
+    assertSame(m.metaData.readonly, copy.metaData.readonly)
+    assertThrows(UnsupportedOperationException) { copy.metaData.readonly << 4 }
     assertTrue(copy.toCsvString().contains('#metadata.first:'))
     List cyclic = []
     cyclic.add(cyclic)
     m.metaData.bad = cyclic
-    assertThrows(IllegalArgumentException) { m.clone() }
+    assertSame(m.metaData.bad, m.clone().metaData.bad)
     m.metaData.bad = m.metaData
-    assertThrows(IllegalArgumentException) { m.clone() }
+    assertSame(m.metaData.bad, m.clone().metaData.bad)
     Set set = [] as LinkedHashSet
     List list = []
     set.add(list)
     list.add(set)
     m.metaData.bad = set
-    assertThrows(IllegalArgumentException) { m.clone() }
+    assertSame(m.metaData.bad, m.clone().metaData.bad)
   }
 
   @Test
