@@ -155,8 +155,8 @@ final class NumericConversion {
    */
   static void validateFinite(List<? extends Number> values, String label) {
     values.eachWithIndex { Number value, int index ->
-      if (value != null) {
-        toBigDecimal(value, "${label} value at index ${index}")
+      if (value != null && !isFinite(value)) {
+        throw new IllegalArgumentException("${label.capitalize()} value at index ${index} must be finite")
       }
     }
   }
@@ -175,7 +175,7 @@ final class NumericConversion {
     }
     if (value instanceof Double || value instanceof Float) {
       double numericValue = value as double
-      if (!isFinite(value)) {
+      if (!Double.isFinite(numericValue)) {
         throw new IllegalArgumentException("${label.capitalize()} must be finite")
       }
       return BigDecimal.valueOf(numericValue)

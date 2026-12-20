@@ -54,9 +54,6 @@ class Welch {
     int n1 = first.size()
     int n2 = second.size()
 
-    if (var1 == 0 && var2 == 0) {
-      throw new IllegalArgumentException('data are essentially constant')
-    }
 
     BigDecimal standardError = DecimalStats.twoSampleStandardError(var1, n1, var2, n2)
     BigDecimal t = DecimalStats.statistic(mean1 - mean2, standardError)

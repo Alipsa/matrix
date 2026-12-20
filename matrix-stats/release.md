@@ -7,8 +7,8 @@
 - Preserve small-scale R², mean/z-score normalization, direct BigDecimal t-test helpers and decision-tree leaf predictions/training R² when using older compatible matrix-core versions.
 - Make `FitResult` array getters return defensive snapshots. Mutating a returned array no longer changes the fit. Read an array once into a local variable before looping to avoid copying the entire array on every element access.
 - Enforce Nelder-Mead's `maxEvaluations` as a hard upper bound across intermediate simplex operations, returning the best evaluated point when exhausted. Iterations count evaluated reflections, including partially completed iterations; budget-limited results can change.
-- Reject non-finite Student/Welch observations and non-finite one-sample comparison means with named `IllegalArgumentException` errors; null observations and incomplete pairs are still omitted.
-- Give decimal/list `TDistribution` t-test overloads consistent named errors for null observations and samples with fewer than two observations.
+- Reject non-finite Student/Welch observations and non-finite one-sample comparison means with named `IllegalArgumentException` errors; null observations and incomplete pairs are still omitted. NaN and infinity are rejected even in a pair whose other observation is null.
+- Give decimal/list `TDistribution` t-test overloads consistent named errors for null samples, indexed null observations, samples with fewer than two observations, and essentially constant data with zero standard error.
 - Reject PCA scaling with fewer than two rows descriptively. Scaling always uses centered sample SD, including when `center=false`; uncentered scaling does not switch to root mean square.
 - Make all-null normalization result typing explicit for Groovy 6.0.1.
 

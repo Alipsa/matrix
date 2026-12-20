@@ -195,7 +195,8 @@ class TDistribution implements ContinuousDistribution {
    * @param sample1 first sample; at least two non-null observations
    * @param sample2 second sample; at least two non-null observations
    * @return two-tailed p-value
-   * @throws IllegalArgumentException if a sample is null, too short, or contains null values
+   * @throws IllegalArgumentException if a sample is null, too short, contains null values,
+   *         or the standard error is zero
    */
   static BigDecimal twoSampleTTest(BigDecimal[] sample1, BigDecimal[] sample2) {
     twoSampleTTest(sample1 as List<BigDecimal>, sample2 as List<BigDecimal>)
@@ -206,7 +207,8 @@ class TDistribution implements ContinuousDistribution {
    * @param sample1 first sample; at least two finite, non-null observations
    * @param sample2 second sample; at least two finite, non-null observations
    * @return two-tailed p-value
-   * @throws IllegalArgumentException if a sample is null, too short, or has null/non-finite observations
+   * @throws IllegalArgumentException if a sample is null, too short, has null/non-finite observations,
+   *         or the standard error is zero
    */
   static BigDecimal twoSampleTTest(List<? extends Number> sample1, List<? extends Number> sample2) {
     List<BigDecimal> first = validatedSample(sample1, 'sample1')
@@ -244,7 +246,8 @@ class TDistribution implements ContinuousDistribution {
    * @param mu hypothesized population mean
    * @param sample at least two non-null observations
    * @return two-tailed p-value
-   * @throws IllegalArgumentException if mu or sample is null, or sample is too short/contains nulls
+   * @throws IllegalArgumentException if mu or sample is null, sample is too short/contains nulls,
+   *         or the standard error is zero
    */
   static BigDecimal oneSampleTTest(BigDecimal mu, BigDecimal[] sample) {
     oneSampleTTest(mu, sample as List<BigDecimal>)
@@ -255,7 +258,8 @@ class TDistribution implements ContinuousDistribution {
    * @param mu finite hypothesized population mean
    * @param sample at least two finite, non-null observations
    * @return two-tailed p-value
-   * @throws IllegalArgumentException if mu/sample is null or non-finite, or sample has fewer than two values
+   * @throws IllegalArgumentException if mu/sample is null or non-finite, sample has fewer than two values,
+   *         or the standard error is zero
    */
   static BigDecimal oneSampleTTest(Number mu, List<? extends Number> sample) {
     BigDecimal comparison = NumericConversion.toBigDecimal(mu, 'mu')
@@ -269,10 +273,20 @@ class TDistribution implements ContinuousDistribution {
   }
 
   private static List<BigDecimal> validatedSample(List<? extends Number> sample, String label) {
-    if (sample == null || sample.size() < 2) {
+    if (sample == null) {
+      throw new IllegalArgumentException("${label.capitalize()} cannot be null")
+    }
+    if (sample.size() < 2) {
       throw new IllegalArgumentException("${label.capitalize()} requires at least 2 observations")
     }
-    sample.collect { Number value -> NumericConversion.toBigDecimal(value, "${label} value") }
+    List<BigDecimal> values = []
+    sample.eachWithIndex { Number value, int index ->
+      if (value == null) {
+        throw new IllegalArgumentException("${label.capitalize()} value at index ${index} cannot be null")
+      }
+      values << NumericConversion.toBigDecimal(value, "${label} value at index ${index}")
+    }
+    values
   }
 
   private static double mean(double[] values) {

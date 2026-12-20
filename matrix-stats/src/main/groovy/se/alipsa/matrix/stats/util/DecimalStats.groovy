@@ -74,8 +74,12 @@ final class DecimalStats {
    * @param difference mean minus the comparison mean
    * @param standardError nonzero standard error
    * @return the t-statistic
+   * @throws IllegalArgumentException if standard error is zero (essentially constant data)
    */
   static BigDecimal statistic(BigDecimal difference, BigDecimal standardError) {
+    if (standardError == 0) {
+      throw new IllegalArgumentException('data are essentially constant')
+    }
     difference.divide(standardError, CONTEXT)
   }
 

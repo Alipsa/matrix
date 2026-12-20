@@ -91,23 +91,36 @@ class SmallScaleCallSitesTest {
 
   @Test
   void decimalDistributionOverloadsGiveNamedErrorsForInvalidSamples() {
-    List<Closure> invalidCalls = [
+    List<Closure> shortSamples = [
         { TDistribution.oneSampleTTest(0G, [] as BigDecimal[]) },
         { TDistribution.oneSampleTTest(0G, [1G] as BigDecimal[]) },
-        { TDistribution.oneSampleTTest(0G, (BigDecimal[]) null) },
         { TDistribution.oneSampleTTest(0G, []) },
         { TDistribution.oneSampleTTest(0G, [1G]) },
-        { TDistribution.oneSampleTTest(0G, (List<Number>) null) },
         { TDistribution.twoSampleTTest([] as BigDecimal[], [1G, 2G] as BigDecimal[]) },
         { TDistribution.twoSampleTTest([1G, 2G] as BigDecimal[], [1G] as BigDecimal[]) },
-        { TDistribution.twoSampleTTest([1G, 2G] as BigDecimal[], (BigDecimal[]) null) },
         { TDistribution.twoSampleTTest([], [1G, 2G]) },
         { TDistribution.twoSampleTTest([1G, 2G], [1G]) },
-        { TDistribution.twoSampleTTest((List<Number>) null, [1G, 2G]) }
     ]
-    invalidCalls.each { Closure call ->
+    shortSamples.each { Closure call ->
       IllegalArgumentException error = assertThrows(IllegalArgumentException) { call() }
       assert error.message.contains('requires at least 2 observations')
+    }
+    Map<String, List<Closure>> nullSamples = [
+        'Sample cannot be null': [
+            { TDistribution.oneSampleTTest(0G, (BigDecimal[]) null) },
+            { TDistribution.oneSampleTTest(0G, (List<Number>) null) }],
+        'Sample1 cannot be null': [
+            { TDistribution.twoSampleTTest((BigDecimal[]) null, [1G, 2G] as BigDecimal[]) },
+            { TDistribution.twoSampleTTest((List<Number>) null, [1G, 2G]) }],
+        'Sample2 cannot be null': [
+            { TDistribution.twoSampleTTest([1G, 2G] as BigDecimal[], (BigDecimal[]) null) },
+            { TDistribution.twoSampleTTest([1G, 2G], (List<Number>) null) }]
+    ]
+    nullSamples.each { String message, List<Closure> calls ->
+      calls.each { Closure call ->
+        IllegalArgumentException error = assertThrows(IllegalArgumentException) { call() }
+        assertEquals(message, error.message)
+      }
     }
     IllegalArgumentException arrayNull = assertThrows(IllegalArgumentException) {
       TDistribution.oneSampleTTest(0G, [1G, null] as BigDecimal[])
@@ -115,13 +128,40 @@ class SmallScaleCallSitesTest {
     IllegalArgumentException listNull = assertThrows(IllegalArgumentException) {
       TDistribution.oneSampleTTest(0G, [1G, null])
     }
-    assertEquals('Sample value must be numeric', arrayNull.message)
+    assertEquals('Sample value at index 1 cannot be null', arrayNull.message)
     assertEquals(arrayNull.message, listNull.message)
     IllegalArgumentException secondNull = assertThrows(IllegalArgumentException) {
       TDistribution.twoSampleTTest([1G, 2G] as BigDecimal[], [1G, null] as BigDecimal[])
     }
-    assertEquals('Sample2 value must be numeric', secondNull.message)
+    assertEquals('Sample2 value at index 1 cannot be null', secondNull.message)
     assertThrows(IllegalArgumentException) { TDistribution.oneSampleTTest(0G, [1G, Double.NaN]) }
     assertThrows(IllegalArgumentException) { TDistribution.twoSampleTTest([1G, 2G], [1G, Double.POSITIVE_INFINITY]) }
   }
+
+  @Test
+  void decimalDistributionTestsRejectZeroStandardErrorButAllowOneConstantWelchSample() {
+    List<BigDecimal> constant = [2G, 2G, 2G]
+    List<BigDecimal> different = [3G, 3G, 3G]
+    List<Closure> calls = [
+        { TDistribution.oneSampleTTest(0G, constant) },
+        { TDistribution.oneSampleTTest(2G, constant) },
+        { TDistribution.oneSampleTTest(0G, constant as BigDecimal[]) },
+        { TDistribution.oneSampleTTest(2G, constant as BigDecimal[]) },
+        { TDistribution.twoSampleTTest(constant, constant) },
+        { TDistribution.twoSampleTTest(constant, different) },
+        { TDistribution.twoSampleTTest(constant as BigDecimal[], constant as BigDecimal[]) },
+        { TDistribution.twoSampleTTest(constant as BigDecimal[], different as BigDecimal[]) }
+    ]
+    calls.each { Closure call ->
+      IllegalArgumentException error = assertThrows(IllegalArgumentException) { call() }
+      assertEquals('data are essentially constant', error.message)
+    }
+    // One zero variance is valid for Welch: |t| = sqrt(12), df = 2.
+    double expected = 1d - Math.sqrt(6d / 7d)
+    assertEquals(expected, TDistribution.twoSampleTTest([0G, 0G], [1G, 2G, 3G]) as double, 1e-12d)
+    assertEquals(expected, TDistribution.twoSampleTTest([1G, 2G, 3G], [0G, 0G]) as double, 1e-12d)
+    assertEquals(expected, TDistribution.twoSampleTTest([0G, 0G] as BigDecimal[],
+        [1G, 2G, 3G] as BigDecimal[]) as double, 1e-12d)
+  }
+
 }

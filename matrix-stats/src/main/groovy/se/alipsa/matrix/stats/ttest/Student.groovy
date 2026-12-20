@@ -45,6 +45,7 @@ class Student {
   /**
    * The paired samples t-test is used to compare the means between two related groups of samples.
    * In this case, you have two values (i.e., pair of values) for the same samples.
+   * Non-finite observations are rejected even in pairs whose other observation is null.
    *
    * @param first the values for the first condition
    * @param second the values for the second condition
@@ -85,9 +86,6 @@ class Student {
     BigDecimal differenceVariance = DecimalStats.variance(differences)
     BigDecimal sd = differenceVariance.sqrt(DecimalStats.CONTEXT)
     BigDecimal standardError = DecimalStats.standardError(differenceVariance, n1)
-    if (sd == 0) {
-      throw new IllegalArgumentException('data are essentially constant')
-    }
     BigDecimal t = DecimalStats.statistic(DecimalStats.mean(differences), standardError)
 
     // Use native TDistribution for p-value calculation
@@ -188,9 +186,6 @@ class Student {
     // Student's t-test with pooled variance
     BigDecimal pooledVar = ((n1 - 1) * var1 + (n2 - 1) * var2)
         .divide((n1 + n2 - 2) as BigDecimal, DecimalStats.CONTEXT)
-    if (pooledVar == 0) {
-      throw new IllegalArgumentException('data are essentially constant')
-    }
     BigDecimal standardError = DecimalStats.twoSampleStandardError(pooledVar, n1, pooledVar, n2)
     BigDecimal t = DecimalStats.statistic(mean1 - mean2, standardError)
     BigDecimal degreesFreedom = n1 + n2 - 2
@@ -248,7 +243,7 @@ class Student {
       throw new IllegalArgumentException('Comparison value cannot be null')
     }
 
-    NumericConversion.toBigDecimal(comparison, 'comparison')
+    BigDecimal comparisonValue = NumericConversion.toBigDecimal(comparison, 'comparison')
     int n = values.size()
     if (n < 2) {
       throw new IllegalArgumentException("One-sample t-test requires at least 2 observations, got: $n")
@@ -257,10 +252,7 @@ class Student {
     BigDecimal variance = DecimalStats.variance(values)
     BigDecimal sd = variance.sqrt(DecimalStats.CONTEXT)
     BigDecimal divisor = DecimalStats.standardError(variance, n)
-    if (divisor == 0) {
-      throw new IllegalArgumentException('data are essentially constant')
-    }
-    BigDecimal t = DecimalStats.statistic(mean - (comparison as BigDecimal), divisor)
+    BigDecimal t = DecimalStats.statistic(mean - comparisonValue, divisor)
     int degreesFreedom = n - 1
     def p = TDistribution.pValue(t, degreesFreedom)
     BigDecimal sampleMean = mean
