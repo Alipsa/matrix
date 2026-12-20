@@ -1,9 +1,8 @@
 package se.alipsa.matrix.stats.ttest
 
-import se.alipsa.matrix.core.Stat
 import se.alipsa.matrix.stats.distribution.TDistribution
+import se.alipsa.matrix.stats.util.DecimalStats
 
-import java.math.MathContext
 
 /**
  * Welch's t-test (also called unequal variances t-test) is a two-sample location test
@@ -19,8 +18,6 @@ import java.math.MathContext
  */
 @SuppressWarnings('DuplicateNumberLiteral')
 class Welch {
-
-  private static final int SCALE = 15
 
   /**
    * Performs Welch's t-test on two independent samples.
@@ -46,12 +43,12 @@ class Welch {
       throw new IllegalArgumentException("Each sample must have at least 2 observations, got: first=${first.size()}, second=${second.size()}")
     }
 
-    BigDecimal mean1 = Stat.mean(first, SCALE)
-    BigDecimal mean2 = Stat.mean(second, SCALE)
-    BigDecimal var1 = Stat.variance(first, true)
-    BigDecimal var2 = Stat.variance(second, true)
-    BigDecimal sd1 = var1.sqrt()
-    BigDecimal sd2 = var2.sqrt()
+    BigDecimal mean1 = DecimalStats.mean(first)
+    BigDecimal mean2 = DecimalStats.mean(second)
+    BigDecimal var1 = DecimalStats.variance(first, true)
+    BigDecimal var2 = DecimalStats.variance(second, true)
+    BigDecimal sd1 = var1.sqrt(DecimalStats.CONTEXT)
+    BigDecimal sd2 = var2.sqrt(DecimalStats.CONTEXT)
     int n1 = first.size()
     int n2 = second.size()
 
@@ -59,17 +56,9 @@ class Welch {
       throw new IllegalArgumentException('data are essentially constant')
     }
 
-    // Welch's t-statistic
-    BigDecimal t = (mean1 - mean2) / ((var1 / n1) + (var2 / n2)).sqrt()
-
-    // Welch-Satterthwaite degrees of freedom
-    BigDecimal dividend = ((var1/n1) + (var2/n2)) ** 2
-    BigDecimal n1Sq = (n1 as BigDecimal) ** 2
-    BigDecimal n2Sq = (n2 as BigDecimal) ** 2
-    BigDecimal divisor1 = ((var1 ** 2) as BigDecimal).divide(n1Sq * (n1-1), MathContext.DECIMAL128)
-    BigDecimal divisor2 = ((var2 ** 2) as BigDecimal).divide(n2Sq * (n2 -1), MathContext.DECIMAL128)
-
-    BigDecimal degreesFreedom = dividend.divide(divisor1 + divisor2, MathContext.DECIMAL128)
+    BigDecimal standardError = DecimalStats.welchStandardError(var1, n1, var2, n2)
+    BigDecimal t = DecimalStats.statistic(mean1 - mean2, standardError)
+    BigDecimal degreesFreedom = DecimalStats.welchDf(var1, n1, var2, n2)
     def p = TDistribution.pValue(t, degreesFreedom)
     BigDecimal firstMean = mean1
     BigDecimal secondMean = mean2

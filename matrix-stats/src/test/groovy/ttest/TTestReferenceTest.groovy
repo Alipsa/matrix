@@ -42,4 +42,56 @@ class TTestReferenceTest {
     assertThrows(IllegalArgumentException) { Welch.tTest([1, 1], [2, 2]) }
     assertThrows(IllegalArgumentException) { Student.pairedTTest([1, 2], [0, 1]) }
   }
+
+  @Test
+  void allTTestsPreserveInferenceAcrossUnits() {
+    List<BigDecimal> first = [1G, 2G, 3G]
+    List<BigDecimal> second = [2G, 4G, 5G, 7G]
+    def single = Student.tTest(first, 0G)
+    def pooled = Student.tTest(first, second, true)
+    def welch = Welch.tTest(first, second)
+    def paired = Student.pairedTTest([1G, 4G, 9G], [0G, 1G, 3G])
+    // Analytic t = 2 sqrt(3), df = 2; two-sided p = 1 - sqrt(6/7).
+    assertEquals(Math.sqrt(12d), single.t as double, 1e-12d)
+    assertEquals(1d - Math.sqrt(6d / 7d), single.p as double, 1e-12d)
+    [1e-17G, 3.7G, 3.7e-17G].each { BigDecimal scale ->
+      def scaledFirst = first.collect { it * scale }
+      def scaledSecond = second.collect { it * scale }
+      def results = [Student.tTest(scaledFirst, 0G),
+          Student.tTest(scaledFirst, scaledSecond, true), Welch.tTest(scaledFirst, scaledSecond),
+          Student.pairedTTest([1G, 4G, null, 9G].collect { it == null ? null : it * scale },
+              [0G, 1G, 99G, 3G].collect { it * scale })]
+      [single, pooled, welch, paired].eachWithIndex { reference, int i ->
+        def actual = results[i]
+        assertRelative(reference.t, actual.t)
+        assertRelative(reference.df, actual.df)
+        assertRelative(reference.p, actual.p)
+      }
+      assertEquals(3, results[3].n1)
+      assertRelative(paired.sd * scale, results[3].sd)
+      assertRelative(2G * scale, results[0].mean)
+      assertRelative(scale * scale, results[0].var)
+      assertRelative(pooled.mean1 * scale, results[1].mean1)
+      assertRelative(welch.var2 * scale * scale, results[2].var2)
+    }
+    // Public explicitly rounded accessors retain their fixed decimal places.
+    assertEquals('2.000', single.getMean(3).toString())
+    assertEquals(0G, Student.tTest([-1G, 0G, 1G], 0G).t)
+  }
+
+  @Test
+  void pairedResultReportsSampleSdRatherThanStandardError() {
+    def paired = Student.pairedTTest([1G, 4G, 9G], [0G, 1G, 3G])
+    assertEquals(Math.sqrt(19d / 3d), paired.sd as double, 1e-12d)
+    assertEquals(2.517G, paired.getSd(3))
+    assertEquals(10d / Math.sqrt(19d), paired.t as double, 1e-12d)
+    assertEquals(1d - 10d / Math.sqrt(138d), paired.p as double, 1e-12d)
+  }
+
+  private static void assertRelative(Number expected, Number actual) {
+    BigDecimal reference = expected as BigDecimal
+    BigDecimal difference = ((actual as BigDecimal) - reference).abs()
+    assert difference <= reference.abs() * 1e-12G
+  }
+
 }

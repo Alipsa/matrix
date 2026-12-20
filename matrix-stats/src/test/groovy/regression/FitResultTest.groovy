@@ -124,4 +124,39 @@ class FitResultTest {
     }
     assertTrue(exception.message.contains('must be finite'))
   }
+
+  @Test
+  void arrayGettersReturnIndependentSnapshotsIncludingAliases() {
+    double[] aliased = [1.5d, Double.NaN] as double[]
+    FitResult result = new FitResult(aliased, aliased, [3d] as double[], [0.5d] as double[], 0.9d, ['a', 'b'])
+    double[] coefficients = result.coefficients
+    double[] errors = result.standardErrors
+    double[] fitted = result.fittedValues
+    double[] residuals = result.residuals
+    coefficients[0] = 999d
+    coefficients[1] = 999d
+    errors[0] = 999d
+    errors[1] = 999d
+    fitted[0] = 999d
+    residuals[0] = 999d
+    assertArrayEquals(aliased, result.coefficients)
+    assertArrayEquals(aliased, result.standardErrors)
+    assertArrayEquals([3d] as double[], result.fittedValues)
+    assertArrayEquals([0.5d] as double[], result.residuals)
+    assertNotSame(result.coefficients, result.coefficients)
+    assertNotSame(result.standardErrors, result.standardErrors)
+    assertNotSame(result.fittedValues, result.fittedValues)
+    assertNotSame(result.residuals, result.residuals)
+    assertEquals([1.5G, null], result.coefficientList)
+    assertEquals([1.5G, null], result.standardErrorList)
+    assertEquals([false, true], result.aliased)
+    assertEquals([3.0G], result.fittedList)
+    assertEquals([0.5G], result.residualList)
+    FitResult empty = new FitResult([] as double[], [] as double[], [] as double[], [] as double[], 1d, [])
+    assertEquals(0, empty.coefficients.length)
+    assertEquals(0, empty.standardErrors.length)
+    assertEquals(0, empty.fittedValues.length)
+    assertEquals(0, empty.residuals.length)
+  }
+
 }

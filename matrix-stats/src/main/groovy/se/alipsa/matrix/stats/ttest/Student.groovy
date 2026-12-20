@@ -1,7 +1,7 @@
 package se.alipsa.matrix.stats.ttest
 
-import se.alipsa.matrix.core.Stat
 import se.alipsa.matrix.stats.distribution.TDistribution
+import se.alipsa.matrix.stats.util.DecimalStats
 
 import java.math.RoundingMode
 
@@ -70,20 +70,22 @@ class Student {
     if (n1 < 2) {
       throw new IllegalArgumentException("Paired t-test requires at least 2 pairs of observations, got: $n1")
     }
-    BigDecimal mean1 = Stat.mean(first, SCALE)
-    BigDecimal mean2 = Stat.mean(second, SCALE)
-    BigDecimal var1 = Stat.variance(first, true)
-    BigDecimal var2 = Stat.variance(second, true)
-    BigDecimal sd1 = var1.sqrt()
-    BigDecimal sd2 = var2.sqrt()
+    BigDecimal mean1 = DecimalStats.mean(first)
+    BigDecimal mean2 = DecimalStats.mean(second)
+    BigDecimal var1 = DecimalStats.variance(first, true)
+    BigDecimal var2 = DecimalStats.variance(second, true)
+    BigDecimal sd1 = var1.sqrt(DecimalStats.CONTEXT)
+    BigDecimal sd2 = var2.sqrt(DecimalStats.CONTEXT)
     def df = n1 - 1
 
     List<BigDecimal> differences = (0..<n1).collect { int i -> (first[i] as BigDecimal) - (second[i] as BigDecimal) }
-    BigDecimal sd = (Stat.variance(differences, true) / n1).sqrt()
+    BigDecimal differenceVariance = DecimalStats.variance(differences)
+    BigDecimal sd = differenceVariance.sqrt(DecimalStats.CONTEXT)
+    BigDecimal standardError = DecimalStats.standardError(differenceVariance, n1)
     if (sd == 0) {
       throw new IllegalArgumentException('data are essentially constant')
     }
-    BigDecimal t = (mean1 - mean2) / sd
+    BigDecimal t = DecimalStats.statistic(DecimalStats.mean(differences), standardError)
 
     // Use native TDistribution for p-value calculation
     def p = TDistribution.pValue(t, df)
@@ -148,12 +150,12 @@ class Student {
       throw new IllegalArgumentException("Each sample must have at least 2 observations, got: first=${first.size()}, second=${second.size()}")
     }
 
-    BigDecimal mean1 = Stat.mean(first, SCALE)
-    BigDecimal mean2 = Stat.mean(second, SCALE)
-    BigDecimal var1 = Stat.variance(first, true)
-    BigDecimal var2 = Stat.variance(second, true)
-    BigDecimal sd1 = var1.sqrt()
-    BigDecimal sd2 = var2.sqrt()
+    BigDecimal mean1 = DecimalStats.mean(first)
+    BigDecimal mean2 = DecimalStats.mean(second)
+    BigDecimal var1 = DecimalStats.variance(first, true)
+    BigDecimal var2 = DecimalStats.variance(second, true)
+    BigDecimal sd1 = var1.sqrt(DecimalStats.CONTEXT)
+    BigDecimal sd2 = var2.sqrt(DecimalStats.CONTEXT)
     int n1 = first.size()
     int n2 = second.size()
 
@@ -178,11 +180,13 @@ class Student {
     }
 
     // Student's t-test with pooled variance
-    BigDecimal pooledVar = ((n1 - 1) * var1 + (n2 - 1) * var2) / (n1 + n2 - 2)
+    BigDecimal pooledVar = ((n1 - 1) * var1 + (n2 - 1) * var2)
+        .divide((n1 + n2 - 2) as BigDecimal, DecimalStats.CONTEXT)
     if (pooledVar == 0) {
       throw new IllegalArgumentException('data are essentially constant')
     }
-    BigDecimal t = (mean1 - mean2) / (pooledVar * (1.0/n1 + 1.0/n2)).sqrt()
+    BigDecimal standardError = DecimalStats.welchStandardError(pooledVar, n1, pooledVar, n2)
+    BigDecimal t = DecimalStats.statistic(mean1 - mean2, standardError)
     BigDecimal degreesFreedom = n1 + n2 - 2
     def p = TDistribution.pValue(t, degreesFreedom)
     int firstCount = n1
@@ -241,15 +245,14 @@ class Student {
     if (n < 2) {
       throw new IllegalArgumentException("One-sample t-test requires at least 2 observations, got: $n")
     }
-    BigDecimal mean = Stat.mean(values, SCALE)
-    BigDecimal variance = Stat.variance(values)
-    BigDecimal sd = variance.sqrt()
-    BigDecimal dividend = mean - (comparison as BigDecimal)
-    BigDecimal divisor = sd / (n as BigDecimal).sqrt()
+    BigDecimal mean = DecimalStats.mean(values)
+    BigDecimal variance = DecimalStats.variance(values)
+    BigDecimal sd = variance.sqrt(DecimalStats.CONTEXT)
+    BigDecimal divisor = DecimalStats.standardError(variance, n)
     if (divisor == 0) {
       throw new IllegalArgumentException('data are essentially constant')
     }
-    BigDecimal t = dividend / divisor
+    BigDecimal t = DecimalStats.statistic(mean - (comparison as BigDecimal), divisor)
     int degreesFreedom = n - 1
     def p = TDistribution.pValue(t, degreesFreedom)
     BigDecimal sampleMean = mean

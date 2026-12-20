@@ -13,10 +13,10 @@ import se.alipsa.matrix.stats.util.NumericConversion
  */
 final class FitResult {
 
-  final double[] coefficients
-  final double[] standardErrors
-  final double[] fittedValues
-  final double[] residuals
+  private final double[] coefficients
+  private final double[] standardErrors
+  private final double[] fittedValues
+  private final double[] residuals
   final double rSquared
   final List<String> predictorNames
 
@@ -44,6 +44,26 @@ final class FitResult {
     this.residuals = residuals.clone()
     this.rSquared = rSquared
     this.predictorNames = List.copyOf(predictorNames)
+  }
+
+  /** @return a defensive snapshot of coefficients; cache once before traversing */
+  double[] getCoefficients() {
+    coefficients.clone()
+  }
+
+  /** @return a defensive snapshot of standardErrors; cache once before traversing */
+  double[] getStandardErrors() {
+    standardErrors.clone()
+  }
+
+  /** @return a defensive snapshot of fittedValues; cache once before traversing */
+  double[] getFittedValues() {
+    fittedValues.clone()
+  }
+
+  /** @return a defensive snapshot of residuals; cache once before traversing */
+  double[] getResiduals() {
+    residuals.clone()
   }
 
   /**

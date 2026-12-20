@@ -1,6 +1,6 @@
 package se.alipsa.matrix.stats.distribution
 
-import se.alipsa.matrix.core.Stat
+import se.alipsa.matrix.stats.util.DecimalStats
 import se.alipsa.matrix.stats.util.NumericConversion
 
 /**
@@ -194,19 +194,15 @@ class TDistribution implements ContinuousDistribution {
     int n1 = sample1.length
     int n2 = sample2.length
 
-    BigDecimal mean1 = Stat.mean(sample1)
-    BigDecimal mean2 = Stat.mean(sample2)
-    BigDecimal var1 = Stat.variance(sample1, mean1)
-    BigDecimal var2 = Stat.variance(sample2, mean2)
-
-    // Welch's t-test (unequal variances)
-    BigDecimal se = (var1 / n1 + var2 / n2).sqrt()
-    BigDecimal t = (mean1 - mean2) / se
-
-    // Welch-Satterthwaite degrees of freedom
-    BigDecimal num = (var1 / n1 + var2 / n2) ** 2
-    BigDecimal denom = ((var1 / n1) ** 2) / (n1 - 1) + ((var2 / n2) ** 2) / (n2 - 1)
-    BigDecimal df = num / denom
+    sample1.each { BigDecimal value -> Objects.requireNonNull(value) }
+    sample2.each { BigDecimal value -> Objects.requireNonNull(value) }
+    BigDecimal mean1 = DecimalStats.mean(sample1 as List<BigDecimal>)
+    BigDecimal mean2 = DecimalStats.mean(sample2 as List<BigDecimal>)
+    BigDecimal var1 = DecimalStats.variance(sample1 as List<BigDecimal>)
+    BigDecimal var2 = DecimalStats.variance(sample2 as List<BigDecimal>)
+    BigDecimal se = DecimalStats.welchStandardError(var1, n1, var2, n2)
+    BigDecimal t = DecimalStats.statistic(mean1 - mean2, se)
+    BigDecimal df = DecimalStats.welchDf(var1, n1, var2, n2)
 
     pValue(t, df)
   }
@@ -235,9 +231,10 @@ class TDistribution implements ContinuousDistribution {
 
   static BigDecimal oneSampleTTest(BigDecimal mu, BigDecimal[] sample) {
     int n = sample.length
-    BigDecimal mean = Stat.mean(sample)
-    BigDecimal sd = Stat.variance(sample, mean).sqrt()
-    BigDecimal t = (mean - mu) / (sd / n.sqrt())
+    sample.each { BigDecimal value -> Objects.requireNonNull(value) }
+    BigDecimal mean = DecimalStats.mean(sample as List<BigDecimal>)
+    BigDecimal variance = DecimalStats.variance(sample as List<BigDecimal>)
+    BigDecimal t = DecimalStats.statistic(mean - mu, DecimalStats.standardError(variance, n))
     BigDecimal df = n - 1
     pValue(t, df)
   }

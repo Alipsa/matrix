@@ -26,7 +26,8 @@ class LoessMethodTest {
     [0.5d: [2.06271888d, 4.03179696d, 5.99890548d, 7.97789131d],
      0.75d: [2.05362005d, 4.02989285d, 6.02134370d, 8.02866459d]].each { double span, List<Double> expected ->
       def result = new LoessMethod().fit(ModelFrame.of('y ~ x', data).evaluate(), new LoessOptions(span))
-      expected.eachWithIndex { double value, int i -> assertEquals(value, result.fittedValues[i], 1e-6d) }
+      double[] fittedValues = result.fittedValues
+      expected.eachWithIndex { double value, int i -> assertEquals(value, fittedValues[i], 1e-6d) }
     }
   }
 

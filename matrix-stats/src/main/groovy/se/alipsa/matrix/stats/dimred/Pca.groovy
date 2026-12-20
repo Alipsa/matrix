@@ -1,9 +1,9 @@
 package se.alipsa.matrix.stats.dimred
 
 import se.alipsa.matrix.core.Matrix
-import se.alipsa.matrix.core.Stat
 import se.alipsa.matrix.stats.linalg.Linalg
 import se.alipsa.matrix.stats.linalg.SvdResult
+import se.alipsa.matrix.stats.util.DecimalStats
 
 /**
  * Principal Component Analysis (PCA) for dimensionality reduction of Matrix data.
@@ -43,7 +43,6 @@ class Pca {
 
   private static final String PROJECTION_NAME = 'PCA projection'
   private static final String JOIN_SEPARATOR = ', '
-  private static final double ZERO = 0.0d
 
   private final List<String> columnNames
   private final List<BigDecimal> means
@@ -87,10 +86,12 @@ class Pca {
     }
     validateNumericValues(matrix, selected)
 
-    List<BigDecimal> means = center ? Stat.means(matrix, selected) : [BigDecimal.ZERO] * selected.size()
+    List<BigDecimal> means = selected.collect { String name ->
+      center ? DecimalStats.mean(matrix.column(name) as List<Number>) : BigDecimal.ZERO
+    }
     List<BigDecimal> scales = [1.0G] * selected.size()
     if (scale) {
-      List<BigDecimal> sds = Stat.sd(matrix, selected)
+      List<BigDecimal> sds = selected.collect { String name -> DecimalStats.sd(matrix.column(name) as List<Number>) }
       sds.eachWithIndex { BigDecimal sd, int idx ->
         if (sd.signum() == 0) {
           throw new IllegalArgumentException(
@@ -147,11 +148,11 @@ class Pca {
    */
   List<BigDecimal> explainedVariance() {
     List<BigDecimal> squared = singularValues.collect { BigDecimal value -> value * value }
-    double total = squared.sum() as double
-    if (total == ZERO) {
+    BigDecimal total = squared.sum() as BigDecimal
+    if (total == 0) {
       return [BigDecimal.ZERO] * squared.size()
     }
-    squared.collect { BigDecimal value -> BigDecimal.valueOf(value.doubleValue() / total) }
+    squared*.divide(total, DecimalStats.CONTEXT)
   }
 
   /**
@@ -173,11 +174,16 @@ class Pca {
    * @return the cumulative variance ratios, one per component
    */
   List<BigDecimal> cumulativeExplainedVariance() {
+    List<BigDecimal> squared = singularValues.collect { BigDecimal value -> value * value }
+    BigDecimal total = squared.sum() as BigDecimal
+    if (total == 0) {
+      return [BigDecimal.ZERO] * squared.size()
+    }
     List<BigDecimal> cumulative = []
     BigDecimal sum = BigDecimal.ZERO
-    explainedVariance().each { BigDecimal ratio ->
-      sum += ratio
-      cumulative << sum
+    squared.each { BigDecimal value ->
+      sum += value
+      cumulative << sum.divide(total, DecimalStats.CONTEXT)
     }
     cumulative
   }
@@ -309,7 +315,7 @@ class Pca {
       BigDecimal mean = means[idx]
       BigDecimal scaleFactor = scales[idx]
       prepared.apply(name) { Object value ->
-        (BigDecimal.valueOf((value as Number).doubleValue()) - mean) / scaleFactor
+        ((value as BigDecimal) - mean).divide(scaleFactor, DecimalStats.CONTEXT)
       }
     }
     prepared

@@ -2,6 +2,7 @@ package se.alipsa.matrix.stats.regression
 
 import se.alipsa.matrix.core.Matrix
 import se.alipsa.matrix.core.Stat
+import se.alipsa.matrix.stats.util.DecimalStats
 
 import java.math.RoundingMode
 
@@ -253,7 +254,7 @@ class DecisionTree {
     List<BigDecimal> yData = yValues.collect { it as BigDecimal }
 
     // Store y mean for R² calculation
-    this.yMean = Stat.mean(yData)
+    this.yMean = DecimalStats.mean(yData)
 
     // Build the tree
     this.root = buildTree(xData, yData, 0)
@@ -367,7 +368,7 @@ class DecisionTree {
   private Node createLeafNode(List<BigDecimal> yData) {
     this.leafCount++
     Node leaf = new Node()
-    leaf.value = Stat.mean(yData)
+    leaf.value = DecimalStats.mean(yData)
     leaf
   }
 
@@ -442,16 +443,16 @@ class DecisionTree {
     }
 
     int n = yData.size()
-    this.trainingMse = sumSquaredError / n
+    this.trainingMse = sumSquaredError.divide(n as BigDecimal, DecimalStats.CONTEXT)
     this.trainingRmse = trainingMse.sqrt(java.math.MathContext.DECIMAL128)
-    this.trainingMae = sumAbsoluteError / n
+    this.trainingMae = sumAbsoluteError.divide(n as BigDecimal, DecimalStats.CONTEXT)
 
     // Calculate R²
     if (totalSumSquares == 0) {
       // All Y values are the same
       this.trainingR2 = 1.0
     } else {
-      this.trainingR2 = 1 - (sumSquaredError / totalSumSquares)
+      this.trainingR2 = 1 - sumSquaredError.divide(totalSumSquares, DecimalStats.CONTEXT)
     }
   }
 

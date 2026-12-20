@@ -24,8 +24,8 @@ import se.alipsa.matrix.stats.util.NumericConversion
  * <p>Offsets are not supported. The returned {@link FitResult} contains fitted values,
  * residuals, and {@code rSquared}, but no global coefficient vector.
  *
- * <p>Loess is a local method with no global coefficients. {@link FitResult#coefficients}
- * and {@link FitResult#standardErrors} return empty arrays.
+ * <p>Loess is a local method with no global coefficients. {@link FitResult#getCoefficients()}
+ * and {@link FitResult#getStandardErrors()} return empty arrays.
  */
 @SuppressWarnings('DuplicateNumberLiteral')
 class LoessMethod implements FitMethod {
