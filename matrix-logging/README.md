@@ -55,3 +55,57 @@ For full applications, prefer wiring your logging backend explicitly. See
 examples. Do not depend on `matrix-logging` from an application that already
 configures a logging backend: it transitively adds `slf4j-simple` and
 `log4j-to-slf4j`, which can introduce a second provider or a routing loop.
+
+## Contributor verification
+
+Use JDK 21 and the repository Gradle wrapper:
+
+```bash
+./gradlew :logging-docs:codenarcMain :logging-docs:codenarcTest
+./gradlew :logging-docs:spotlessCheck :matrix-logging:spotlessCheck
+./gradlew :matrix-logging:check --configuration-cache-problems=fail
+bash scripts/check-logging-task-graph.sh
+```
+
+`check` runs the smoke tests, `testMissingLog4jBridge` (positive and negative
+child-JVM routing checks), `checkDocumentedVersion` (guide/README/BOM/catalog
+consistency), and `testLoggingDocumentation` (shared parser and Gradle TestKit
+fixtures). These checks work offline once their ordinary build dependencies are
+cached. The checker uses Gradle's bundled Groovy and a Java parser; it does not
+fetch release metadata or resolve the guide's logging examples.
+
+To compile and run the actual guide snippets with Gradle and Maven:
+
+```bash
+./gradlew :matrix-logging:testLoggingDocExamples
+```
+
+This explicit opt-in task requires JDK 21, Maven **3.9.9 or newer** on `PATH`,
+and network access to Maven Central and build-plugin repositories on a cold
+cache. It is intentionally outside `check`. It extracts dependencies, startup
+code and Logback configuration from [the guide](../docs/logging.md), generates
+projects under `build/logging-doc-examples`, and checks JUL delivery, SLF4J
+version alignment, and expected compilation failures with the original runtime
+scope. Per-process logs, including a derived Maven dependency tree without the
+SLF4J BOM, stay in that directory for diagnosis. Generated fixture projects may
+be replaced on each invocation; no flags or parameters are required.
+
+The `Matrix logging` workflow runs both checks on relevant pull requests, every
+Monday, and manually. Logback is tracked for dependency updates through a
+resolvable, non-consumable `docsOnly` configuration. It is excluded from this
+module's runtime dependencies and published metadata. During release review,
+run `./gradlew :matrix-logging:dependencyUpdates` and review stable upstream
+releases, excluding alpha, beta, milestone, RC, preview, early-access and
+SNAPSHOT versions.
+
+To compare configuration overhead, use
+`bash scripts/profile-logging-configuration.sh before` and repeat with `after`
+after the included plugin has been built. The optional label defaults to
+`sample`; it accepts letters, digits, underscores and hyphens. The script also
+requires Python 3 (standard library only). It saves all Gradle logs and profile
+reports under `build/reports/logging-configuration/<label>` and prints five-run
+medians. Compare warm uncached medians; revisit the build-logic design if the
+increase exceeds the larger of 25% of the baseline or 150 ms. Cache-hit timings
+are a sanity check. Use the same JDK and machine, keep dependencies cached, and
+avoid concurrent profiling builds. The preparation run is excluded; this does
+not measure initial plugin compilation.

@@ -1,5 +1,6 @@
 plugins {
   id('java-library')
+  id('logging-docs')
   id('signing')
   id('maven-publish')
   alias(libs.plugins.alipsaNexusRelease)
@@ -42,55 +43,46 @@ dependencies {
 
 test {
   useJUnitPlatform()
+  exclude '**/MissingLog4jBridgeTest.class'
 }
 
-// The root-level guide and BOM are deliberately inputs so edits to either
-// user-facing snippet revalidate the documented release coordinates.
-File readmeFile = file('README.md')
-def documentedVersionFiles = [readmeFile, rootProject.file('docs/logging.md')]
-String documentedMatrixLoggingVersion = version.toString() - '-SNAPSHOT'
-File matrixBomFile = rootProject.file('matrix-bom/bom.xml')
-File documentedVersionMarker = layout.buildDirectory.file('verification/documented-version.txt').get().asFile
-
-def documentedVersionMismatch = { File documentation, String dependency, String expectedCoordinate, List<String> foundCoordinates ->
-  String found = foundCoordinates ? foundCoordinates.join(', ') : "no ${dependency} coordinate"
-  new GradleException("""Documentation version mismatch in ${documentation}:
-  expected: ${expectedCoordinate}
-  found:    ${found}
-Fix: replace the ${dependency} coordinate with ${expectedCoordinate}.""")
+configurations {
+  docsOnly {
+    canBeResolved = true
+    canBeConsumed = false
+  }
 }
+dependencies { docsOnly libs.logback.classic }
 
-tasks.register('checkDocumentedVersion') {
-  description = 'Checks that matrix-logging documentation uses the current module and BOM release versions.'
-  group = 'verification'
-  inputs.files(documentedVersionFiles)
-  inputs.file(matrixBomFile)
-  inputs.property('matrixLoggingVersion', documentedMatrixLoggingVersion)
-  outputs.file(documentedVersionMarker)
+abstract class LoggingTestClasspath implements CommandLineArgumentProvider {
+  @Classpath
+  abstract ConfigurableFileCollection getRuntimeClasspath()
 
-  doLast {
-    String expectedCoordinate = "se.alipsa.matrix:matrix-logging:${documentedMatrixLoggingVersion}"
-    documentedVersionFiles.each { File documentation ->
-      def documentedCoordinates = documentation.text.findAll(/se\.alipsa\.matrix:matrix-logging:[^'\"\s)]+/)
-      if (!documentedCoordinates || documentedCoordinates.any { it != expectedCoordinate }) {
-        throw documentedVersionMismatch(documentation, 'matrix-logging', expectedCoordinate, documentedCoordinates)
-      }
-    }
-
-    String documentedMatrixBomVersion = new groovy.xml.XmlSlurper()
-        .parse(matrixBomFile).version.text().toString() - '-SNAPSHOT'
-    String expectedBomCoordinate = "se.alipsa.matrix:matrix-bom:${documentedMatrixBomVersion}"
-    def documentedBomCoordinates = readmeFile.text.findAll(/se\.alipsa\.matrix:matrix-bom:[^'\"\s)]+/)
-    if (!documentedBomCoordinates || documentedBomCoordinates.any { it != expectedBomCoordinate }) {
-      throw documentedVersionMismatch(readmeFile, 'matrix-bom', expectedBomCoordinate, documentedBomCoordinates)
-    }
-    documentedVersionMarker.parentFile.mkdirs()
-    documentedVersionMarker.text = "${expectedCoordinate}\n${expectedBomCoordinate}\n"
+  @Override
+  Iterable<String> asArguments() {
+    ["-Dmatrix.logging.testClasspath=${runtimeClasspath.asPath}".toString()]
   }
 }
 
+tasks.register('testMissingLog4jBridge', Test) {
+  group = 'verification'
+  description = 'Checks Log4j routing with and without its SLF4J bridge in child JVMs.'
+  testClassesDirs = sourceSets.test.output.classesDirs
+  classpath = sourceSets.test.runtimeClasspath
+  include '**/MissingLog4jBridgeTest.class'
+  useJUnitPlatform()
+  def childClasspath = objects.newInstance(LoggingTestClasspath)
+  childClasspath.runtimeClasspath.from(sourceSets.test.runtimeClasspath)
+  jvmArgumentProviders.add(childClasspath)
+}
+
+tasks.register('testLoggingDocumentation') {
+  group = 'verification'
+  dependsOn gradle.includedBuild('logging-docs').task(':testLoggingDocumentation')
+}
+
 tasks.named('check') {
-  dependsOn tasks.named('checkDocumentedVersion')
+  dependsOn tasks.named('testMissingLog4jBridge'), tasks.named('testLoggingDocumentation')
 }
 
 tasks.register('javadocJar', Jar) {

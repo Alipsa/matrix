@@ -1,0 +1,117 @@
+package se.alipsa.gradle.logging;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class LoggingGuideTest {
+  @TempDir Path temp;
+  private final Map<String, String> versions = Map.of("slf4j", "2.0.20", "log4j", "2.26.1", "logback", "1.6.10");
+
+  static String fixture() throws Exception {
+    try (var stream = LoggingGuideTest.class.getResourceAsStream("/guide.md")) {
+      assertNotNull(stream);
+      return new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+    }
+  }
+
+  @Test
+  void acceptsAdjacentXmlRootsAndBomManagedArtifacts() throws Exception {
+    String guide = fixture();
+    LoggingGuide.validateSetups("guide.md", guide, versions);
+    var setups = LoggingGuide.extract(guide);
+    assertEquals(3, setups.size());
+    assertTrue(setups.get("SLF4J or Logback").logback().startsWith("<configuration>"));
+    assertTrue(setups.get("SLF4J or Logback").startup().contains("SLF4JBridgeHandler.install()"));
+  }
+
+  @Test
+  void rejectsStaleVersionsInBothFormatsWithNamedDiagnostics() throws Exception {
+    String guide = fixture();
+    for (String stale : new String[] {
+        guide.replace("platform('org.slf4j:slf4j-bom:2.0.20')", "platform('org.slf4j:slf4j-bom:2.0.1')"),
+        guide.replace("<version>1.6.10</version>", "<version>1.5.21</version>"),
+        guide.replace("log4j-to-jul:2.26.1", "log4j-to-jul:2.25.0"),
+        guide.replace("<version>2.26.1</version>", "<version>2.25.0</version>")}) {
+      var error = assertThrows(IllegalArgumentException.class,
+          () -> LoggingGuide.validateSetups("guide.md", stale, versions));
+      assertTrue(error.getMessage().contains("guide.md"));
+      assertTrue(error.getMessage().contains("expected"));
+      assertTrue(error.getMessage().contains("found"));
+    }
+  }
+
+  @Test
+  void rejectsMissingOrDuplicateStructureAndCoordinates() throws Exception {
+    String guide = fixture();
+    String gradle = LoggingGuide.extract(guide).get("JUL").gradle();
+    String maven = LoggingGuide.extract(guide).get("JUL").maven();
+    for (String broken : new String[] {
+        guide.replace("## JUL", "## Renamed"),
+        guide + "\n## JUL\n",
+        guide.replace(gradle, ""),
+        guide + "\n## SLF4J or Logback\n",
+        guide.replace(gradle, gradle + "\n```\nGradle:\n```groovy\n" + gradle),
+        guide.replace(maven, ""),
+        guide.replace(maven, maven + "\n```\nMaven:\n```xml\n" + maven),
+        guide.replace("  runtimeOnly 'org.slf4j:slf4j-jdk14:2.0.20'", ""),
+        guide.replace("<artifactId>slf4j-jdk14</artifactId>", "<artifactId>wrong-artifact</artifactId>"),
+        guide.replace("import org.slf4j.bridge.SLF4JBridgeHandler", "// removed"),
+        guide.replace("<configuration>", "<other>").replace("</configuration>", "</other>")}) {
+      assertThrows(IllegalArgumentException.class,
+          () -> LoggingGuide.validateSetups("guide.md", broken, versions));
+    }
+  }
+
+  @Test
+  void requiresCorrectBomForVersionlessDependencies() throws Exception {
+    String guide = fixture();
+    for (String broken : new String[] {
+        guide.replace("  implementation platform('org.slf4j:slf4j-bom:2.0.20')", ""),
+        guide.replace("platform('org.apache.logging.log4j:log4j-bom:2.26.1')",
+            "'org.apache.logging.log4j:log4j-bom:2.26.1'"),
+        guide.replace("<scope>import</scope>", "<scope>runtime</scope>"),
+        guide.replace("<artifactId>slf4j-bom</artifactId>", "<artifactId>wrong-bom</artifactId>")}) {
+      assertThrows(IllegalArgumentException.class,
+          () -> LoggingGuide.validateSetups("guide.md", broken, versions));
+    }
+  }
+
+  @Test
+  void preservesMatrixAndBomValidation() throws Exception {
+    Path guide = temp.resolve("guide.md");
+    Path readme = temp.resolve("README.md");
+    Path bom = temp.resolve("bom.xml");
+    Files.writeString(guide, fixture());
+    Files.writeString(readme, "'se.alipsa.matrix:matrix-logging:0.1.3'\n'se.alipsa.matrix:matrix-bom:3.0.0'");
+    Files.writeString(bom, "<project><version>3.0.0-SNAPSHOT</version></project>");
+    LoggingGuide.validate(guide, readme, bom, "0.1.3", versions);
+    Files.writeString(readme, "'se.alipsa.matrix:matrix-logging:0.1.2'\n'se.alipsa.matrix:matrix-bom:3.0.0'");
+    assertThrows(IllegalArgumentException.class, () -> LoggingGuide.validate(guide, readme, bom, "0.1.3", versions));
+    Files.writeString(readme, "'se.alipsa.matrix:matrix-logging:0.1.3'\n'se.alipsa.matrix:matrix-bom:2.0.0'");
+    assertThrows(IllegalArgumentException.class, () -> LoggingGuide.validate(guide, readme, bom, "0.1.3", versions));
+  }
+
+  @Test
+  void derivesMavenNegativeVariantsWithoutHardCodedVersionCopies() throws Exception {
+    String snippet = LoggingGuide.extract(fixture()).get("SLF4J or Logback").maven();
+    String scope = DocExamples.transformMaven(snippet, true);
+    assertTrue(scope.contains("<artifactId>jul-to-slf4j</artifactId>"));
+    var document = LoggingGuide.parseXml("<root>" + scope + "</root>");
+    var dependencies = document.getElementsByTagName("dependency");
+    for (int i = 0; i < dependencies.getLength(); i++) {
+      var dependency = (org.w3c.dom.Element) dependencies.item(i);
+      if (LoggingGuide.child(dependency, "artifactId").equals("jul-to-slf4j")) {
+        assertEquals("runtime", LoggingGuide.child(dependency, "scope"));
+      }
+    }
+    String noBom = DocExamples.transformMaven(snippet, false);
+    assertFalse(noBom.contains("<artifactId>slf4j-bom</artifactId>"));
+    assertTrue(noBom.contains("<version>2.0.20</version>"));
+  }
+}

@@ -2,7 +2,12 @@
 
 ## v0.1.3 (unreleased)
 - Upgrade dependencies:
-  - org.slf4j:slf4j-bom 2.0.19 -> 2.0.20
+  - org.slf4j:slf4j-bom 2.0.19 -> 2.0.20, aligning all SLF4J artifacts including transitive slf4j-api
+- Correct the optional JUL bridge examples to use compile-visible dependencies when startup code calls SLF4JBridgeHandler
+- Refresh guide examples to SLF4J 2.0.20 and Logback 1.6.10; align SLF4J with its BOM in both Gradle and Maven
+- Document optional Logback JUL level propagation and migration from removed Janino conditional expressions
+- Harden launch-classpath Log4j routing tests to detect fallback logging when the SLF4J bridge is missing
+- Expand contributor documentation checks to validate logging dependency versions and compile the actual guide examples in dedicated CI jobs
 
 ## v0.1.2, 2026-09-22
 - Document that Groovy scripts require `@GrabConfig(systemClassLoader=true)` for SLF4J provider and Log4j bridge discovery
