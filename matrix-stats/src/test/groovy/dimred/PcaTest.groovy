@@ -251,4 +251,109 @@ class PcaTest {
         .build()
     assertThrows(IllegalArgumentException) { Pca.fit(constant, true, true) }
   }
+
+  @Test
+  void varianceRatiosAvoidDoubleOverflowAndUnderflow() {
+    [1G, 1e160G, 1e-170G].each { BigDecimal scale ->
+      [[3G, 4G, 0G], [1G, 1e-5G, 0G]].each { List<BigDecimal> diagonal ->
+        Matrix data = Matrix.builder().columnNames(['a', 'b', 'c'])
+            .rows([[diagonal[0] * scale, 0G, 0G], [0G, diagonal[1] * scale, 0G], [0G, 0G, 0G]])
+            .types([BigDecimal, BigDecimal, BigDecimal]).build()
+        Pca model = Pca.fit(data, false, false)
+        BigDecimal total = diagonal[0] * diagonal[0] + diagonal[1] * diagonal[1]
+        List<BigDecimal> expected = diagonal.collect { BigDecimal value ->
+          BigDecimal square = value * value
+          square.divide(total, java.math.MathContext.DECIMAL128)
+        }.sort().reverse()
+        List<BigDecimal> ratios = model.explainedVariance()
+        List<BigDecimal> cumulative = model.cumulativeExplainedVariance()
+        BigDecimal previous = 0G
+        ratios.eachWithIndex { BigDecimal ratio, int i ->
+          assertTrue(ratio >= 0G && ratio <= 1G)
+          if (expected[i] == 0G) {
+            assertEquals(0G, ratio)
+          } else {
+            assertTrue((ratio - expected[i]).abs() <= expected[i] * 1e-12G)
+          }
+          assertEquals(ratio, model.explainedVariance(i))
+          assertTrue(cumulative[i] >= previous && cumulative[i] <= 1G)
+          assertTrue(((cumulative[i] - previous) - ratio).abs() <= (1e-30G * ratio).max(1e-33G))
+          previous = cumulative[i]
+        }
+        assertEquals(1G, cumulative.last())
+        assertTrue(((ratios.sum() as BigDecimal) - 1G).abs() < 1e-32G)
+      }
+    }
+  }
+
+  @Test
+  void preparationAndNewDataProjectionPreserveSmallScaleStructure() {
+    // Mean [2,3]; centered cross-product matrix [[2,2],[2,8]].
+    List<List<BigDecimal>> rows = [[1G, 1G], [2G, 5G], [3G, 3G]]
+    Closure<Matrix> matrixAt = { BigDecimal scale ->
+      Matrix.builder().columnNames(['a', 'b']).rows(rows.collect { row -> row.collect { it * scale } })
+          .types([BigDecimal, BigDecimal]).build()
+    }
+    Matrix ordinary = matrixAt(1G)
+    [false, true].each { boolean center ->
+      [false, true].each { boolean scaleColumns ->
+        Pca reference = Pca.fit(ordinary, center, scaleColumns)
+        [1G, 1e-17G, 1e-170G].each { BigDecimal factor ->
+          Matrix data = matrixAt(factor)
+          Pca model = center && !scaleColumns ? Pca.fit(data) : Pca.fit(data, center, scaleColumns)
+          Matrix scores = model.project(2)
+          Matrix projected = model.project(2, data)
+          Matrix loadings = model.loadings()
+          [0, 1].each { int component ->
+            BigDecimal singular = model.singularValues[component]
+            BigDecimal expected = reference.singularValues[component] * (scaleColumns ? 1G : factor)
+            assertTrue((singular - expected).abs() <= expected * 1e-12G)
+            assertTrue((model.explainedVariance(component) - reference.explainedVariance(component)).abs() < 1e-12G)
+            BigDecimal scoreScale = scaleColumns ? 1G : factor
+            if (center) {
+              BigDecimal scoreSum = model.scores(component).sum() as BigDecimal
+              assertTrue(scoreSum.abs() <= scoreScale * 1e-12G)
+            }
+            int column = component + 1
+            [0, 1].each { int feature ->
+              BigDecimal actual = loadings.get(feature, column) as BigDecimal
+              BigDecimal original = reference.loadings().get(feature, column) as BigDecimal
+              assertTrue((actual.abs() - original.abs()).abs() < 1e-12G)
+            }
+            (0..<3).each { int row ->
+              BigDecimal actual = scores.get(row, component) as BigDecimal
+              BigDecimal other = projected.get(row, component) as BigDecimal
+              assertTrue((actual - other).abs() <= scoreScale * 1e-12G)
+            }
+          }
+        }
+      }
+    }
+    Pca centered = Pca.fit(ordinary)
+    // Independent analytic eigenvalues of X'X = [[2,2],[2,8]].
+    double root = Math.sqrt(13d)
+    assertEquals((5d + root) / 10d, centered.explainedVariance(0) as double, 1e-12d)
+    assertTrue((centered.explainedVariance(0) - Pca.fit(ordinary, false, false).explainedVariance(0)).abs() > 0.01G)
+  }
+
+  @Test
+  void scalingRejectsSingleRowWithADescriptiveError() {
+    Matrix single = Matrix.builder().columnNames(['a', 'b']).rows([[1G, 2G]])
+        .types([BigDecimal, BigDecimal]).build()
+    [false, true].each { boolean center ->
+      IllegalArgumentException error = assertThrows(IllegalArgumentException) { Pca.fit(single, center, true) }
+      assertEquals('Scaling requires at least 2 rows', error.message)
+      assertEquals(1, Pca.fit(single, center, false).componentCount())
+    }
+  }
+
+  @Test
+  void scalingWithoutCenteringUsesCenteredSampleSd() {
+    Matrix data = Matrix.builder().columnNames(['x']).rows([[1G], [3G]])
+        .types([BigDecimal]).build()
+    // SD = sqrt(2); uncentered scaled singular value = sqrt((1²+3²)/2) = sqrt(5).
+    Pca model = Pca.fit(data, false, true)
+    assertEquals(Math.sqrt(5d), model.singularValues[0] as double, 1e-12d)
+    assertTrue(model.scores(0).sum().abs() > 0.1G)
+  }
 }

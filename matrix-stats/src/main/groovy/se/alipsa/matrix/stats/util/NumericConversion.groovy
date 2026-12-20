@@ -139,6 +139,29 @@ final class NumericConversion {
   }
 
   /**
+   * Checks whether a numeric observation is present and finite without converting finite decimals to double.
+   * @param value the observation, possibly null
+   * @return false for null, NaN or infinity; true for finite numeric values
+   */
+  static boolean isFinite(Number value) {
+    value != null && (!(value instanceof Double || value instanceof Float) || Double.isFinite(value as double))
+  }
+
+  /**
+   * Rejects non-finite observations before statistical sample sizes are computed.
+   * @param values observations; null entries are allowed for callers that omit missing data
+   * @param label sample name for error messages
+   * @throws IllegalArgumentException if any non-null observation is non-finite
+   */
+  static void validateFinite(List<? extends Number> values, String label) {
+    values.eachWithIndex { Number value, int index ->
+      if (value != null && !isFinite(value)) {
+        throw new IllegalArgumentException("${label.capitalize()} value at index ${index} must be finite")
+      }
+    }
+  }
+
+  /**
    * Convert a numeric value to {@code BigDecimal}.
    *
    * @param value the source value

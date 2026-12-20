@@ -23,6 +23,10 @@ final class NelderMeadOptimizer {
   /**
    * Minimizes a multivariate objective using a Nelder-Mead simplex.
    *
+   * <p>The evaluation budget is a hard cap, including intermediate simplex operations.
+   * Iterations count evaluated reflections, including partially completed iterations;
+   * initial simplex construction alone counts as zero. On exhaustion the best evaluated point is returned.</p>
+   *
    * @param objective objective function to minimize
    * @param initialGuess initial simplex anchor point
    * @param stepSizes axis-aligned simplex edge sizes
@@ -39,18 +43,7 @@ final class NelderMeadOptimizer {
       double relativeThreshold,
       double absoluteThreshold
   ) {
-    if (objective == null) {
-      throw new IllegalArgumentException('Objective function cannot be null')
-    }
-    if (initialGuess == null || initialGuess.length == 0) {
-      throw new IllegalArgumentException('Initial guess must contain at least one dimension')
-    }
-    if (stepSizes == null || stepSizes.length != initialGuess.length) {
-      throw new IllegalArgumentException('Step sizes must match the initial guess length')
-    }
-    if (maxEvaluations < initialGuess.length + 1) {
-      throw new IllegalArgumentException('maxEvaluations is too small for the simplex dimension')
-    }
+    validateInputs(objective, initialGuess, stepSizes, maxEvaluations)
 
     int dimension = initialGuess.length
     double[][] simplex = new double[dimension + 1][dimension]
@@ -73,12 +66,18 @@ final class NelderMeadOptimizer {
       if (hasConverged(simplex, values, relativeThreshold, absoluteThreshold)) {
         break
       }
-      iterations++
-
       double[] centroid = centroid(simplex, dimension)
       double[] reflected = transform(centroid, simplex[dimension], REFLECTION)
       double reflectedValue = objective.value(reflected)
       evaluations++
+      iterations++
+      if (evaluations >= maxEvaluations) {
+        if (reflectedValue < values[dimension]) {
+          simplex[dimension] = reflected
+          values[dimension] = reflectedValue
+        }
+        break
+      }
 
       if (reflectedValue < values[0]) {
         double[] expanded = transform(centroid, simplex[dimension], EXPANSION)
@@ -114,12 +113,12 @@ final class NelderMeadOptimizer {
       }
 
       for (int i = 1; i <= dimension; i++) {
-        simplex[i] = shrink(simplex[0], simplex[i], SHRINK)
-        values[i] = objective.value(simplex[i])
-        evaluations++
         if (evaluations >= maxEvaluations) {
           break
         }
+        simplex[i] = shrink(simplex[0], simplex[i], SHRINK)
+        values[i] = objective.value(simplex[i])
+        evaluations++
       }
     }
 
@@ -129,6 +128,10 @@ final class NelderMeadOptimizer {
 
   /**
    * Minimizes an objective from idiomatic numeric vectors.
+   *
+   * <p>The evaluation budget is a hard cap, including intermediate simplex operations.
+   * Iterations count evaluated reflections, including partially completed iterations;
+   * initial simplex construction alone counts as zero. On exhaustion the best evaluated point is returned.</p>
    *
    * @param objective objective function to minimize
    * @param initialGuess initial simplex anchor point
@@ -154,6 +157,22 @@ final class NelderMeadOptimizer {
       NumericConversion.toFiniteDouble(relativeThreshold, 'relativeThreshold'),
       NumericConversion.toFiniteDouble(absoluteThreshold, 'absoluteThreshold')
     )
+  }
+
+  private static void validateInputs(MultivariateObjective objective, double[] initialGuess,
+                                     double[] stepSizes, int maxEvaluations) {
+    if (objective == null) {
+      throw new IllegalArgumentException('Objective function cannot be null')
+    }
+    if (initialGuess == null || initialGuess.length == 0) {
+      throw new IllegalArgumentException('Initial guess must contain at least one dimension')
+    }
+    if (stepSizes == null || stepSizes.length != initialGuess.length) {
+      throw new IllegalArgumentException('Step sizes must match the initial guess length')
+    }
+    if (maxEvaluations < initialGuess.length + 1) {
+      throw new IllegalArgumentException('maxEvaluations is too small for the simplex dimension')
+    }
   }
 
   private static double[] centroid(double[][] simplex, int dimension) {

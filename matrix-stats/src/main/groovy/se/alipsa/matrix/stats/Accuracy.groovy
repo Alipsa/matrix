@@ -1,6 +1,7 @@
 package se.alipsa.matrix.stats
 
 import se.alipsa.matrix.core.Stat
+import se.alipsa.matrix.stats.util.DecimalStats
 
 import java.math.MathContext
 
@@ -248,9 +249,9 @@ class Accuracy {
       return ssRes == 0 ? 1.0G : 0.0G
     }
 
-    BigDecimal mean = Stat.mean(normalizedActuals)
+    BigDecimal mean = DecimalStats.mean(normalizedActuals)
     BigDecimal ssTot = normalizedActuals.sum { BigDecimal act -> (act - mean) ** 2 } as BigDecimal
-    1 - (ssRes / ssTot)
+    1 - ssRes.divide(ssTot, DecimalStats.CONTEXT)
   }
 
   private static void validatePredictionInputs(List actuals, List predictions) {

@@ -1,9 +1,18 @@
 # Matrix stats release history
 
 ## v3.0.0 (unreleased)
+- Preserve t-test statistics and p-values across small measurement units with significant-precision moments and standard errors. Unrounded means may print differently (for example `2` instead of `2.000000000000000`); explicitly rounded accessors retain their formatting.
+- Paired-test `sd` now reports the sample standard deviation of complete-pair differences instead of its standard error. Use `result.standardError` (or `getStandardError(decimals)` for display) to obtain the previous quantity; it uses the count of complete pairs after dropping incomplete ones.
+- Correct PCA centering and sample-SD scaling at tiny scales, and avoid explained-variance ratio overflow/underflow at extreme scales. Cumulative variance uses exact prefix sums and ends at exactly one for nondegenerate data; the SVD itself remains double precision.
+- Preserve small-scale R², mean/z-score normalization, direct BigDecimal t-test helpers and decision-tree leaf predictions/training R² when using older compatible matrix-core versions.
+- Make `FitResult` array getters return defensive snapshots. Mutating a returned array no longer changes the fit. Read an array once into a local variable before looping to avoid copying the entire array on every element access.
+- Enforce Nelder-Mead's `maxEvaluations` as a hard upper bound across intermediate simplex operations, returning the best evaluated point when exhausted. Iterations count evaluated reflections, including partially completed iterations; budget-limited results can change.
+- Reject non-finite Student/Welch observations and non-finite one-sample comparison means with named `IllegalArgumentException` errors; null observations and incomplete pairs are still omitted. NaN and infinity are rejected even in a pair whose other observation is null.
+- Give decimal/list `TDistribution` t-test overloads consistent named errors for null samples, indexed null observations, samples with fewer than two observations, and essentially constant data with zero standard error.
+- Reject PCA scaling with fewer than two rows descriptively. Scaling always uses centered sample SD, including when `center=false`; uncentered scaling does not switch to root mean square.
 - Make all-null normalization result typing explicit for Groovy 6.0.1.
 
-- Built with Groovy 6.0.0. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.
+- Built with Groovy 6.0.1. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.
 - Correct Shapiro-Wilk, Shapiro-Francia, Lilliefors, Cramér-von Mises and D'Agostino K² statistics and p-values. K² count products no longer overflow at n ≥ 211.
 - Preserve extreme normal, t, F and chi-squared tails and allow large-shape incomplete-gamma computations to converge. Add survival probability APIs and use them in hypothesis tests.
 - Correct exact two-sample KS to include the observed statistic in its upper tail. Estimated-normal KS now uses the sample standard deviation; its p-values remain conservative, so use Lilliefors for fitted-normal inference.

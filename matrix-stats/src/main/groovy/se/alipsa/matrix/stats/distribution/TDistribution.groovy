@@ -1,6 +1,6 @@
 package se.alipsa.matrix.stats.distribution
 
-import se.alipsa.matrix.core.Stat
+import se.alipsa.matrix.stats.util.DecimalStats
 import se.alipsa.matrix.stats.util.NumericConversion
 
 /**
@@ -190,31 +190,39 @@ class TDistribution implements ContinuousDistribution {
     pValue(t, df)
   }
 
+  /**
+   * Computes the two-tailed Welch p-value from decimal samples.
+   * @param sample1 first sample; at least two non-null observations
+   * @param sample2 second sample; at least two non-null observations
+   * @return two-tailed p-value
+   * @throws IllegalArgumentException if a sample is null, too short, contains null values,
+   *         or the standard error is zero
+   */
   static BigDecimal twoSampleTTest(BigDecimal[] sample1, BigDecimal[] sample2) {
-    int n1 = sample1.length
-    int n2 = sample2.length
-
-    BigDecimal mean1 = Stat.mean(sample1)
-    BigDecimal mean2 = Stat.mean(sample2)
-    BigDecimal var1 = Stat.variance(sample1, mean1)
-    BigDecimal var2 = Stat.variance(sample2, mean2)
-
-    // Welch's t-test (unequal variances)
-    BigDecimal se = (var1 / n1 + var2 / n2).sqrt()
-    BigDecimal t = (mean1 - mean2) / se
-
-    // Welch-Satterthwaite degrees of freedom
-    BigDecimal num = (var1 / n1 + var2 / n2) ** 2
-    BigDecimal denom = ((var1 / n1) ** 2) / (n1 - 1) + ((var2 / n2) ** 2) / (n2 - 1)
-    BigDecimal df = num / denom
-
-    pValue(t, df)
+    twoSampleTTest(sample1 as List<BigDecimal>, sample2 as List<BigDecimal>)
   }
 
+  /**
+   * Computes the two-tailed Welch p-value from numeric lists, without omitting observations.
+   * @param sample1 first sample; at least two finite, non-null observations
+   * @param sample2 second sample; at least two finite, non-null observations
+   * @return two-tailed p-value
+   * @throws IllegalArgumentException if a sample is null, too short, has null/non-finite observations,
+   *         or the standard error is zero
+   */
   static BigDecimal twoSampleTTest(List<? extends Number> sample1, List<? extends Number> sample2) {
-    BigDecimal[] left = sample1.collect { Number value -> NumericConversion.toBigDecimal(value, 'sample1 value') } as BigDecimal[]
-    BigDecimal[] right = sample2.collect { Number value -> NumericConversion.toBigDecimal(value, 'sample2 value') } as BigDecimal[]
-    twoSampleTTest(left, right)
+    List<BigDecimal> first = validatedSample(sample1, 'sample1')
+    List<BigDecimal> second = validatedSample(sample2, 'sample2')
+    int n1 = first.size()
+    int n2 = second.size()
+    BigDecimal mean1 = DecimalStats.mean(first)
+    BigDecimal mean2 = DecimalStats.mean(second)
+    BigDecimal var1 = DecimalStats.variance(first)
+    BigDecimal var2 = DecimalStats.variance(second)
+    BigDecimal se = DecimalStats.twoSampleStandardError(var1, n1, var2, n2)
+    BigDecimal t = DecimalStats.statistic(mean1 - mean2, se)
+    BigDecimal df = DecimalStats.welchDf(var1, n1, var2, n2)
+    pValue(t, df)
   }
 
   /**
@@ -233,18 +241,52 @@ class TDistribution implements ContinuousDistribution {
     pValue(t, df)
   }
 
+  /**
+   * Computes the two-tailed one-sample p-value from decimal observations.
+   * @param mu hypothesized population mean
+   * @param sample at least two non-null observations
+   * @return two-tailed p-value
+   * @throws IllegalArgumentException if mu or sample is null, sample is too short/contains nulls,
+   *         or the standard error is zero
+   */
   static BigDecimal oneSampleTTest(BigDecimal mu, BigDecimal[] sample) {
-    int n = sample.length
-    BigDecimal mean = Stat.mean(sample)
-    BigDecimal sd = Stat.variance(sample, mean).sqrt()
-    BigDecimal t = (mean - mu) / (sd / n.sqrt())
+    oneSampleTTest(mu, sample as List<BigDecimal>)
+  }
+
+  /**
+   * Computes the two-tailed one-sample p-value without omitting observations.
+   * @param mu finite hypothesized population mean
+   * @param sample at least two finite, non-null observations
+   * @return two-tailed p-value
+   * @throws IllegalArgumentException if mu/sample is null or non-finite, sample has fewer than two values,
+   *         or the standard error is zero
+   */
+  static BigDecimal oneSampleTTest(Number mu, List<? extends Number> sample) {
+    BigDecimal comparison = NumericConversion.toBigDecimal(mu, 'mu')
+    List<BigDecimal> values = validatedSample(sample, 'sample')
+    int n = values.size()
+    BigDecimal mean = DecimalStats.mean(values)
+    BigDecimal variance = DecimalStats.variance(values)
+    BigDecimal t = DecimalStats.statistic(mean - comparison, DecimalStats.standardError(variance, n))
     BigDecimal df = n - 1
     pValue(t, df)
   }
 
-  static BigDecimal oneSampleTTest(Number mu, List<? extends Number> sample) {
-    BigDecimal[] values = sample.collect { Number value -> NumericConversion.toBigDecimal(value, 'sample value') } as BigDecimal[]
-    oneSampleTTest(NumericConversion.toBigDecimal(mu, 'mu'), values)
+  private static List<BigDecimal> validatedSample(List<? extends Number> sample, String label) {
+    if (sample == null) {
+      throw new IllegalArgumentException("${label.capitalize()} cannot be null")
+    }
+    if (sample.size() < 2) {
+      throw new IllegalArgumentException("${label.capitalize()} requires at least 2 observations")
+    }
+    List<BigDecimal> values = []
+    sample.eachWithIndex { Number value, int index ->
+      if (value == null) {
+        throw new IllegalArgumentException("${label.capitalize()} value at index ${index} cannot be null")
+      }
+      values << NumericConversion.toBigDecimal(value, "${label} value at index ${index}")
+    }
+    values
   }
 
   private static double mean(double[] values) {

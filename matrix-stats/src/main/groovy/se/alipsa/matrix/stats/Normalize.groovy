@@ -2,7 +2,7 @@ package se.alipsa.matrix.stats
 
 import se.alipsa.matrix.core.Column
 import se.alipsa.matrix.core.Matrix
-import se.alipsa.matrix.core.Stat
+import se.alipsa.matrix.stats.util.DecimalStats
 
 import java.math.RoundingMode
 
@@ -240,7 +240,7 @@ class Normalize {
     if (range == 0) {
       return nullSentinel(missingValueType)
     }
-    BigDecimal result = ((x as BigDecimal) - (mean as BigDecimal)) / range
+    BigDecimal result = ((x as BigDecimal) - (mean as BigDecimal)).divide(range, DecimalStats.CONTEXT)
 
     if (decimals.length > 0) {
       BigDecimal bd = result.setScale(decimals[0], RoundingMode.HALF_EVEN)
@@ -269,7 +269,7 @@ class Normalize {
     if (numbers.isEmpty() || !finiteValues(numbers as List<Number>)) {
       return values.collect { nullSentinel(missingValueType) }
     }
-    BigDecimal mean = Stat.mean(numbers)
+    BigDecimal mean = DecimalStats.mean(numbers)
     T min = numbers.min()
     T max = numbers.max()
 
@@ -296,7 +296,7 @@ class Normalize {
     if (!finiteValues(numbers)) {
       return values.collect { nullSentinel(missingValueType) }
     }
-    BigDecimal mean = Stat.mean(numbers)
+    BigDecimal mean = DecimalStats.mean(numbers)
     Number min = numbers.min()
     Number max = numbers.max()
 
@@ -350,7 +350,7 @@ class Normalize {
     if (stdDev == 0) {
       return null
     }
-    BigDecimal result = ((x as BigDecimal) - (mean as BigDecimal)) / (stdDev as BigDecimal)
+    BigDecimal result = ((x as BigDecimal) - (mean as BigDecimal)).divide(stdDev as BigDecimal, DecimalStats.CONTEXT)
 
     if (decimals.length > 0) {
       BigDecimal bd = result.setScale(decimals[0], RoundingMode.HALF_EVEN)
@@ -372,8 +372,8 @@ class Normalize {
     if (!finiteValues(list as List<Number>)) {
       return values.collect { null } as List<Number>
     }
-    BigDecimal mean = Stat.mean(list)
-    BigDecimal stdDev = Stat.sd(list)
+    BigDecimal mean = DecimalStats.mean(list)
+    BigDecimal stdDev = DecimalStats.sd(list)
 
     values.collect { stdScaleNorm(it, mean, stdDev, decimals) }
   }
@@ -394,8 +394,8 @@ class Normalize {
     if (!finiteValues(numbers)) {
       return values.collect { null }
     }
-    BigDecimal mean = Stat.mean(numbers)
-    BigDecimal stdDev = Stat.sd(numbers)
+    BigDecimal mean = DecimalStats.mean(numbers)
+    BigDecimal stdDev = DecimalStats.sd(numbers)
 
     values.collect { stdScaleNorm(it as Number, mean, stdDev, decimals) }
   }
