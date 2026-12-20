@@ -54,7 +54,6 @@ class Welch {
     int n1 = first.size()
     int n2 = second.size()
 
-
     BigDecimal standardError = DecimalStats.twoSampleStandardError(var1, n1, var2, n2)
     BigDecimal t = DecimalStats.statistic(mean1 - mean2, standardError)
     BigDecimal degreesFreedom = DecimalStats.welchDf(var1, n1, var2, n2)
