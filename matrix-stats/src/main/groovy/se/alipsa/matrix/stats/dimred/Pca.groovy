@@ -34,7 +34,9 @@ import se.alipsa.matrix.stats.util.DecimalStats
  * <p>By default columns are centered (mean subtracted) before the decomposition, which is
  * the standard PCA behavior. Set {@code scale} to {@code true} to also divide each column
  * by its standard deviation (z-score), which is recommended when columns are measured on
- * different scales. Scaling requires non-constant columns.</p>
+ * different scales. Scaling requires at least two rows and non-constant columns. The scale is always
+ * the centered sample standard deviation, including when {@code center = false}; disabling centering
+ * leaves the column mean in the prepared data and does not switch the scale to root mean square.</p>
  *
  * @see Linalg
  * @see SvdResult
@@ -62,11 +64,11 @@ class Pca {
    * @param matrix the source data matrix
    * @param columns the columns to use for the decomposition; defaults to all columns
    * @param center whether to subtract the column mean before decomposition (default true)
-   * @param scale whether to divide by the column standard deviation after centering (default false)
+   * @param scale divide by centered sample SD regardless of center (default false)
    * @return a fitted Pca instance
    * @throws IllegalArgumentException if the matrix is null or empty, the column selection is
    *         empty or contains duplicates, a column is missing, a selected cell is non-numeric
-   *         or non-finite, or scaling is requested for a constant column
+   *         or non-finite, or scaling is requested for fewer than two rows or a constant column
    */
   static Pca fit(Matrix matrix, List<String> columns = null, boolean center = true, boolean scale = false) {
     if (matrix == null || matrix.rowCount() == 0 || matrix.columnCount() == 0) {
@@ -86,19 +88,21 @@ class Pca {
     }
     validateNumericValues(matrix, selected)
 
-    List<BigDecimal> means = selected.collect { String name ->
-      center ? DecimalStats.mean(matrix.column(name) as List<Number>) : BigDecimal.ZERO
+    if (scale && matrix.rowCount() < 2) {
+      throw new IllegalArgumentException('Scaling requires at least 2 rows')
     }
-    List<BigDecimal> scales = [1.0G] * selected.size()
-    if (scale) {
-      List<BigDecimal> sds = selected.collect { String name -> DecimalStats.sd(matrix.column(name) as List<Number>) }
-      sds.eachWithIndex { BigDecimal sd, int idx ->
-        if (sd.signum() == 0) {
-          throw new IllegalArgumentException(
-              "Cannot scale column '${selected[idx]}': it is constant (standard deviation is zero)")
-        }
-        scales[idx] = sd
+    List<BigDecimal> means = []
+    List<BigDecimal> scales = []
+    selected.each { String name ->
+      List<Number> values = matrix.column(name) as List<Number>
+      BigDecimal columnMean = center || scale ? DecimalStats.mean(values) : BigDecimal.ZERO
+      means << (center ? columnMean : BigDecimal.ZERO)
+      BigDecimal sd = scale ? DecimalStats.sd(values, columnMean) : BigDecimal.ONE
+      if (sd.signum() == 0) {
+        throw new IllegalArgumentException(
+            "Cannot scale column '${name}': it is constant (standard deviation is zero)")
       }
+      scales << sd
     }
 
     Matrix prepared = prepare(matrix, selected, means, scales)
@@ -110,7 +114,7 @@ class Pca {
    *
    * @param matrix the source data matrix
    * @param center whether to subtract the column mean before decomposition
-   * @param scale whether to divide by the column standard deviation after centering
+   * @param scale whether to divide by centered sample SD regardless of center
    * @return a fitted Pca instance
    */
   static Pca fit(Matrix matrix, boolean center, boolean scale) {
@@ -147,12 +151,7 @@ class Pca {
    * @return the variance ratio per component
    */
   List<BigDecimal> explainedVariance() {
-    List<BigDecimal> squared = singularValues.collect { BigDecimal value -> value * value }
-    BigDecimal total = squared.sum() as BigDecimal
-    if (total == 0) {
-      return [BigDecimal.ZERO] * squared.size()
-    }
-    squared*.divide(total, DecimalStats.CONTEXT)
+    varianceRatios(false)
   }
 
   /**
@@ -174,18 +173,20 @@ class Pca {
    * @return the cumulative variance ratios, one per component
    */
   List<BigDecimal> cumulativeExplainedVariance() {
+    varianceRatios(true)
+  }
+
+  private List<BigDecimal> varianceRatios(boolean cumulative) {
     List<BigDecimal> squared = singularValues.collect { BigDecimal value -> value * value }
     BigDecimal total = squared.sum() as BigDecimal
     if (total == 0) {
       return [BigDecimal.ZERO] * squared.size()
     }
-    List<BigDecimal> cumulative = []
-    BigDecimal sum = BigDecimal.ZERO
-    squared.each { BigDecimal value ->
-      sum += value
-      cumulative << sum.divide(total, DecimalStats.CONTEXT)
+    BigDecimal numerator = BigDecimal.ZERO
+    squared.collect { BigDecimal value ->
+      numerator = cumulative ? numerator + value : value
+      numerator.divide(total, DecimalStats.CONTEXT)
     }
-    cumulative
   }
 
   /**

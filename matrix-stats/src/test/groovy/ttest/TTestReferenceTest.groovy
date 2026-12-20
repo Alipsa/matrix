@@ -94,4 +94,41 @@ class TTestReferenceTest {
     assert difference <= reference.abs() * 1e-12G
   }
 
+  @Test
+  void nonFiniteObservationsAreRejectedBeforeAnySampleCounting() {
+    List<Number> invalidValues = [Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY,
+        Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY]
+    invalidValues.each { Number invalid ->
+      List<Number> sample = [1d, 2d, invalid]
+      List<Closure> calls = [
+          { Student.tTest(sample, 0G) },
+          { Student.tTest(sample, [3d, 4d, 5d], true) },
+          { Welch.tTest(sample, [3d, 4d, 5d]) },
+          { Student.pairedTTest(sample, [0d, 1d, 3d]) },
+          { Student.tTest([3d, 4d, 5d], sample, true) },
+          { Welch.tTest([3d, 4d, 5d], sample) },
+          { Student.pairedTTest([3d, 4d, 5d], sample) },
+          { Student.pairedTTest(sample, [0d, 1d, null]) }
+      ]
+      calls.each { Closure call ->
+        IllegalArgumentException error = assertThrows(IllegalArgumentException) { call() }
+        assert error.message.contains('value at index 2 must be finite')
+      }
+    }
+    IllegalArgumentException comparison = assertThrows(IllegalArgumentException) {
+      Student.tTest([1G, 2G, 3G], Double.NaN)
+    }
+    assertEquals('Comparison must be finite', comparison.message)
+  }
+
+  @Test
+  void pairedStandardErrorAccessorUsesTheCompletePairCount() {
+    def result = Student.pairedTTest([1G, 4G, null, 9G], [0G, 1G, 20G, 3G])
+    assertEquals(3, result.n1)
+    assertEquals(Math.sqrt(19d) / 3d, result.standardError as double, 1e-12d)
+    assertEquals(1.453G, result.getStandardError(3))
+    assertRelative(result.t, 10.0G.divide(3.0G, java.math.MathContext.DECIMAL128)
+        .divide(result.standardError, java.math.MathContext.DECIMAL128))
+    assert result.toString().contains('se diff = 1.453')
+  }
 }

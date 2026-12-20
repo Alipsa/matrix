@@ -336,4 +336,24 @@ class PcaTest {
     assertTrue((centered.explainedVariance(0) - Pca.fit(ordinary, false, false).explainedVariance(0)).abs() > 0.01G)
   }
 
+  @Test
+  void scalingRejectsSingleRowWithADescriptiveError() {
+    Matrix single = Matrix.builder().columnNames(['a', 'b']).rows([[1G, 2G]])
+        .types([BigDecimal, BigDecimal]).build()
+    [false, true].each { boolean center ->
+      IllegalArgumentException error = assertThrows(IllegalArgumentException) { Pca.fit(single, center, true) }
+      assertEquals('Scaling requires at least 2 rows', error.message)
+      assertEquals(1, Pca.fit(single, center, false).componentCount())
+    }
+  }
+
+  @Test
+  void scalingWithoutCenteringUsesCenteredSampleSd() {
+    Matrix data = Matrix.builder().columnNames(['x']).rows([[1G], [3G]])
+        .types([BigDecimal]).build()
+    // SD = sqrt(2); uncentered scaled singular value = sqrt((1²+3²)/2) = sqrt(5).
+    Pca model = Pca.fit(data, false, true)
+    assertEquals(Math.sqrt(5d), model.singularValues[0] as double, 1e-12d)
+    assertTrue(model.scores(0).sum().abs() > 0.1G)
+  }
 }

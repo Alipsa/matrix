@@ -2,11 +2,14 @@
 
 ## v3.0.0 (unreleased)
 - Preserve t-test statistics and p-values across small measurement units with significant-precision moments and standard errors. Unrounded means may print differently (for example `2` instead of `2.000000000000000`); explicitly rounded accessors retain their formatting.
-- Paired-test `sd` now reports the sample standard deviation of complete-pair differences instead of its standard error. To obtain the previous quantity, use `sd / sqrt(result.n1)`, where `result.n1` counts complete pairs after dropping incomplete ones.
+- Paired-test `sd` now reports the sample standard deviation of complete-pair differences instead of its standard error. Use `result.standardError` (or `getStandardError(decimals)` for display) to obtain the previous quantity; it uses the count of complete pairs after dropping incomplete ones.
 - Correct PCA centering and sample-SD scaling at tiny scales, and avoid explained-variance ratio overflow/underflow at extreme scales. Cumulative variance uses exact prefix sums and ends at exactly one for nondegenerate data; the SVD itself remains double precision.
 - Preserve small-scale R², mean/z-score normalization, direct BigDecimal t-test helpers and decision-tree leaf predictions/training R² when using older compatible matrix-core versions.
 - Make `FitResult` array getters return defensive snapshots. Mutating a returned array no longer changes the fit. Read an array once into a local variable before looping to avoid copying the entire array on every element access.
 - Enforce Nelder-Mead's `maxEvaluations` as a hard upper bound across intermediate simplex operations, returning the best evaluated point when exhausted. Iterations count evaluated reflections, including partially completed iterations; budget-limited results can change.
+- Reject non-finite Student/Welch observations and non-finite one-sample comparison means with named `IllegalArgumentException` errors; null observations and incomplete pairs are still omitted.
+- Give decimal/list `TDistribution` t-test overloads consistent named errors for null observations and samples with fewer than two observations.
+- Reject PCA scaling with fewer than two rows descriptively. Scaling always uses centered sample SD, including when `center=false`; uncentered scaling does not switch to root mean square.
 - Make all-null normalization result typing explicit for Groovy 6.0.1.
 
 - Built with Groovy 6.0.1. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.

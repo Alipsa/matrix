@@ -2,7 +2,7 @@ package se.alipsa.matrix.stats.ttest
 
 import se.alipsa.matrix.stats.distribution.TDistribution
 import se.alipsa.matrix.stats.util.DecimalStats
-
+import se.alipsa.matrix.stats.util.NumericConversion
 
 /**
  * Welch's t-test (also called unequal variances t-test) is a two-sample location test
@@ -11,7 +11,7 @@ import se.alipsa.matrix.stats.util.DecimalStats
  * <p>Unlike Student's t-test, Welch's t-test does not assume that the two populations
  * have equal variances, making it more robust in practice. This is the default behavior
  * of R's t.test() function.</p>
- * Null observations are omitted before computing sample sizes.
+ * Null observations are omitted before computing sample sizes. Non-finite observations are rejected.
  *
  * <p>The test uses the Welch-Satterthwaite equation to compute the degrees of freedom,
  * which may result in non-integer degrees of freedom.</p>
@@ -28,12 +28,14 @@ class Welch {
    * @param first the first sample
    * @param second the second sample
    * @return a TtestResult containing all relevant statistics of the t-test
-   * @throws IllegalArgumentException if inputs are null, empty, or have insufficient observations
+   * @throws IllegalArgumentException if inputs are null, empty, non-finite, or have insufficient observations
    */
   static TtestResult tTest(List<? extends Number> first, List<? extends Number> second) {
     if (first == null || second == null) {
       throw new IllegalArgumentException('Input lists cannot be null')
     }
+    NumericConversion.validateFinite(first, 'first sample')
+    NumericConversion.validateFinite(second, 'second sample')
     first = first.findAll { it != null }
     second = second.findAll { it != null }
     if (first.isEmpty() || second.isEmpty()) {
@@ -56,7 +58,7 @@ class Welch {
       throw new IllegalArgumentException('data are essentially constant')
     }
 
-    BigDecimal standardError = DecimalStats.welchStandardError(var1, n1, var2, n2)
+    BigDecimal standardError = DecimalStats.twoSampleStandardError(var1, n1, var2, n2)
     BigDecimal t = DecimalStats.statistic(mean1 - mean2, standardError)
     BigDecimal degreesFreedom = DecimalStats.welchDf(var1, n1, var2, n2)
     def p = TDistribution.pValue(t, degreesFreedom)

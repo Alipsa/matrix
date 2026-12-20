@@ -38,7 +38,7 @@ class SmallScaleCallSitesTest {
   }
 
   @Test
-  void directDistributionHelpersRetainTheirOwnInputContract() {
+  void directDistributionHelpersRejectNullsConsistently() {
     double expectedSingle = 1d - Math.sqrt(6d / 7d)
     // Welch samples with equal variances: t = -sqrt(6), df = 4.
     double expectedWelch = TDistribution.pValue(-Math.sqrt(6d), 4d)
@@ -50,10 +50,10 @@ class SmallScaleCallSitesTest {
       assertEquals(expectedSingle, TDistribution.oneSampleTTest(0G, first.toList()) as double, 1e-12d)
       assertEquals(expectedWelch, TDistribution.twoSampleTTest(first.toList(), second.toList()) as double, 1e-12d)
     }
-    assertThrows(NullPointerException) {
+    assertThrows(IllegalArgumentException) {
       TDistribution.oneSampleTTest(0G, [1G, null, 3G] as BigDecimal[])
     }
-    assertThrows(NullPointerException) {
+    assertThrows(IllegalArgumentException) {
       TDistribution.twoSampleTTest([1G, null] as BigDecimal[], [2G, 3G] as BigDecimal[])
     }
     // Unlike Student/Welch's list APIs, the distribution list adapters reject null observations.
@@ -78,6 +78,7 @@ class SmallScaleCallSitesTest {
     BigDecimal precise = 0.333333333333333333333333333333G
     assertEquals(precise, new DecisionTree([1G, 2G], [precise, precise]).predict(1G))
   }
+
   @Test
   void trainingRSquaredUsesTheUnroundedOverallMeanWhenLeafValuesAlreadyAreExact() {
     // Minimum leaf size forces the optimal split after observation 2. Both leaf means
@@ -88,4 +89,39 @@ class SmallScaleCallSitesTest {
     assertEquals(12d / 17d, tree.RSquared as double, 1e-12d)
   }
 
+  @Test
+  void decimalDistributionOverloadsGiveNamedErrorsForInvalidSamples() {
+    List<Closure> invalidCalls = [
+        { TDistribution.oneSampleTTest(0G, [] as BigDecimal[]) },
+        { TDistribution.oneSampleTTest(0G, [1G] as BigDecimal[]) },
+        { TDistribution.oneSampleTTest(0G, (BigDecimal[]) null) },
+        { TDistribution.oneSampleTTest(0G, []) },
+        { TDistribution.oneSampleTTest(0G, [1G]) },
+        { TDistribution.oneSampleTTest(0G, (List<Number>) null) },
+        { TDistribution.twoSampleTTest([] as BigDecimal[], [1G, 2G] as BigDecimal[]) },
+        { TDistribution.twoSampleTTest([1G, 2G] as BigDecimal[], [1G] as BigDecimal[]) },
+        { TDistribution.twoSampleTTest([1G, 2G] as BigDecimal[], (BigDecimal[]) null) },
+        { TDistribution.twoSampleTTest([], [1G, 2G]) },
+        { TDistribution.twoSampleTTest([1G, 2G], [1G]) },
+        { TDistribution.twoSampleTTest((List<Number>) null, [1G, 2G]) }
+    ]
+    invalidCalls.each { Closure call ->
+      IllegalArgumentException error = assertThrows(IllegalArgumentException) { call() }
+      assert error.message.contains('requires at least 2 observations')
+    }
+    IllegalArgumentException arrayNull = assertThrows(IllegalArgumentException) {
+      TDistribution.oneSampleTTest(0G, [1G, null] as BigDecimal[])
+    }
+    IllegalArgumentException listNull = assertThrows(IllegalArgumentException) {
+      TDistribution.oneSampleTTest(0G, [1G, null])
+    }
+    assertEquals('Sample value must be numeric', arrayNull.message)
+    assertEquals(arrayNull.message, listNull.message)
+    IllegalArgumentException secondNull = assertThrows(IllegalArgumentException) {
+      TDistribution.twoSampleTTest([1G, 2G] as BigDecimal[], [1G, null] as BigDecimal[])
+    }
+    assertEquals('Sample2 value must be numeric', secondNull.message)
+    assertThrows(IllegalArgumentException) { TDistribution.oneSampleTTest(0G, [1G, Double.NaN]) }
+    assertThrows(IllegalArgumentException) { TDistribution.twoSampleTTest([1G, 2G], [1G, Double.POSITIVE_INFINITY]) }
+  }
 }
