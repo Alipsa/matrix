@@ -307,6 +307,40 @@ class MatrixArffWekaCompatTest {
   }
 
   @Test
+  void omittedRelationsRecursivelyIsolateMatricesDatesAndWeights() {
+    Matrix empty = Matrix.builder('empty').columnNames('v').columns([[]]).types([Integer]).build()
+    Matrix leaf = Matrix.builder('leaf').data(v: [5], d: [new Date(0L)], empty: [empty], w: [2G])
+        .types(Integer, Date, Matrix, BigDecimal).build()
+    Matrix middle = Matrix.builder('middle').data(inner: [leaf], w: [3G]).types(Matrix, BigDecimal).build()
+    Matrix original = Matrix.builder('bags').data(id: [1], bag: [middle], w: [1G]).types(Integer, Matrix, BigDecimal).build()
+    String arff = MatrixArffWriter.writeString(original, new ArffWriteOptions().instanceWeightColumn('w'))
+    Matrix matrix = MatrixArffReader.readString(arff + '{0 2}\n{0 3}\n',
+        new ArffReadOptions().instanceWeightColumn('w'))
+    Matrix first = matrix[1, 'bag']
+    Matrix second = matrix[2, 'bag']
+    Matrix explicit = matrix[0, 'bag']
+    [explicit, first, second].each { Matrix part ->
+      assertEquals(['inner', 'w'], part.columnNames())
+      assertEquals([Matrix, BigDecimal], part.types())
+      assertEquals(3, part[0, 'w'])
+      assertEquals(2, part[0, 'inner'][0, 'w'])
+      assertEquals(0, part[0, 'inner'][0, 'empty'].rowCount())
+      assertEquals(['v', 'w'], part[0, 'inner'][0, 'empty'].columnNames())
+    }
+    assertNotSame(first, second)
+    assertNotSame(explicit[0, 'inner'], first[0, 'inner'])
+    assertNotSame(first[0, 'inner'], second[0, 'inner'])
+    first[0, 'inner'][0, 'v'] = 99
+    first[0, 'inner'][0, 'd'].time = 1000L
+    assertEquals(5, explicit[0, 'inner'][0, 'v'])
+    assertEquals(5, second[0, 'inner'][0, 'v'])
+    assertEquals(0L, explicit[0, 'inner'][0, 'd'].time)
+    assertEquals(0L, second[0, 'inner'][0, 'd'].time)
+    first[0, 'inner'][0, 'empty'].addRow([9, 1G])
+    assertEquals(0, second[0, 'inner'][0, 'empty'].rowCount())
+  }
+
+  @Test
   void omittedStringFallbackAppliesOnlyToColumnsWithoutAnyValue() {
     String arff = '''
 @RELATION fallback

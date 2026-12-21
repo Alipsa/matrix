@@ -1,5 +1,7 @@
 package se.alipsa.matrix.arff
 
+import groovy.transform.PackageScope
+
 import se.alipsa.matrix.core.Matrix
 import se.alipsa.matrix.core.util.Logger
 
@@ -9,8 +11,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.text.ParseException
 import java.text.SimpleDateFormat
-import java.util.regex.Matcher
-import java.util.regex.Pattern
 
 /**
  * Reads ARFF (Attribute-Relation File Format) files into Matrix objects.
@@ -27,7 +27,6 @@ class MatrixArffReader {
   private static final String EMPTY_NOMINAL = 'Nominal attribute must declare at least one value'
   private static final String FILE_NULL = 'File cannot be null'
   private static final Logger log = Logger.getLogger(MatrixArffReader)
-  private static final Pattern DATE_TYPE_PATTERN = Pattern.compile(/(?i)^date(?:\s+(.*))?$/)
   private static final String INVALID_DATE_FORMAT = 'Invalid @ATTRIBUTE DATE format'
   private static final String DEFAULT_MATRIX_NAME = 'ArffMatrix'
   private static final String RELATION_KEYWORD = '@RELATION'
@@ -510,68 +509,73 @@ class MatrixArffReader {
   }
 
   private static ArffAttribute parseAttributeType(String name, String typeSpec, ArffReadOptions options, int lineNumber, String rawLine) {
-    typeSpec = stripAttributeWeight(typeSpec)
-    String upperType = typeSpec.toUpperCase(Locale.ROOT)
-
-    String nominalValuesStr = extractNominalValues(typeSpec)
-    if (nominalValuesStr != null) {
-      if (nominalValuesStr.trim().isEmpty()) {
-        throw parseError(EMPTY_NOMINAL, lineNumber, rawLine)
+    if (typeSpec.startsWith(OPEN_BRACE)) {
+      int close = ArffScanner.indexOfOutsideQuotes(typeSpec, CLOSE_BRACE_CHAR, 1)
+      if (close < 0) {
+        throw parseError('Invalid nominal declaration (missing closing brace)', lineNumber, rawLine)
       }
-      List<String> nominalValues = parseNominalValues(nominalValuesStr, lineNumber, rawLine)
+      validateAttributeWeight(typeSpec.substring(close + 1).trim(), lineNumber, rawLine)
+      List<String> nominalValues = parseNominalValues(typeSpec.substring(1, close), lineNumber, rawLine)
       return new ArffAttribute(name, ArffType.NOMINAL, String, nominalValues)
     }
 
-    Matcher dateMatcher = DATE_TYPE_PATTERN.matcher(typeSpec)
-    if (dateMatcher.matches()) {
-      String dateFormat = parseDateFormat(dateMatcher.group(1), lineNumber, rawLine)
-      return new ArffAttribute(name, ArffType.DATE, Date, null, dateFormat)
+    int whitespace = ArffScanner.indexOfWhitespaceOutsideQuotes(typeSpec)
+    int brace = ArffScanner.indexOfOutsideQuotes(typeSpec, OPEN_BRACE_CHAR, 0)
+    Integer first = [whitespace, brace].findAll { int index -> index >= 0 }.min()
+    int end = first == null ? typeSpec.length() : first
+    String keyword = typeSpec.substring(0, end).toUpperCase(Locale.ROOT)
+    String suffix = typeSpec.substring(end).trim()
+    ArffType type = switch (keyword) {
+      case 'NUMERIC', 'REAL' -> ArffType.NUMERIC
+      case 'INTEGER' -> ArffType.INTEGER
+      case 'STRING' -> ArffType.STRING
+      case 'DATE' -> ArffType.DATE
+      case 'RELATIONAL' -> ArffType.RELATIONAL
+      default -> (ArffType) null
     }
-
-    switch (upperType) {
-      case 'NUMERIC', 'REAL' -> new ArffAttribute(name, ArffType.NUMERIC, BigDecimal)
-      case 'INTEGER' -> new ArffAttribute(name, ArffType.INTEGER, options.integerType)
-      case 'STRING' -> new ArffAttribute(name, ArffType.STRING, String)
-      case 'RELATIONAL' -> new ArffAttribute(name, ArffType.RELATIONAL, Matrix)
-      default -> {
-        if (options.failOnUnknownAttributeType) {
-          throw parseError("Unknown @ATTRIBUTE type '$typeSpec'", lineNumber, rawLine)
-        }
-        yield new ArffAttribute(name, ArffType.STRING, String)
+    if (type == null) {
+      if (options.failOnUnknownAttributeType) {
+        throw parseError("Unknown @ATTRIBUTE type '$typeSpec'", lineNumber, rawLine)
       }
+      return new ArffAttribute(name, ArffType.STRING, String)
     }
+    if (type == ArffType.DATE) {
+      return new ArffAttribute(name, type, Date, null, parseDateFormat(suffix, lineNumber, rawLine))
+    }
+    if (!suffix.isEmpty() && !suffix.startsWith(OPEN_BRACE)) {
+      throw parseError('Invalid @ATTRIBUTE declaration (unexpected text after type)', lineNumber, rawLine)
+    }
+    validateAttributeWeight(suffix, lineNumber, rawLine)
+    Class javaType = switch (type) {
+      case ArffType.NUMERIC -> BigDecimal
+      case ArffType.INTEGER -> options.integerType
+      case ArffType.RELATIONAL -> Matrix
+      default -> String
+    }
+    new ArffAttribute(name, type, javaType)
   }
 
-  /**
-   * Remove a trailing Weka attribute weight such as {@code numeric {0.5}} (a Weka 3.8 extension outside the ARFF
-   * specification). A leading brace group is a nominal declaration and is left untouched; a trailing group after a
-   * nominal declaration is already ignored by {@link #extractNominalValues}.
-   */
-  private static String stripAttributeWeight(String typeSpec) {
-    if (typeSpec.startsWith(OPEN_BRACE) || !typeSpec.endsWith(CLOSE_BRACE)) {
-      return typeSpec
+  /** Validate one optional, discarded BigDecimal attribute weight without changing the attribute's type. */
+  private static void validateAttributeWeight(String suffix, int lineNumber, String rawLine,
+                                               String message = 'Invalid @ATTRIBUTE weight') {
+    if (suffix.isEmpty()) {
+      return
     }
-    int open = ArffScanner.lastIndexOfOutsideQuotes(typeSpec, OPEN_BRACE_CHAR)
-    if (open <= 0) {
-      return typeSpec
+    int close = ArffScanner.indexOfOutsideQuotes(suffix, CLOSE_BRACE_CHAR, 1)
+    if (!suffix.startsWith(OPEN_BRACE) || close != suffix.length() - 1) {
+      throw parseError(message, lineNumber, rawLine)
     }
     try {
-      new BigDecimal(typeSpec.substring(open + 1, typeSpec.length() - 1).trim())
-    } catch (NumberFormatException ignored) {
-      return typeSpec
+      new BigDecimal(suffix.substring(1, close).trim())
+    } catch (NumberFormatException e) {
+      throw parseError("$message (expected one numeric weight)", lineNumber, rawLine, e)
     }
-    typeSpec.substring(0, open).trim()
   }
 
-  /**
-   * Parse the optional format after the {@code date} keyword. Weka reads it as a single token, so both
-   * {@code date 'yyyy-MM-dd\'T\'HH:mm:ss'} (escaped quotes) and {@code date yyyy-MM-dd} (unquoted) are valid.
-   *
-   * @return the format pattern, or null when none was given (the default pattern applies)
-   */
-  private static String parseDateFormat(String formatSpec, int lineNumber, String rawLine) {
-    String spec = formatSpec?.trim()
-    if (spec == null || spec.isEmpty()) {
+  /** A DATE format is one quoted or whitespace-delimited token; a leading brace denotes a default-format weight. */
+  private static String parseDateFormat(String spec, int lineNumber, String rawLine) {
+    if (spec.isEmpty() || spec.startsWith(OPEN_BRACE)) {
+      validateAttributeWeight(spec, lineNumber, rawLine, INVALID_DATE_FORMAT)
       return null
     }
     if (ArffScanner.isQuoteChar(spec.charAt(0))) {
@@ -579,15 +583,13 @@ class MatrixArffReader {
       if (token == null) {
         throw parseError("$INVALID_DATE_FORMAT (missing closing quote)", lineNumber, rawLine)
       }
-      if (!spec.substring(token.end).trim().isEmpty()) {
-        throw parseError("$INVALID_DATE_FORMAT (unexpected text after format)", lineNumber, rawLine)
-      }
+      validateAttributeWeight(spec.substring(token.end).trim(), lineNumber, rawLine, INVALID_DATE_FORMAT)
       return token.value
     }
-    if (indexOfWhitespace(spec) >= 0) {
-      throw parseError("$INVALID_DATE_FORMAT (unexpected text after format)", lineNumber, rawLine)
-    }
-    spec
+    int split = indexOfWhitespace(spec)
+    String format = split < 0 ? spec : spec.substring(0, split)
+    validateAttributeWeight(split < 0 ? '' : spec.substring(split).trim(), lineNumber, rawLine, INVALID_DATE_FORMAT)
+    format
   }
 
   private static List<String> parseNominalValues(String valuesStr, int lineNumber, String rawLine) {
@@ -734,10 +736,27 @@ class MatrixArffReader {
       }
       for (List<Object> row : rows) {
         if (OMITTED.is(row[col])) {
-          row[col] = replacement instanceof Matrix ? (replacement as Matrix).clone() : replacement
+          row[col] = replacement instanceof Matrix ? copyRelationalValue(replacement as Matrix) : replacement
         }
       }
     }
+  }
+
+  /** Copies mutable relation contents while retaining Matrix container, schema, and metadata handling. */
+  @PackageScope
+  static Matrix copyRelationalValue(Matrix original) {
+    Matrix copy = original.clone()
+    (0..<original.rowCount()).each { int row ->
+      (0..<original.columnCount()).each { int col ->
+        Object value = original[row, col]
+        if (value instanceof Matrix) {
+          copy[row, col] = copyRelationalValue(value)
+        } else if (value instanceof Date) {
+          copy[row, col] = value.clone()
+        }
+      }
+    }
+    copy
   }
 
   private static List<String> splitSparseEntries(String body, int lineNumber, String rawLine) {
@@ -940,15 +959,6 @@ class MatrixArffReader {
 
   private static Date parseDate(String value, ArffAttribute attr, ArffDateMode mode) throws ParseException {
     ArffDateFormats.parse(attr.dateFormatter(mode), value, mode)
-  }
-
-  private static String extractNominalValues(String typeSpec) {
-    int openIndex = typeSpec.indexOf(OPEN_BRACE)
-    if (openIndex < 0) {
-      return null
-    }
-    int closeIndex = ArffScanner.indexOfOutsideQuotes(typeSpec, CLOSE_BRACE_CHAR, openIndex + 1)
-    closeIndex < 0 ? null : typeSpec.substring(openIndex + 1, closeIndex)
   }
 
   private static void validatePath(Path file) {

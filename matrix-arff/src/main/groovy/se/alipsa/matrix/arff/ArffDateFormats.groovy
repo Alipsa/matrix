@@ -5,6 +5,9 @@ import groovy.transform.PackageScope
 import java.text.ParseException
 import java.text.ParsePosition
 import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 
@@ -27,7 +30,7 @@ class ArffDateFormats {
    * Create a non-lenient ARFF date formatter.
    *
    * @param pattern a {@link SimpleDateFormat} pattern
-   * @param mode {@link ArffDateMode#UTC} for {@code Locale.ROOT} and UTC, {@link ArffDateMode#WEKA} for the JVM's
+   * @param mode {@link ArffDateMode#UTC} for a proleptic Gregorian calendar, {@code Locale.ROOT}, and UTC, {@link ArffDateMode#WEKA} for the JVM's
    *        default locale and time zone (what {@code weka.core.DateAttributeInfo} does)
    */
   static SimpleDateFormat create(String pattern, ArffDateMode mode) {
@@ -35,10 +38,12 @@ class ArffDateFormats {
     SimpleDateFormat dateFormat = mode == ArffDateMode.WEKA
         ? new SimpleDateFormat(pattern, Locale.getDefault(Locale.Category.FORMAT))
         : new SimpleDateFormat(pattern, Locale.ROOT)
-    dateFormat.lenient = false
     if (mode != ArffDateMode.WEKA) {
-      dateFormat.timeZone = ARFF_TIME_ZONE
+      Calendar calendar = new GregorianCalendar(ARFF_TIME_ZONE, Locale.ROOT)
+      calendar.gregorianChange = new Date(Long.MIN_VALUE)
+      dateFormat.calendar = calendar
     }
+    dateFormat.lenient = false
     dateFormat
   }
 
@@ -63,6 +68,63 @@ class ArffDateFormats {
   static boolean parsesCompletely(SimpleDateFormat format, String value) {
     ParsePosition position = new ParsePosition(0)
     format.parse(value, position) != null && position.index == value.length()
+  }
+
+  /** Whether a SimpleDateFormat pattern contains a non-literal era field. */
+  @PackageScope
+  static boolean hasEraField(String pattern) {
+    boolean quoted = false
+    for (int i = 0; i < pattern.length(); i++) {
+      char character = pattern.charAt(i)
+      if (character == ('\'' as char)) {
+        if (i + 1 < pattern.length() && pattern.charAt(i + 1) == ('\'' as char)) {
+          i++
+        } else {
+          quoted = !quoted
+        }
+      } else if (!quoted && character == ('G' as char)) {
+        return true
+      }
+    }
+    false
+  }
+
+  /** Converts supported temporal values using the same zone and range checks for validation and printing. */
+  @PackageScope
+  static Date toDate(Object value, ArffDateMode mode) {
+    if (value instanceof Date) {
+      return toDate(value)
+    }
+    if (value instanceof LocalDate) {
+      return toDate(value, mode)
+    }
+    if (value instanceof LocalDateTime) {
+      return toDate(value, mode)
+    }
+    if (value instanceof Instant) {
+      return toDate(value)
+    }
+    throw new IllegalArgumentException("Unsupported DATE value type: ${value?.class?.name}")
+  }
+
+  @PackageScope
+  static Date toDate(Date value) {
+    value
+  }
+
+  @PackageScope
+  static Date toDate(LocalDate value, ArffDateMode mode) {
+    Date.from(value.atStartOfDay(zone(mode)).toInstant())
+  }
+
+  @PackageScope
+  static Date toDate(LocalDateTime value, ArffDateMode mode) {
+    Date.from(value.atZone(zone(mode)).toInstant())
+  }
+
+  @PackageScope
+  static Date toDate(Instant value) {
+    Date.from(value)
   }
 
   /** The zone in which a {@code LocalDate}/{@code LocalDateTime} is placed on the time line before formatting. */

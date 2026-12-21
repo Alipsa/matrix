@@ -10,7 +10,7 @@ rewritten, no baseline is advanced, and no Git tag is created.
 1. Install Java 21, Maven 3.9.9 or later, Bash 4 or later, Groovy CLI, Git and grep.
    On macOS, run `brew install bash` and put Homebrew's `bin` on PATH before
    `/bin`, so `#!/usr/bin/env bash` selects modern Bash. GNU realpath/find are unnecessary.
-2. The build resolves the published `nexus-release-plugin` 2.4.0 automatically.
+2. The build resolves the published `nexus-release-plugin` 2.6.0 automatically.
    Release mode resolves this plugin exclusively from the Gradle Plugin Portal,
    preventing a locally published build from replacing the released version.
    To test plugin changes locally, set `RELEASE_ALL_PLUGIN_DIR` to a plugin checkout;
@@ -48,6 +48,29 @@ rewritten, no baseline is advanced, and no Git tag is created.
    the ZIP; the third additionally submits it. Each command freshly plans against current
    Central/Portal availability. Do not submit the ZIP separately while using this workflow.
 
+## Plugin 2.6.0 migration
+
+Rebuild prepared bundles after upgrading: start from a clean checkout and run `./releaseAll.sh --bundle-only`
+before the normal full-release command. Do not reuse a bundle prepared by an earlier plugin.
+Matrix's advanced-mode configuration explicitly keeps **both** task pairs on
+`build/releaseAll/bundle.zip` and `build/releaseAll/bundle-receipt.json`. Upstream's new
+`<root project name>-mega-bundle.zip` default applies to module mode and does not rename these outputs;
+the upstream receipt default remains `bundle-receipt.json`.
+
+The 2.6.0 ordering fixes automatically order generated POMs, guards, Maven preparation and bundling in
+module mode. Matrix uses advanced mode and keeps caller-managed stages: `releaseAll.sh` generates the
+plan/POMs, verifies, stages Gradle artifacts under the guard, prepares Maven artifacts, then bundles and
+uploads in successive invocations. Keep that ordering when changing the script; requesting unordered
+advanced-mode tasks together does not inherit module-mode scheduling.
+
+Matrix does not connect `expectedBundleSha256`, `expectedManifestSha256`, or `useExistingBundle` to
+properties. They retain the plugin conventions (empty digests and false). The new normal-upload digest
+rejection is therefore not triggered by similarly named `-P` flags, `gradle.properties`, or
+`ORG_GRADLE_PROJECT_*` variables in this build. Adding such wiring later requires implementing the
+upstream [verified-bundle workflow](https://github.com/Alipsa/nexus-release-plugin/tree/v2.6.0#upload-a-verified-combined-bundle-260),
+including explicitly selected existing-bundle mode and both reviewed digests. This upgrade leaves those
+inputs unwired; it adds no new release mode or recovery command.
+
 ## Commands and defaults
 
 | Option or variable | Default | Behavior |
@@ -59,7 +82,7 @@ rewritten, no baseline is advanced, and no Git tag is created.
 | `RUN_EXTERNAL_TESTS` | `true` | Enable normal externally tagged tests. Set `false` explicitly to omit their credentials/network prerequisites and tests. |
 | `RUN_SLOW_TESTS` | `true` | Preserve existing slow-test release behavior. Set `false` to override it. |
 | `RELEASE_ALL_DEDICATED_EXTERNAL_TESTS` | `false` | Opt in to dedicated BigQuery release tests; requires external tests enabled. Flaky tests are excluded. |
-| `RELEASE_ALL_PLUGIN_DIR` | unset | Optional path to a plugin checkout for a development composite build; otherwise uses published 2.4.0. |
+| `RELEASE_ALL_PLUGIN_DIR` | unset | Optional path to a plugin checkout for a development composite build; otherwise uses published 2.6.0. |
 
 Run from any working directory; the script anchors all paths at its own directory.
 For example, an explicitly offline test release is:

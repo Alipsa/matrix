@@ -72,6 +72,12 @@ final class ArffScanner {
     scan(text, target, from, true, null, false)
   }
 
+  /** Index of the first whitespace outside quotes, or -1. */
+  @PackageScope
+  static int indexOfWhitespaceOutsideQuotes(String text) {
+    scan(text, (char) 0, 0, true, null, false, true)
+  }
+
   /** Indexes of every {@code target} outside quoted tokens, in encounter order. */
   @PackageScope
   static List<Integer> indexesOutsideQuotes(String text, char target) {
@@ -93,7 +99,7 @@ final class ArffScanner {
   }
 
   private static int scan(String text, char target, int from, boolean firstOnly,
-                          List<Integer> matches, boolean checkQuote) {
+                          List<Integer> matches, boolean checkQuote, boolean whitespace = false) {
     int last = -1
     boolean inQuote = false
     boolean escape = false
@@ -115,7 +121,7 @@ final class ArffScanner {
         quoteChar = c
         continue
       }
-      if (c == target && i >= from) {
+      if ((whitespace ? Character.isWhitespace(c) : c == target) && i >= from) {
         if (firstOnly) {
           return i
         }

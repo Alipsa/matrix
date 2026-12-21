@@ -133,7 +133,7 @@ class ArffWriteOptions {
 
   /**
    * Choose {@link ArffDateMode#WEKA} to format DATE values with the JVM's default time zone and locale exactly
-   * as Weka does on the same machine; null resets to the default {@link ArffDateMode#UTC}.
+   * as Weka does on the same machine; null resets to the default {@link ArffDateMode#UTC}, with a proleptic Gregorian calendar.
    */
   ArffWriteOptions dateMode(ArffDateMode value) {
     this.dateMode = value == null ? ArffDateMode.UTC : value
@@ -253,7 +253,7 @@ class ArffWriteOptions {
         new OptionDescriptor('dateFormat', String, null, 'Global DATE format override for DATE attributes'),
         new OptionDescriptor(DATE_FORMATS_BY_COLUMN, Map, null, 'Per-column DATE format overrides'),
         new OptionDescriptor(INSTANCE_WEIGHT_COLUMN, String, null, 'Numeric column written as the ARFF instance weight {w} after each row instead of as an attribute, at every relational depth'),
-        new OptionDescriptor(DATE_MODE, ArffDateMode, ArffDateMode.UTC, 'UTC (machine-independent, whole value must match) or WEKA (JVM default time zone and locale, trailing text ignored, as weka.core.Attribute) for formatting DATE values')
+        new OptionDescriptor(DATE_MODE, ArffDateMode, ArffDateMode.UTC, 'UTC (proleptic Gregorian, machine-independent, whole value must match) or WEKA (JVM default time zone and locale, trailing text ignored, as weka.core.Attribute) for formatting DATE values')
     ]
   }
 

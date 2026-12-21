@@ -115,7 +115,7 @@ class ArffReadOptions {
 
   /**
    * Choose {@link ArffDateMode#WEKA} to parse DATE values with the JVM's default time zone and locale exactly
-   * as Weka does on the same machine; null resets to the default {@link ArffDateMode#UTC}.
+   * as Weka does on the same machine; null resets to the default {@link ArffDateMode#UTC}, with a proleptic Gregorian calendar.
    */
   ArffReadOptions dateMode(ArffDateMode value) {
     this.dateMode = value == null ? ArffDateMode.UTC : value
@@ -236,7 +236,7 @@ class ArffReadOptions {
         new OptionDescriptor(FAIL_ON_UNDECLARED_NOMINAL_VALUE, Boolean, STRICT, 'Fail when a nominal data value is not in the attribute declaration, as Weka does'),
         new OptionDescriptor(OMITTED_STRING_FALLBACK, String, null, 'Value for a STRING attribute omitted from sparse rows when the column has no explicit value to resolve to (Weka dictionary index 0); null when unset, \'0\' matches Weka\'s raw value and liac-arff'),
         new OptionDescriptor(INSTANCE_WEIGHT_COLUMN, String, null, 'Name of a NUMERIC column that receives ARFF instance weights ({w} after a row, 1 when absent) in every relation including relational sub-relations; weights are discarded when unset'),
-        new OptionDescriptor(DATE_MODE, ArffDateMode, ArffDateMode.UTC, 'UTC (machine-independent, whole value must match) or WEKA (JVM default time zone and locale, trailing text ignored, as weka.core.Attribute) for parsing DATE values')
+        new OptionDescriptor(DATE_MODE, ArffDateMode, ArffDateMode.UTC, 'UTC (proleptic Gregorian, machine-independent, whole value must match) or WEKA (JVM default time zone and locale, trailing text ignored, as weka.core.Attribute) for parsing DATE values')
     ]
   }
 
