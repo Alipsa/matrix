@@ -63,7 +63,7 @@ public final class DocExamples {
     write(gradleProject.resolve("settings.gradle"), "rootProject.name = 'logging-guide-fixture'\n");
     write(gradleProject.resolve("src/main/groovy/Startup.groovy"), source);
     write(gradleProject.resolve("src/main/resources/logback.xml"), setup.logback());
-    String build = "plugins { id 'groovy'; id 'application' }\nrepositories { mavenCentral() }\n"
+    String build = "plugins { id 'groovy'; id 'java-library'; id 'application' }\nrepositories { mavenCentral() }\n"
         + "java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }\n"
         + "application { mainClass = 'Startup' }\n"
         + "dependencies { implementation 'org.apache.groovy:groovy:" + versions.get("groovy") + "' }\n"
@@ -77,11 +77,7 @@ public final class DocExamples {
     requireSuccess(gradleRun);
     requireMarker(gradleRun);
     requireAligned(gradleRun.output(), versions.get("slf4j"));
-    String negativeBuild = build.replace("implementation 'org.slf4j:jul-to-slf4j'",
-        "runtimeOnly 'org.slf4j:jul-to-slf4j'");
-    if (negativeBuild.equals(build)) {
-      throw new IllegalStateException("Cannot derive JUL Gradle scope regression from the extracted guide");
-    }
+    String negativeBuild = LoggingGuide.withGradleScope(build, "org.slf4j:jul-to-slf4j", "runtimeOnly");
     write(gradleProject.resolve("build.gradle"), negativeBuild);
     requireScopeFailure(execute(work, "gradle-negative-scope", append(gradleCommand, "clean", "compileGroovy")));
     write(gradleProject.resolve("build.gradle"), build);

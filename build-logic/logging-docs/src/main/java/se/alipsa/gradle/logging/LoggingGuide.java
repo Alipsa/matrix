@@ -22,7 +22,7 @@ import java.util.regex.Pattern;
 public final class LoggingGuide {
   private static final Pattern FENCE = Pattern.compile("(?ms)^```(\\w+)\\R(.*?)^```[ \\t]*$");
   private static final Pattern COORDINATE = Pattern.compile(
-      "\\b(\\w+)\\s*(?:\\(\\s*)?(?:(platform)\\s*\\(\\s*)?"
+      "\\b(\\w+)\\s*(?:\\(\\s*)?(?:(platform|enforcedPlatform)\\s*\\(\\s*)?"
           + "['\"]((?:org\\.slf4j|org\\.apache\\.logging\\.log4j|ch\\.qos\\.logback):[\\w.-]+)(?::([^'\"]+))?['\"]");
   private static final Map<String, List<String>> REQUIRED = requiredDependencies();
 
@@ -86,7 +86,7 @@ public final class LoggingGuide {
             if (node instanceof Element element) {
               if ((element.getTagName().equals("dependencies")
                   || element.getTagName().equals("dependencyManagement")) && label.equals("Maven")) {
-                maven.add(body);
+                maven.add(withoutXmlDeclaration(body));
                 break;
               } else if (element.getTagName().equals("configuration")) {
                 logback.add(body);
@@ -124,11 +124,26 @@ public final class LoggingGuide {
     return masked.toString();
   }
 
-  private static String stripLineComment(String line) {
+  // Mask comments without moving source offsets, so matched scopes can be edited in the original text.
+  private static String withoutGradleComments(String text) {
+    StringBuilder code = new StringBuilder(text);
     char quote = 0;
-    for (int i = 0; i < line.length(); i++) {
-      char character = line.charAt(i);
-      if (quote != 0) {
+    boolean lineComment = false;
+    boolean blockComment = false;
+    for (int i = 0; i < text.length(); i++) {
+      char character = text.charAt(i);
+      char next = i + 1 < text.length() ? text.charAt(i + 1) : 0;
+      if (lineComment || blockComment) {
+        if (character == '\n' || character == '\r') {
+          lineComment = false;
+        } else {
+          code.setCharAt(i, ' ');
+          if (blockComment && character == '*' && next == '/') {
+            code.setCharAt(++i, ' ');
+            blockComment = false;
+          }
+        }
+      } else if (quote != 0) {
         if (character == '\\') {
           i++;
         } else if (character == quote) {
@@ -136,17 +151,23 @@ public final class LoggingGuide {
         }
       } else if (character == '\'' || character == '"') {
         quote = character;
-      } else if (character == '/' && i + 1 < line.length() && line.charAt(i + 1) == '/') {
-        return line.substring(0, i);
+      } else if (character == '/' && (next == '/' || next == '*')) {
+        lineComment = next == '/';
+        blockComment = next == '*';
+        code.setCharAt(i, ' ');
+        code.setCharAt(++i, ' ');
       }
     }
-    return line;
+    return code.toString();
+  }
+
+  private static String withoutXmlDeclaration(String text) {
+    return text.stripLeading().replaceFirst("^<\\?xml\\s[^?]*\\?>", "").stripLeading();
   }
 
   /** Parses adjacent XML roots, allowing an optional XML declaration. */
   static Document parseXmlFragment(String text) {
-    String fragment = text.stripLeading().replaceFirst("^<\\?xml\\s[^?]*\\?>", "");
-    return parseXml("<root>" + fragment + "</root>");
+    return parseXml("<root>" + withoutXmlDeclaration(text) + "</root>");
   }
 
   private static void putSection(Map<String, String> sections, String name, String content) {
@@ -185,17 +206,31 @@ public final class LoggingGuide {
 
   private record Dependency(String coordinate, String version, boolean bom, String scope) { }
 
-  private static List<Dependency> gradleCoordinates(String text) {
-    List<Dependency> result = new ArrayList<>();
-    for (String line : text.split("\\R")) {
-      String code = stripLineComment(line);
-      Matcher matcher = COORDINATE.matcher(code);
-      while (matcher.find()) {
-        result.add(new Dependency(matcher.group(3), matcher.group(4),
-            matcher.group(2) != null, matcher.group(1)));
-      }
+  private record GradleDeclaration(Dependency dependency, int scopeStart, int scopeEnd) { }
+
+  private static List<GradleDeclaration> gradleDeclarations(String text) {
+    List<GradleDeclaration> result = new ArrayList<>();
+    Matcher matcher = COORDINATE.matcher(withoutGradleComments(text));
+    while (matcher.find()) {
+      Dependency dependency = new Dependency(matcher.group(3), matcher.group(4),
+          matcher.group(2) != null, matcher.group(1));
+      result.add(new GradleDeclaration(dependency, matcher.start(1), matcher.end(1)));
     }
     return result;
+  }
+
+  private static List<Dependency> gradleCoordinates(String text) {
+    return gradleDeclarations(text).stream().map(GradleDeclaration::dependency).toList();
+  }
+
+  /** Changes only the requested declaration's scope, preserving its quoting, layout, and comments. */
+  static String withGradleScope(String text, String coordinate, String scope) {
+    List<GradleDeclaration> matches = gradleDeclarations(text).stream()
+        .filter(declaration -> declaration.dependency().coordinate().equals(coordinate)).toList();
+    require(matches.size() == 1, "Expected exactly one Gradle declaration for " + coordinate
+        + "; found " + matches.size());
+    GradleDeclaration declaration = matches.getFirst();
+    return text.substring(0, declaration.scopeStart()) + scope + text.substring(declaration.scopeEnd());
   }
 
   private static List<Dependency> mavenCoordinates(String text) {
@@ -234,10 +269,10 @@ public final class LoggingGuide {
       if (setup.equals("SLF4J or Logback")) {
         if (dependency.coordinate().equals("org.slf4j:jul-to-slf4j")
             || (gradle && dependency.coordinate().equals("org.slf4j:slf4j-bom"))) {
-          boolean compileVisible = gradle ? dependency.scope().equals("implementation")
+          boolean compileVisible = gradle ? List.of("implementation", "api").contains(dependency.scope())
               : dependency.scope().isEmpty() || dependency.scope().equals("compile");
           require(compileVisible, path + ": " + dependency.coordinate()
-              + " expected compile-visible scope (" + (gradle ? "implementation" : "default or compile")
+              + " expected compile-visible scope (" + (gradle ? "implementation or api" : "default or compile")
               + "); found " + dependency.scope());
         }
       }

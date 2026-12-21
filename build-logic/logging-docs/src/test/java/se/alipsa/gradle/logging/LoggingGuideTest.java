@@ -108,6 +108,70 @@ class LoggingGuideTest {
   }
 
   @Test
+  void acceptsMultilineDeclarationsAndEnforcedPlatforms() throws Exception {
+    String guide = fixture().replace("runtimeOnly 'org.slf4j:slf4j-jdk14:2.0.20'",
+        "runtimeOnly(\n    'org.slf4j:slf4j-jdk14:2.0.20'\n  )")
+        .replace("implementation 'org.slf4j:jul-to-slf4j'",
+            "api /* compile and runtime */ (\n    \"org.slf4j:jul-to-slf4j\"\n  )")
+        .replace("platform(", "enforcedPlatform(\n    ");
+    LoggingGuide.validateSetups("guide.md", guide, versions);
+    var error = assertThrows(IllegalArgumentException.class,
+        () -> LoggingGuide.validateSetups("guide.md", guide.replace("slf4j-jdk14:2.0.20", "slf4j-jdk14:2.0.1"), versions));
+    assertTrue(error.getMessage().contains("slf4j-jdk14 expected 2.0.20; found 2.0.1"), error.getMessage());
+  }
+
+  @Test
+  void derivesGradleScopeRegressionsFromTheSameDeclarationsAsTheChecker() throws Exception {
+    String guide = fixture();
+    String original = "implementation 'org.slf4j:jul-to-slf4j'";
+    for (String declaration : new String[] {original, "implementation(\"org.slf4j:jul-to-slf4j\")",
+        "api 'org.slf4j:jul-to-slf4j'", "api(\n    'org.slf4j:jul-to-slf4j'\n  )",
+        "implementation /* keep this comment */ (\n    \"org.slf4j:jul-to-slf4j\"\n  )"}) {
+      String variant = guide.replace(original, declaration);
+      LoggingGuide.validateSetups("guide.md", variant, versions);
+      String snippet = LoggingGuide.extract(variant).get("SLF4J or Logback").gradle();
+      String scope = declaration.startsWith("api") ? "api" : "implementation";
+      String negative = LoggingGuide.withGradleScope(snippet, "org.slf4j:jul-to-slf4j", "runtimeOnly");
+      assertEquals(snippet.replace(declaration, "runtimeOnly" + declaration.substring(scope.length())), negative);
+      var error = assertThrows(IllegalArgumentException.class,
+          () -> LoggingGuide.validateSetups("guide.md", variant.replace(snippet, negative), versions));
+      assertTrue(error.getMessage().contains("compile-visible scope"), error.getMessage());
+    }
+    assertThrows(IllegalArgumentException.class,
+        () -> LoggingGuide.withGradleScope("// " + original, "org.slf4j:jul-to-slf4j", "runtimeOnly"));
+    assertThrows(IllegalArgumentException.class,
+        () -> LoggingGuide.withGradleScope(original + "\n" + original, "org.slf4j:jul-to-slf4j", "runtimeOnly"));
+  }
+
+  @Test
+  void ignoresBlockCommentsAndPreservesQuotedCommentDelimiters() throws Exception {
+    String guide = fixture().replace("dependencies {", "dependencies {\n"
+        + "  /* runtimeOnly 'ch.qos.logback:logback-core:0.1' */\n"
+        + "  /*\nimplementation 'org.slf4j:jul-to-slf4j'\n*/\n"
+        + "  runtimeOnly files('/* a path // with delimiters */')");
+    LoggingGuide.validateSetups("guide.md", guide, versions);
+    String snippet = LoggingGuide.extract(guide).get("SLF4J or Logback").gradle();
+    String negative = LoggingGuide.withGradleScope(snippet, "org.slf4j:jul-to-slf4j", "runtimeOnly");
+    assertTrue(negative.contains("/*\nimplementation 'org.slf4j:jul-to-slf4j'\n*/"));
+    assertTrue(negative.contains("  runtimeOnly 'org.slf4j:jul-to-slf4j'"));
+    assertTrue(negative.contains("files('/* a path // with delimiters */')"));
+  }
+
+  @Test
+  void removesMavenDeclarationsBeforeGeneratingThePom() throws Exception {
+    String guide = fixture().replace("<dependencyManagement>",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- Maven fragment -->\n<dependencyManagement>");
+    LoggingGuide.validateSetups("guide.md", guide, versions);
+    String fragment = LoggingGuide.extract(guide).get("SLF4J or Logback").maven();
+    assertFalse(fragment.contains("<?xml"));
+    assertTrue(fragment.startsWith("<!-- Maven fragment -->"));
+    String pom = "<project>" + DocExamples.withGroovy(fragment,
+        "<dependency><groupId>org.apache.groovy</groupId><artifactId>groovy</artifactId>"
+            + "<version>6.0.0</version></dependency>") + "</project>";
+    assertEquals("project", LoggingGuide.parseXml(pom).getDocumentElement().getTagName());
+  }
+
+  @Test
   void ignoresUnrelatedDependenciesInBothFormats() throws Exception {
     String guide = fixture().replace("dependencies {", "dependencies {\n  implementation 'org.apache.groovy:groovy:6.0.0'")
         .replace("<dependencies>", "<dependencies><dependency><groupId>org.apache.groovy</groupId>"
