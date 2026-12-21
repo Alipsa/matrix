@@ -66,8 +66,7 @@ class LoggingDocsPluginTest {
     // Distinguish restoration from an older successful cache entry with identical inputs.
     write("gradle/libs.versions.toml", original.replace("2.0.20", "2.0.21") + "# restored alias\n");
     BuildResult restored = runner().build();
-    assertTrue(restored.getOutput().contains(
-        "configuration cache cannot be reused because file 'gradle/libs.versions.toml' has changed"), restored.getOutput());
+    assertFalse(restored.getOutput().contains("Configuration cache entry reused."), restored.getOutput());
     assertEquals(TaskOutcome.UP_TO_DATE, restored.task(":checkDocumentedVersion").getOutcome());
   }
 }

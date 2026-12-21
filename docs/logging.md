@@ -145,7 +145,8 @@ runtime classpath (for example in `src/main/resources`):
 `LevelChangePropagator` keeps JUL levels aligned with Logback and reduces the
 [overhead of disabled JUL statements](https://www.slf4j.org/legacy.html#jul-to-slf4j).
 When upgrading old Logback configurations, legacy Janino `<if condition="...">`
-expressions are unsupported since 1.5.37 and fail on newer releases. Migrate to
+expressions fail starting with [Logback 1.5.37](https://logback.qos.ch/news.html),
+including all 1.6.x releases. Migrate to
 [`<condition>` processing](https://logback.qos.ch/manual/configuration-conditional.html).
 
 Do not add `slf4j-jdk14` or `log4j-slf4j2-impl` in this setup.

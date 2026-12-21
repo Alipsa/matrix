@@ -83,6 +83,96 @@ class LoggingGuideTest {
   }
 
   @Test
+  void enforcesCompileVisibilityInBothFormats() throws Exception {
+    String guide = fixture();
+    for (String configuration : new String[] {"runtimeOnly", "compileOnly", "testImplementation"}) {
+      for (String declaration : new String[] {"implementation 'org.slf4j:jul-to-slf4j'",
+          "implementation platform('org.slf4j:slf4j-bom:2.0.20')"}) {
+        String broken = guide.replace(declaration, declaration.replace("implementation", configuration));
+        var error = assertThrows(IllegalArgumentException.class,
+            () -> LoggingGuide.validateSetups("guide.md", broken, versions));
+        assertTrue(error.getMessage().contains("compile-visible scope"), error.getMessage());
+      }
+    }
+    for (String scope : new String[] {"runtime", "provided", "test"}) {
+      String broken = guide.replace("<artifactId>jul-to-slf4j</artifactId>",
+          "<artifactId>jul-to-slf4j</artifactId><scope>" + scope + "</scope>");
+      var error = assertThrows(IllegalArgumentException.class,
+          () -> LoggingGuide.validateSetups("guide.md", broken, versions));
+      assertTrue(error.getMessage().contains("default or compile"), error.getMessage());
+    }
+    LoggingGuide.validateSetups("guide.md", guide.replace("<artifactId>jul-to-slf4j</artifactId>",
+        "<artifactId>jul-to-slf4j</artifactId><scope>compile</scope>"), versions);
+    LoggingGuide.validateSetups("guide.md", guide.replace("implementation 'org.slf4j:jul-to-slf4j'",
+        "implementation(\"org.slf4j:jul-to-slf4j\")"), versions);
+  }
+
+  @Test
+  void ignoresUnrelatedDependenciesInBothFormats() throws Exception {
+    String guide = fixture().replace("dependencies {", "dependencies {\n  implementation 'org.apache.groovy:groovy:6.0.0'")
+        .replace("<dependencies>", "<dependencies><dependency><groupId>org.apache.groovy</groupId>"
+            + "<artifactId>groovy</artifactId><version>6.0.0</version></dependency>");
+    LoggingGuide.validateSetups("guide.md", guide, versions);
+  }
+
+  @Test
+  void preservesCoordinatesAfterQuotedSlashesAndStripsOnlyRealComments() throws Exception {
+    String guide = fixture();
+    for (String prefix : new String[] {"runtimeOnly files('http://x'); ",
+        "runtimeOnly files(\"http://x\"); ", "runtimeOnly files('it\\'s // a file'); "}) {
+      String broken = guide.replace("runtimeOnly 'ch.qos.logback:logback-classic:1.6.10'",
+          prefix + "runtimeOnly 'ch.qos.logback:logback-classic:0.1'");
+      var error = assertThrows(IllegalArgumentException.class,
+          () -> LoggingGuide.validateSetups("guide.md", broken, versions));
+      assertTrue(error.getMessage().contains("expected 1.6.10; found 0.1"), error.getMessage());
+    }
+    LoggingGuide.validateSetups("guide.md", guide.replace("dependencies {", "dependencies {\n"
+        + "  // runtimeOnly 'ch.qos.logback:logback-core:0.1'"), versions);
+  }
+
+  @Test
+  void classifiesXmlRootsDespiteCommentsDeclarationsAndOtherConfigurations() throws Exception {
+    String guide = fixture();
+    for (String prefix : new String[] {"<!-- example -->\n", "<?xml version=\"1.0\"?>\n",
+        "<?xml version=\"1.0\"?>\n<!-- example -->\n"}) {
+      LoggingGuide.validateSetups("guide.md", guide.replace("<configuration>", prefix + "<configuration>"), versions);
+      LoggingGuide.validateSetups("guide.md", guide.replace("<dependencyManagement>",
+          prefix + "<dependencyManagement>"), versions);
+    }
+    String log4j = LoggingGuide.extract(guide).get("Log4j 2").maven();
+    LoggingGuide.validateSetups("guide.md", guide.replace(log4j,
+        log4j + "\n```\n```xml\n<Configuration status=\"WARN\"><Loggers/></Configuration>"), versions);
+  }
+
+  @Test
+  void ignoresHeadingsInFencedCode() throws Exception {
+    String guide = fixture();
+    for (String fence : new String[] {"```", "```text", "~~~text"}) {
+      String close = fence.startsWith("~") ? "~~~" : "```";
+      LoggingGuide.validateSetups("guide.md", guide.replace("## JUL", fence + "\n## JUL\n"
+          + close + "\n\n## JUL"), versions);
+    }
+  }
+
+  @Test
+  void reportsOnePathAndDeterministicFirstSetup() throws Exception {
+    String broken = fixture().replace("2.0.20", "2.0.1").replace("2.26.1", "2.25.0");
+    var error = assertThrows(IllegalArgumentException.class,
+        () -> LoggingGuide.validateSetups("guide.md", broken, versions));
+    assertEquals("guide.md: [SLF4J or Logback Gradle]: org.slf4j:slf4j-bom expected 2.0.20; found 2.0.1",
+        error.getMessage());
+    assertEquals(java.util.List.of("SLF4J or Logback", "Log4j 2", "JUL"),
+        new java.util.ArrayList<>(LoggingGuide.extract(fixture()).keySet()));
+  }
+
+  @Test
+  void explainsMissingMavenDependenciesWhenAddingGroovy() {
+    var error = assertThrows(IllegalArgumentException.class,
+        () -> DocExamples.withGroovy("<dependencyManagement/>", "<dependency/>"));
+    assertTrue(error.getMessage().contains("Expected a Maven dependencies block"));
+  }
+
+  @Test
   void preservesMatrixAndBomValidation() throws Exception {
     Path guide = temp.resolve("guide.md");
     Path readme = temp.resolve("README.md");

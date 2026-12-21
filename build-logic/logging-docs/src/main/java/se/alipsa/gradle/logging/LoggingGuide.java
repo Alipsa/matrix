@@ -22,15 +22,21 @@ import java.util.regex.Pattern;
 public final class LoggingGuide {
   private static final Pattern FENCE = Pattern.compile("(?ms)^```(\\w+)\\R(.*?)^```[ \\t]*$");
   private static final Pattern COORDINATE = Pattern.compile(
-      "['\"]((?:org\\.slf4j|org\\.apache\\.logging\\.log4j|ch\\.qos\\.logback):[\\w.-]+)(?::([^'\"]+))?['\"]");
-  private static final Map<String, List<String>> REQUIRED = Map.of(
-      "SLF4J or Logback", List.of("org.slf4j:slf4j-bom", "ch.qos.logback:logback-classic",
+      "\\b(\\w+)\\s*(?:\\(\\s*)?(?:(platform)\\s*\\(\\s*)?"
+          + "['\"]((?:org\\.slf4j|org\\.apache\\.logging\\.log4j|ch\\.qos\\.logback):[\\w.-]+)(?::([^'\"]+))?['\"]");
+  private static final Map<String, List<String>> REQUIRED = requiredDependencies();
+
+  private static Map<String, List<String>> requiredDependencies() {
+    Map<String, List<String>> required = new LinkedHashMap<>();
+    required.put("SLF4J or Logback", List.of("org.slf4j:slf4j-bom", "ch.qos.logback:logback-classic",
           "org.slf4j:slf4j-jdk-platform-logging", "org.slf4j:jul-to-slf4j",
-          "org.apache.logging.log4j:log4j-to-slf4j"),
-      "Log4j 2", List.of("org.apache.logging.log4j:log4j-bom", "org.apache.logging.log4j:log4j-core",
+          "org.apache.logging.log4j:log4j-to-slf4j"));
+    required.put("Log4j 2", List.of("org.apache.logging.log4j:log4j-bom", "org.apache.logging.log4j:log4j-core",
           "org.apache.logging.log4j:log4j-slf4j2-impl", "org.apache.logging.log4j:log4j-jpl",
-          "org.apache.logging.log4j:log4j-jul"),
-      "JUL", List.of("org.slf4j:slf4j-jdk14", "org.apache.logging.log4j:log4j-to-jul"));
+          "org.apache.logging.log4j:log4j-jul"));
+    required.put("JUL", List.of("org.slf4j:slf4j-jdk14", "org.apache.logging.log4j:log4j-to-jul"));
+    return required;
+  }
 
   private LoggingGuide() { }
 
@@ -40,7 +46,7 @@ public final class LoggingGuide {
   /** Extracts exactly one dependency block per format within each named setup. */
   public static Map<String, Setup> extract(String text) {
     Map<String, String> sections = new LinkedHashMap<>();
-    Matcher headings = Pattern.compile("(?m)^## (.+)$").matcher(text);
+    Matcher headings = Pattern.compile("(?m)^## (.+)$").matcher(withoutFencedCode(text));
     String current = null;
     int start = 0;
     while (headings.find()) {
@@ -74,12 +80,22 @@ public final class LoggingGuide {
         String body = fences.group(2).strip();
         if (language.equals("groovy") && body.startsWith("dependencies {") && label.equals("Gradle")) {
           gradle.add(body);
-        } else if (language.equals("xml") && !body.startsWith("<configuration") && label.equals("Maven")) {
-          maven.add(body);
+        } else if (language.equals("xml")) {
+          Element root = parseXmlFragment(body).getDocumentElement();
+          for (Node node = root.getFirstChild(); node != null; node = node.getNextSibling()) {
+            if (node instanceof Element element) {
+              if ((element.getTagName().equals("dependencies")
+                  || element.getTagName().equals("dependencyManagement")) && label.equals("Maven")) {
+                maven.add(body);
+                break;
+              } else if (element.getTagName().equals("configuration")) {
+                logback.add(body);
+                break;
+              }
+            }
+          }
         } else if (language.equals("groovy") && body.contains("import org.slf4j.bridge.SLF4JBridgeHandler")) {
           startup.add(body);
-        } else if (language.equals("xml") && body.startsWith("<configuration")) {
-          logback.add(body);
         }
         previousEnd = fences.end();
       }
@@ -93,6 +109,44 @@ public final class LoggingGuide {
           startup.isEmpty() ? "" : startup.getFirst(), logback.isEmpty() ? "" : logback.getFirst()));
     }
     return result;
+  }
+
+  private static String withoutFencedCode(String text) {
+    StringBuilder masked = new StringBuilder(text);
+    Matcher fences = Pattern.compile("(?ms)^(`{3,}|~{3,})[^\\r\\n]*\\R.*?^\\1[ \\t]*$").matcher(text);
+    while (fences.find()) {
+      for (int i = fences.start(); i < fences.end(); i++) {
+        if (text.charAt(i) != '\n' && text.charAt(i) != '\r') {
+          masked.setCharAt(i, ' ');
+        }
+      }
+    }
+    return masked.toString();
+  }
+
+  private static String stripLineComment(String line) {
+    char quote = 0;
+    for (int i = 0; i < line.length(); i++) {
+      char character = line.charAt(i);
+      if (quote != 0) {
+        if (character == '\\') {
+          i++;
+        } else if (character == quote) {
+          quote = 0;
+        }
+      } else if (character == '\'' || character == '"') {
+        quote = character;
+      } else if (character == '/' && i + 1 < line.length() && line.charAt(i + 1) == '/') {
+        return line.substring(0, i);
+      }
+    }
+    return line;
+  }
+
+  /** Parses adjacent XML roots, allowing an optional XML declaration. */
+  static Document parseXmlFragment(String text) {
+    String fragment = text.stripLeading().replaceFirst("^<\\?xml\\s[^?]*\\?>", "");
+    return parseXml("<root>" + fragment + "</root>");
   }
 
   private static void putSection(Map<String, String> sections, String name, String content) {
@@ -119,10 +173,10 @@ public final class LoggingGuide {
         if (!entry.getValue().logback().isEmpty()) {
           parseXml(entry.getValue().logback());
         }
-        validateCoordinates(path + " [" + entry.getKey() + " Gradle]",
-            entry.getKey(), gradleCoordinates(entry.getValue().gradle()), versions);
-        validateCoordinates(path + " [" + entry.getKey() + " Maven]",
-            entry.getKey(), mavenCoordinates(entry.getValue().maven()), versions);
+        validateCoordinates("[" + entry.getKey() + " Gradle]",
+            entry.getKey(), gradleCoordinates(entry.getValue().gradle()), versions, true);
+        validateCoordinates("[" + entry.getKey() + " Maven]",
+            entry.getKey(), mavenCoordinates(entry.getValue().maven()), versions, false);
       }
     } catch (IllegalArgumentException ex) {
       throw new IllegalArgumentException(path + ": " + ex.getMessage(), ex);
@@ -134,18 +188,18 @@ public final class LoggingGuide {
   private static List<Dependency> gradleCoordinates(String text) {
     List<Dependency> result = new ArrayList<>();
     for (String line : text.split("\\R")) {
-      String code = line.split("//", 2)[0];
+      String code = stripLineComment(line);
       Matcher matcher = COORDINATE.matcher(code);
       while (matcher.find()) {
-        result.add(new Dependency(matcher.group(1), matcher.group(2),
-            code.matches(".*\\bplatform\\s*\\(.*"), ""));
+        result.add(new Dependency(matcher.group(3), matcher.group(4),
+            matcher.group(2) != null, matcher.group(1)));
       }
     }
     return result;
   }
 
   private static List<Dependency> mavenCoordinates(String text) {
-    Document document = parseXml("<root>" + text + "</root>");
+    Document document = parseXmlFragment(text);
     List<Dependency> result = new ArrayList<>();
     var nodes = document.getElementsByTagName("dependency");
     for (int i = 0; i < nodes.getLength(); i++) {
@@ -160,7 +214,7 @@ public final class LoggingGuide {
   }
 
   private static void validateCoordinates(String path, String setup, List<Dependency> dependencies,
-      Map<String, String> versions) {
+      Map<String, String> versions, boolean gradle) {
     for (String required : REQUIRED.get(setup)) {
       List<Dependency> matches = dependencies.stream().filter(d -> d.coordinate().equals(required)).toList();
       require(matches.size() == 1, path + ": expected " + required + "; found "
@@ -172,8 +226,21 @@ public final class LoggingGuide {
         case "org.slf4j" -> "slf4j";
         case "org.apache.logging.log4j" -> "log4j";
         case "ch.qos.logback" -> "logback";
-        default -> throw new IllegalArgumentException(path + ": unexpected dependency " + dependency.coordinate());
+        default -> null;
       };
+      if (family == null) {
+        continue;
+      }
+      if (setup.equals("SLF4J or Logback")) {
+        if (dependency.coordinate().equals("org.slf4j:jul-to-slf4j")
+            || (gradle && dependency.coordinate().equals("org.slf4j:slf4j-bom"))) {
+          boolean compileVisible = gradle ? dependency.scope().equals("implementation")
+              : dependency.scope().isEmpty() || dependency.scope().equals("compile");
+          require(compileVisible, path + ": " + dependency.coordinate()
+              + " expected compile-visible scope (" + (gradle ? "implementation" : "default or compile")
+              + "); found " + dependency.scope());
+        }
+      }
       String expected = versions.get(family);
       String value = dependency.version();
       if (dependency.coordinate().endsWith("-bom")) {

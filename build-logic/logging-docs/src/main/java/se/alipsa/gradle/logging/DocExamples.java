@@ -133,14 +133,17 @@ public final class DocExamples {
     System.out.println("Logging guide examples passed; scope regressions failed as expected. Logs: " + work);
   }
 
-  private static String withGroovy(String fragment, String dependency) {
+  static String withGroovy(String fragment, String dependency) {
     int close = fragment.lastIndexOf("</dependencies>");
+    if (close < 0) {
+      throw new IllegalArgumentException("Expected a Maven dependencies block for the Groovy fixture dependency");
+    }
     return fragment.substring(0, close) + dependency + fragment.substring(close);
   }
 
   /** Derives scope/BOM negative variants structurally from the actual Maven example. */
   static String transformMaven(String fragment, boolean badScope) throws Exception {
-    var document = LoggingGuide.parseXml("<root>" + fragment + "</root>");
+    var document = LoggingGuide.parseXmlFragment(fragment);
     var nodes = document.getElementsByTagName("dependency");
     Element bom = null;
     String bomVersion = "";
@@ -199,16 +202,29 @@ public final class DocExamples {
     return result;
   }
 
-  private record Result(int exit, String output, Path log) { }
+  record Result(int exit, String output, Path log) { }
 
   private static Result execute(Path work, String name, List<String> command) throws Exception {
+    return execute(work, name, command, Duration.ofMinutes(10));
+  }
+
+  static Result execute(Path work, String name, List<String> command, Duration timeout) throws Exception {
     Path log = work.resolve(name + ".txt");
-    Process process = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log.toFile()).start();
-    if (!process.waitFor(Duration.ofMinutes(10).toMillis(), TimeUnit.MILLISECONDS)) {
-      process.destroyForcibly();
-      throw new IllegalStateException("Timed out: " + command + "; see " + log);
+    ProcessBuilder builder = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log.toFile());
+    builder.environment().put("JAVA_HOME", System.getProperty("java.home"));
+    Process process = builder.start();
+    try {
+      if (!process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
+        throw new IllegalStateException("Timed out: " + command + "; see " + log);
+      }
+      return new Result(process.exitValue(), Files.readString(log), log);
+    } finally {
+      if (process.isAlive()) {
+        process.descendants().forEach(ProcessHandle::destroyForcibly);
+        process.destroyForcibly();
+        process.waitFor();
+      }
     }
-    return new Result(process.exitValue(), Files.readString(log), log);
   }
 
   private static void requireSuccess(Result result) {

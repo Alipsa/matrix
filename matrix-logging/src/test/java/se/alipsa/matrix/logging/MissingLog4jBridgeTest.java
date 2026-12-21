@@ -32,11 +32,11 @@ class MissingLog4jBridgeTest {
     String binary = System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java";
     Path javaBinary = Path.of(System.getProperty("java.home"), "bin", binary);
     Path output = java.nio.file.Files.createTempFile("logging-probe-", ".txt");
+    Process child = null;
     try {
-      Process child = new ProcessBuilder(javaBinary.toString(), "-cp", classpath,
+      child = new ProcessBuilder(javaBinary.toString(), "-cp", classpath,
           Log4jRoutingProbe.class.getName()).redirectErrorStream(true).redirectOutput(output.toFile()).start();
       if (!child.waitFor(30, TimeUnit.SECONDS)) {
-        child.destroyForcibly();
         fail("Routing probe timed out");
       }
       String text = java.nio.file.Files.readString(output);
@@ -50,6 +50,10 @@ class MissingLog4jBridgeTest {
         assertTrue(text.contains("Expected Log4j SLF4J bridge context"), text);
       }
     } finally {
+      if (child != null && child.isAlive()) {
+        child.destroyForcibly();
+        child.waitFor();
+      }
       java.nio.file.Files.deleteIfExists(output);
     }
   }
