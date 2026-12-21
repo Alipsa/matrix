@@ -6,8 +6,8 @@ package se.alipsa.matrix.arff
 enum ArffDateMode {
 
   /**
-   * The default: UTC, {@code Locale.ROOT}, and the whole value must match the pattern. Values do not depend on the
-   * machine that reads or writes them.
+   * The default: proleptic Gregorian calendar, UTC, {@code Locale.ROOT}, and whole-value matching. Values do not depend on the
+   * machine that reads or writes them. UTC writes of ISO years 0 and earlier require an unquoted {@code G} era field.
    */
   UTC,
 

@@ -203,11 +203,11 @@ their values on a round trip.
 Limitations:
 
 - sparse rows are read but always written as dense rows (the values are the same; Weka reads both)
-- by default DATE values are parsed and written in UTC with `Locale.ROOT`, requiring the whole value to match; Weka
-  uses the JVM's default time zone and locale and ignores text after the date. The date strings in a file are the
-  same, but the `Date` instants differ by the JVM's UTC offset when Weka runs in a non-UTC zone, and patterns with
-  localized text (`MMM`, `EEE`) must use English names. Set `dateMode` to `ArffDateMode.WEKA` in the read and write
-  options to get Weka's behavior on the same machine
+- by default DATE values use UTC, `Locale.ROOT`, a proleptic Gregorian calendar, and whole-value parsing.
+  Weka uses the JVM's default time zone and locale, the historical Julian/Gregorian cutover, and ignores trailing
+  text. Historical calendar fields and represented instants can therefore differ, in addition to the time-zone
+  offset and localized text (`MMM`, `EEE`). Set `dateMode(ArffDateMode.WEKA)` in both options to match Weka on the
+  same machine. See the historical-date and migration examples below
 - after a DATE format, only one optional numeric attribute weight is accepted; other trailing text is rejected
   (Weka may ignore text after its first format token)
 - quoted `\a`, `\b`, `\f`, `\v` and octal escapes are not decoded exactly like Weka's underlying
@@ -230,6 +230,54 @@ Limitations:
   that name must be read with another option value, and on writing a nested column with that name becomes the nested
   rows' weight rather than an attribute
 - Weka 3.8 attribute weights (`numeric {0.5}`) are parsed and dropped; they are not part of the ARFF specification
+
+### Historical dates and migration
+
+UTC is the default for reading and writing. It uses ISO calendar fields before and after 1582, so `1500-01-01`
+and dates within the historical cutover gap retain their `java.time` fields. The default pattern remains
+`yyyy-MM-dd'T'HH:mm:ss`, with second precision. A round trip preserves only fields represented by its pattern.
+UTC typed DATE output for ISO years 0 and earlier requires an unquoted `G` era field; a literal `'G'` does not count.
+An era-less pattern fails before any output instead of silently turning a BCE date into a CE date:
+
+```groovy
+import se.alipsa.matrix.arff.*
+import se.alipsa.matrix.core.Matrix
+import java.time.LocalDate
+import java.time.ZoneOffset
+
+Matrix ancient = Matrix.builder('ancient').data(day: [LocalDate.of(-5, 3, 1)]).types(LocalDate).build()
+String text = MatrixArffWriter.writeString(ancient, new ArffWriteOptions().dateFormat('G yyyy-MM-dd'))
+// DATE text: 'BCE 0006-03-01' (ISO year -5 is BCE year 6)
+Matrix restored = MatrixArffReader.readString(text)
+assert restored[0, 'day'].toInstant() == LocalDate.of(-5, 3, 1).atStartOfDay(ZoneOffset.UTC).toInstant()
+```
+
+Global `dateFormat` defaults to the pattern above; `dateFormatsByColumn([column: pattern])` overrides it per column.
+Forced DATE strings must fully parse using the resolved pattern in both modes. Year-zero and negative-year
+strings fail under era-less patterns; valid BCE strings with `G` remain supported. In both modes,
+`LocalDate`, `LocalDateTime`, and `Instant` must fit into `java.util.Date`, regardless of their format.
+Validation covers nested relations and runs before changing a file or writing to a supplied Writer/stream.
+
+WEKA mode preserves its legacy calendar and JVM defaults; switching to it alone does not reproduce an older
+UTC-mode file's interpretation. Historical files read with the new UTC calendar may represent different instants.
+To preserve instants from an older UTC-mode file, run this conversion in a **separate, single-purpose JVM**,
+with the same DATE patterns used by the source file. Do not change global defaults in a concurrent service:
+
+```groovy
+import se.alipsa.matrix.arff.*
+import se.alipsa.matrix.core.Matrix
+
+TimeZone.setDefault(TimeZone.getTimeZone('UTC'))
+Locale.setDefault(Locale.Category.FORMAT, Locale.ROOT)
+Matrix legacy = MatrixArffReader.read(new File('legacy.arff'),
+    new ArffReadOptions().dateMode(ArffDateMode.WEKA))
+MatrixArffWriter.write(legacy, new File('converted.arff'),
+    new ArffWriteOptions().dateMode(ArffDateMode.UTC).dateFormat("G yyyy-MM-dd'T'HH:mm:ss.SSS"))
+// Read converted.arff with the default UTC mode; the explicit era and milliseconds preserve these fields.
+```
+
+WEKA reads trailing text as before, while writer-side forced DATE strings must always match completely.
+WEKA era-less patterns can still lose BCE eras; choose an era-bearing pattern when retaining BCE dates.
 
 ## Attribute declarations and weights
 
@@ -332,7 +380,7 @@ Useful read options:
   entry; default: `null`
 - `instanceWeightColumn(name)` stores `{w}` instance weights in a `BigDecimal` column (using `1` when absent); default:
   `null`, which parses and discards weights
-- `dateMode(ArffDateMode.UTC)` uses UTC, `Locale.ROOT` and whole-value matching (default);
+- `dateMode(ArffDateMode.UTC)` uses UTC, `Locale.ROOT`, a proleptic Gregorian calendar and whole-value matching (default);
   `dateMode(ArffDateMode.WEKA)` uses the JVM zone and locale and accepts trailing text like Weka
 
 Default read behavior stays lenient:
@@ -386,7 +434,7 @@ Useful write options:
 - `dateFormatsByColumn(patterns)` overrides DATE formats by column; default: empty
 - `instanceWeightColumn(name)` writes a numeric column as `{w}` rather than as an attribute; null weights use ARFF's
   implicit weight `1`; default: `null`
-- `dateMode(ArffDateMode.UTC)` formats in UTC with `Locale.ROOT` (default);
+- `dateMode(ArffDateMode.UTC)` formats in UTC with `Locale.ROOT` and a proleptic Gregorian calendar (default);
   `dateMode(ArffDateMode.WEKA)` uses the JVM zone and locale
 
 By default, nominal inference only applies when the distinct-value count is at or below `nominalThreshold` and, for datasets with 10 or more rows, the distinct-value count is also at or below 10% of the row count.

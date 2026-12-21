@@ -11,6 +11,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.sql.Timestamp
 import java.text.SimpleDateFormat
+import java.time.DateTimeException
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -33,6 +34,7 @@ class MatrixArffWriter {
   private static final String DOT = '.'
   private static final String DOUBLE_DOT = '..'
   private static final String NESTED_INDENT = '  '
+  private static final long COMMON_ERA_START = Instant.parse('0001-01-01T00:00:00Z').toEpochMilli()
 
   /** Write to a File. */
   static void write(Matrix matrix, File file) {
@@ -269,18 +271,41 @@ class MatrixArffWriter {
       if (value == null) {
         continue
       }
-      boolean valid = switch (info.type) {
-        case ArffTypeDecl.NOMINAL -> allowed.contains(value.toString())
-        case ArffTypeDecl.NUMERIC, ArffTypeDecl.REAL, ArffTypeDecl.INTEGER -> validNumericCell(value, info.type)
-        case ArffTypeDecl.DATE -> value instanceof Date || isDateType(value.class) || (value instanceof CharSequence &&
-            ArffDateFormats.parsesCompletely(info.dateFormatter, value.toString()))
-        default -> true
+      boolean valid
+      try {
+        valid = switch (info.type) {
+          case ArffTypeDecl.NOMINAL -> allowed.contains(value.toString())
+          case ArffTypeDecl.NUMERIC, ArffTypeDecl.REAL, ArffTypeDecl.INTEGER -> validNumericCell(value, info.type)
+          case ArffTypeDecl.DATE -> validDateCell(value, info)
+          default -> true
+        }
+      } catch (IllegalArgumentException | ArithmeticException | DateTimeException e) {
+        throw new IllegalArgumentException("Column '$colName' row $row cannot be written as ${info.type}: ${e.message}", e)
       }
       if (!valid) {
         throw new IllegalArgumentException("Column '$colName' row $row cannot be written as ${info.type}: $value; " +
             'use STRING or convert the column first (use null for missing numeric values)')
       }
     }
+  }
+
+  private static boolean validDateCell(Object value, ArffAttributeInfo info) {
+    if (value instanceof CharSequence) {
+      return validDateCell(value, info)
+    }
+    return validDateCell(ArffDateFormats.toDate(value, info.dateMode), info)
+  }
+
+  private static boolean validDateCell(CharSequence value, ArffAttributeInfo info) {
+    ArffDateFormats.parsesCompletely(info.dateFormatter, value.toString())
+  }
+
+  private static boolean validDateCell(Date value, ArffAttributeInfo info) {
+    if (info.dateMode == ArffDateMode.UTC && value.time < COMMON_ERA_START &&
+        !ArffDateFormats.hasEraField(info.dateFormat ?: ArffDateFormats.DEFAULT_PATTERN)) {
+      throw new IllegalArgumentException('UTC DATE output for ISO years 0 and earlier requires an unquoted G era field')
+    }
+    true
   }
 
   private static boolean validNumericCell(Object value, ArffTypeDecl type) {
@@ -678,22 +703,10 @@ class MatrixArffWriter {
 
   private static String formatDate(Object value, ArffAttributeInfo info) {
     SimpleDateFormat sdf = info.dateFormatter ?: ArffDateFormats.create(ArffDateFormats.DEFAULT_PATTERN, info.dateMode)
-    if (value instanceof Date) {
-      return ArffEscapes.quote(sdf.format(value))
+    if (value instanceof CharSequence) {
+      return ArffEscapes.quote(value.toString())
     }
-    if (value instanceof LocalDate) {
-      Date date = Date.from(value.atStartOfDay(ArffDateFormats.zone(info.dateMode)).toInstant())
-      return ArffEscapes.quote(sdf.format(date))
-    }
-    if (value instanceof LocalDateTime) {
-      Date date = Date.from(value.atZone(ArffDateFormats.zone(info.dateMode)).toInstant())
-      return ArffEscapes.quote(sdf.format(date))
-    }
-    if (value instanceof Instant) {
-      Date date = Date.from(value)
-      return ArffEscapes.quote(sdf.format(date))
-    }
-    ArffEscapes.quote(value.toString())
+    ArffEscapes.quote(sdf.format(ArffDateFormats.toDate(value, info.dateMode)))
   }
 
   private static String escapeIdentifier(String name) {
