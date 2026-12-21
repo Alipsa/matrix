@@ -208,8 +208,8 @@ Limitations:
   same, but the `Date` instants differ by the JVM's UTC offset when Weka runs in a non-UTC zone, and patterns with
   localized text (`MMM`, `EEE`) must use English names. Set `dateMode` to `ArffDateMode.WEKA` in the read and write
   options to get Weka's behavior on the same machine
-- trailing text after a DATE format declaration is rejected; Weka accepts the first format token and ignores the rest
-  of that header line
+- after a DATE format, only one optional numeric attribute weight is accepted; other trailing text is rejected
+  (Weka may ignore text after its first format token)
 - quoted `\a`, `\b`, `\f`, `\v` and octal escapes are not decoded exactly like Weka's underlying
   `java.io.StreamTokenizer`; all escapes emitted by Weka's writer are supported
 - an empty comma field (`1,,3`) reads as missing; Weka rejects it as a premature end of line
@@ -230,6 +230,47 @@ Limitations:
   that name must be read with another option value, and on writing a nested column with that name becomes the nested
   rows' weight rather than an attribute
 - Weka 3.8 attribute weights (`numeric {0.5}`) are parsed and dropped; they are not part of the ARFF specification
+
+## Attribute declarations and weights
+
+Type keywords are matched in full: `numeric{0.5}` declares NUMERIC with an ignored weight, while
+`numericx{0.5}` is unknown. Unknown types fail with `strict(true)` or
+`failOnUnknownAttributeType(true)`; the default lenient mode falls back to STRING. Malformed weights
+on a known type and invalid nominal suffixes fail in every mode, with the header's line and source.
+
+NUMERIC, REAL, INTEGER, STRING, DATE, RELATIONAL, and nominal declarations accept one optional
+`{weight}` group, which is parsed and discarded. Its trimmed contents must be accepted by
+`BigDecimal`: zero, negatives, decimals, exponent notation, and values beyond double range such as
+`1e400` are valid. Non-ASCII decimal digits such as `{١٢}` are also retained for compatibility.
+This reader-side attribute-weight rule is separate from the ASCII-only validation of numeric cell
+strings on write. `NaN`, infinities, empty/nonnumeric weights, multiple groups, and junk suffixes are
+errors. Header weights do not become row instance weights or alter their default of 1.
+
+A DATE format is one quoted token or one unquoted token ending at whitespace. Internal braces belong
+to the unquoted format: `date yyyy{MM}` and `date yyyy{MM} {0.5}` both use `yyyy{MM}`. Separate a
+weight from an unquoted format with whitespace. A leading unquoted `{` instead denotes a weight
+with the default date format; quote a format starting with a brace (`date '{yyyy}-MM'`).
+`date {yyyy}-MM` is invalid. The writer always quotes date patterns; use quoted patterns when
+exchanging files with Weka, whose tokenizer handles unquoted braces differently.
+
+```groovy
+import se.alipsa.matrix.arff.ArffReadOptions
+import se.alipsa.matrix.arff.MatrixArffReader
+import se.alipsa.matrix.core.Matrix
+import java.time.Instant
+
+Matrix data = MatrixArffReader.readString("""@relation calendar
+@attribute month date yyyy{MM} {0.5}
+@attribute literal date '{yyyy}-MM'
+@attribute label {yes,no}{١٢}
+@data
+'2020{01}','{2020}-01',yes
+""", new ArffReadOptions().strict(true))
+assert data.type('month') == Date
+assert data[0, 'month'] == Date.from(Instant.parse('2020-01-01T00:00:00Z'))
+assert data[0, 'literal'] == data[0, 'month']
+assert data[0, 'label'] == 'yes'
+```
 
 ## Default Behavior
 
