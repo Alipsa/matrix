@@ -168,6 +168,28 @@ When sparse rows are read, the ARFF specification applies, exactly as in Weka:
 - quoted string and nominal values are supported
 - duplicate or out-of-range attribute indices are rejected with an `IllegalArgumentException`
 
+An omitted RELATIONAL cell takes the first explicitly supplied relation, with independent copies of
+its nested matrices and dates. Mutating a synthesized relation does not change the original or another
+row. Explicit `?` remains missing. This also applies recursively to sparse rows inside relations.
+
+```groovy
+import se.alipsa.matrix.arff.MatrixArffReader
+import se.alipsa.matrix.core.Matrix
+
+Matrix data = MatrixArffReader.readString("""@relation bags
+@attribute bag relational
+  @attribute value integer
+@end bag
+@data
+'5'
+{}
+{}
+""")
+data[1, 'bag'][0, 'value'] = 99
+assert data[0, 'bag'][0, 'value'] == 5
+assert data[2, 'bag'][0, 'value'] == 5
+```
+
 Before version 0.3.0 omitted attributes were read as `null`.
 
 ## Weka Compatibility

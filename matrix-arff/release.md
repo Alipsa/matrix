@@ -2,6 +2,9 @@
 
 ## v0.4.0, (unreleased)
 
+- Fix omitted sparse relational values sharing nested matrices or dates with other rows; modifying one
+  synthesized relation no longer changes another row **(changed)**.
+
 - Built with Groovy 6.0.0. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.
 - Fix headers being ignored under locales with special casing rules, such as Turkish.
 - Validate the full write schema, cells and target encoding before opening a file; invalid options or contents leave

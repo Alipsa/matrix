@@ -1,5 +1,7 @@
 package se.alipsa.matrix.arff
 
+import groovy.transform.PackageScope
+
 import se.alipsa.matrix.core.Matrix
 import se.alipsa.matrix.core.util.Logger
 
@@ -734,10 +736,27 @@ class MatrixArffReader {
       }
       for (List<Object> row : rows) {
         if (OMITTED.is(row[col])) {
-          row[col] = replacement instanceof Matrix ? (replacement as Matrix).clone() : replacement
+          row[col] = replacement instanceof Matrix ? copyRelationalValue(replacement as Matrix) : replacement
         }
       }
     }
+  }
+
+  /** Copies mutable relation contents while retaining Matrix container, schema, and metadata handling. */
+  @PackageScope
+  static Matrix copyRelationalValue(Matrix original) {
+    Matrix copy = original.clone()
+    (0..<original.rowCount()).each { int row ->
+      (0..<original.columnCount()).each { int col ->
+        Object value = original[row, col]
+        if (value instanceof Matrix) {
+          copy[row, col] = copyRelationalValue(value)
+        } else if (value instanceof Date) {
+          copy[row, col] = value.clone()
+        }
+      }
+    }
+    copy
   }
 
   private static List<String> splitSparseEntries(String body, int lineNumber, String rawLine) {
