@@ -60,21 +60,28 @@ Gradle:
 
 ```groovy
 dependencies {
-  runtimeOnly 'ch.qos.logback:logback-classic:1.5.21'
+  implementation platform('org.slf4j:slf4j-bom:2.0.20')
+  runtimeOnly 'ch.qos.logback:logback-classic:1.6.10'
 
   // Route Matrix System.Logger/JPL calls to SLF4J.
-  runtimeOnly 'org.slf4j:slf4j-jdk-platform-logging:2.0.18'
+  runtimeOnly 'org.slf4j:slf4j-jdk-platform-logging'
 
   // Route Log4j API calls from third-party libraries to SLF4J.
   runtimeOnly 'org.apache.logging.log4j:log4j-to-slf4j:2.26.1'
 
   // Optional: route JUL calls to SLF4J. Requires installing SLF4JBridgeHandler
   // at application startup.
-  runtimeOnly 'org.slf4j:jul-to-slf4j:2.0.18'
+  implementation 'org.slf4j:jul-to-slf4j'
 }
 ```
 
-If you add `jul-to-slf4j`, install it early in application startup:
+These snippets configure applications. A library using SLF4J should depend only
+on `slf4j-api` for logging and leave bridges, providers, and SLF4J BOM selection
+to the consuming application.
+
+The JUL dependency and initialization are optional. If your application uses JUL,
+install the bridge before application logging starts. Direct startup calls need
+compile visibility (`implementation` in Gradle, default compile scope in Maven):
 
 ```groovy
 import org.slf4j.bridge.SLF4JBridgeHandler
@@ -86,17 +93,27 @@ SLF4JBridgeHandler.install()
 Maven:
 
 ```xml
+<dependencyManagement>
+  <dependencies>
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>slf4j-bom</artifactId>
+      <version>2.0.20</version>
+      <type>pom</type>
+      <scope>import</scope>
+    </dependency>
+  </dependencies>
+</dependencyManagement>
 <dependencies>
   <dependency>
     <groupId>ch.qos.logback</groupId>
     <artifactId>logback-classic</artifactId>
-    <version>1.5.21</version>
+    <version>1.6.10</version>
     <scope>runtime</scope>
   </dependency>
   <dependency>
     <groupId>org.slf4j</groupId>
     <artifactId>slf4j-jdk-platform-logging</artifactId>
-    <version>2.0.18</version>
     <scope>runtime</scope>
   </dependency>
   <dependency>
@@ -109,11 +126,32 @@ Maven:
   <dependency>
     <groupId>org.slf4j</groupId>
     <artifactId>jul-to-slf4j</artifactId>
-    <version>2.0.18</version>
-    <scope>runtime</scope>
   </dependency>
 </dependencies>
 ```
+
+For Logback, optionally place this complete `logback.xml` on the application
+runtime classpath (for example in `src/main/resources`):
+
+```xml
+<configuration>
+  <contextListener class="ch.qos.logback.classic.jul.LevelChangePropagator">
+    <resetJUL>true</resetJUL>
+  </contextListener>
+  <appender name="STDERR" class="ch.qos.logback.core.ConsoleAppender">
+    <target>System.err</target>
+    <encoder><pattern>%level %logger - %msg%n</pattern></encoder>
+  </appender>
+  <root level="INFO"><appender-ref ref="STDERR"/></root>
+</configuration>
+```
+
+`LevelChangePropagator` keeps JUL levels aligned with Logback and reduces the
+[overhead of disabled JUL statements](https://www.slf4j.org/legacy.html#jul-to-slf4j).
+When upgrading old Logback configurations, legacy Janino `<if condition="...">`
+expressions fail starting with [Logback 1.5.37](https://logback.qos.ch/news.html),
+including all 1.6.x releases. Migrate to
+[`<condition>` processing](https://logback.qos.ch/manual/configuration-conditional.html).
 
 Do not add `slf4j-jdk14` or `log4j-slf4j2-impl` in this setup.
 
@@ -199,7 +237,7 @@ Gradle:
 ```groovy
 dependencies {
   // Route SLF4J calls from third-party libraries to JUL.
-  runtimeOnly 'org.slf4j:slf4j-jdk14:2.0.18'
+  runtimeOnly 'org.slf4j:slf4j-jdk14:2.0.20'
 
   // Route Log4j API calls from third-party libraries to JUL.
   runtimeOnly 'org.apache.logging.log4j:log4j-to-jul:2.26.1'
@@ -213,7 +251,7 @@ Maven:
   <dependency>
     <groupId>org.slf4j</groupId>
     <artifactId>slf4j-jdk14</artifactId>
-    <version>2.0.18</version>
+    <version>2.0.20</version>
     <scope>runtime</scope>
   </dependency>
   <dependency>

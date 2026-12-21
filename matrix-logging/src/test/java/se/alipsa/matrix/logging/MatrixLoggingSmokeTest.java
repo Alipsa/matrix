@@ -49,7 +49,10 @@ class MatrixLoggingSmokeTest {
   }
 
   @Test
-  void log4jApiRoutesToSlf4jSimple() {
+  void log4jApiRoutesToSlf4jSimple() throws Exception {
+    Log4jRouting.assertBridge();
+    Object factory = Class.forName("org.slf4j.LoggerFactory").getMethod("getILoggerFactory").invoke(null);
+    assertEquals("org.slf4j.simple.SimpleLoggerFactory", factory.getClass().getName());
     String marker = "matrix-logging-log4j-api-" + System.nanoTime();
     LogManager.getLogger(MatrixLoggingSmokeTest.class).error(marker);
 

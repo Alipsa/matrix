@@ -1,0 +1,49 @@
+plugins {
+  id 'groovy'
+  id 'java-gradle-plugin'
+  id 'codenarc'
+  alias(libs.plugins.spotless)
+}
+java {
+  toolchain { languageVersion = JavaLanguageVersion.of(21) }
+}
+dependencies {
+  implementation localGroovy()
+  testImplementation gradleTestKit()
+  testImplementation platform(libs.junit.bom)
+  testImplementation libs.junit.jupiter.api
+  testRuntimeOnly libs.junit.jupiter.engine
+  testRuntimeOnly libs.junit.platform.launcher
+}
+gradlePlugin {
+  plugins {
+    loggingDocs {
+      id = 'logging-docs'
+      implementationClass = 'se.alipsa.gradle.logging.LoggingDocsPlugin'
+    }
+  }
+}
+tasks.withType(JavaCompile).configureEach {
+  options.compilerArgs.addAll(['-Xlint:all', '-Werror'])
+}
+codenarc {
+  toolVersion = libs.versions.v.codenarc.get()
+  configFile = file('codenarc.groovy')
+}
+spotless {
+  groovy {
+    target 'src/**/*.groovy'
+    trimTrailingWhitespace()
+    endWithNewline()
+  }
+  java {
+    target 'src/**/*.java'
+    trimTrailingWhitespace()
+    endWithNewline()
+  }
+}
+test { useJUnitPlatform() }
+tasks.register('testLoggingDocumentation') {
+  group = 'verification'
+  dependsOn tasks.named('test')
+}
