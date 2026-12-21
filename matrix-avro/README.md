@@ -427,6 +427,131 @@ assert output.type('person') == Map
 
 No new options are required. Existing read and write option defaults remain in effect.
 
+## Schema names, UUIDs, and temporal bounds in 0.4.0
+
+The existing write defaults remain: the root name comes from `schemaName`, then
+`matrix.matrixName`, then `MatrixSchema`; `namespace` defaults to
+`se.alipsa.matrix.avro`. Each schema build reserves the root and explicit record
+fullnames before allocating generated names. Colliding generated names receive
+stable suffixes (`_2`, `_3`, ...); ordinary names remain unchanged. Unnamed
+`record(fields)` declarations and unnamed children of explicit records also have
+generated names. Equal declarations with the same explicit fullname reuse their
+first schema, including unnamed children. Incompatible explicit names, including
+an explicit name equal to the root fullname, fail before output is opened.
+
+This example previously produced an unreadable file because the root and the
+inferred child shared a fullname. It now round-trips safely:
+
+```groovy
+import se.alipsa.matrix.avro.*
+import se.alipsa.matrix.core.Matrix
+
+Matrix people = Matrix.builder('person_record')
+    .columns(person: [[name: 'Alice']]).types(Map).build()
+byte[] bytes = MatrixAvroWriter.writeBytes(people)
+assert MatrixAvroReader.read(bytes)[0, 'person'] == [name: 'Alice']
+assert MatrixAvroReader.schema(bytes).getField('person').schema().types[1].name == 'person_record_2'
+
+// Pin a distinct explicit name when downstream schemas require predictable names.
+AvroWriteOptions options = new AvroWriteOptions().columnSchema('person',
+    AvroSchemaDecl.record('PersonDetails', [name: AvroSchemaDecl.type(String)]))
+assert MatrixAvroReader.read(MatrixAvroWriter.writeBytes(people, options))[0, 'person'].name == 'Alice'
+```
+
+Downstream fixed reader schemas or registries must account for names that change
+on collision. Rename conflicting explicit declarations or use unnamed records
+when automatic naming is desired. Record names compare by their full namespace.
+No new options are required.
+
+Avro UUID strings remain Java strings with their stored spelling on read,
+including uppercase values. Avro `fixed(16)` UUID values now decode to canonical
+lowercase strings. This creates a complete fixed UUID input file and imports it:
+
+```groovy
+import org.apache.avro.Conversions
+import org.apache.avro.LogicalTypes
+import org.apache.avro.Schema
+import org.apache.avro.file.DataFileWriter
+import org.apache.avro.generic.GenericData
+import org.apache.avro.generic.GenericDatumWriter
+import se.alipsa.matrix.avro.MatrixAvroReader
+
+UUID id = UUID.fromString('00112233-4455-6677-8899-aabbccddeeff')
+Schema fixed = LogicalTypes.uuid().addToSchema(Schema.createFixed('Id', null, null, 16))
+Schema root = Schema.createRecord('Identifiers', null, null, false)
+root.setFields([new Schema.Field('id', fixed)])
+def record = new GenericData.Record(root)
+record.put('id', new Conversions.UUIDConversion().toFixed(id, fixed, fixed.logicalType))
+def output = new ByteArrayOutputStream()
+try (def writer = new DataFileWriter(new GenericDatumWriter(root))) {
+  writer.create(root, output)
+  writer.append(record)
+}
+def imported = MatrixAvroReader.read(output.toByteArray())
+assert imported[0, 'id'] == id.toString()
+assert imported.type('id') == String
+```
+
+Exporting that imported Matrix uses its converted String type; it does not
+preserve the original fixed schema. Use `AvroSchemaDecl.type(UUID)` to explicitly
+write a UUID string schema. Such writes accept UUID objects and complete
+36-character `8-4-4-4-12` hexadecimal strings in either case, preserving valid
+string spelling. Shortened forms such as `1-1-1-1-1`, braces, whitespace, and
+non-hexadecimal characters are rejected with `AvroSchemaException`, including
+column and zero-based row context. Historical string reads are unchanged.
+
+Avro dates store signed 32-bit epoch days (`Integer.MIN_VALUE` through
+`Integer.MAX_VALUE`). Local timestamp writes store signed 64-bit epoch
+microseconds, interpreted at UTC with submicrosecond digits truncated. The
+writer exposes no local-timestamp-millis declaration; millis conversion remains
+internal. Out-of-range values fail with `AvroSchemaException` whose cause is the
+arithmetic overflow. Existing instant/timestamp-millis and time-millis mappings
+retain their documented precision.
+
+```groovy
+import se.alipsa.matrix.avro.*
+import se.alipsa.matrix.avro.exceptions.AvroSchemaException
+import se.alipsa.matrix.core.Matrix
+import java.time.LocalDate
+import java.time.LocalDateTime
+
+Matrix dates = Matrix.builder('Dates')
+    .columns(date: [LocalDate.ofEpochDay(Integer.MAX_VALUE)])
+    .types(LocalDate).build()
+assert MatrixAvroReader.read(MatrixAvroWriter.writeBytes(dates))[0, 'date'] == dates[0, 'date']
+
+// Use null for an unbounded sentinel when that suits the application's semantics.
+LocalDate sentinel = LocalDate.MAX
+Matrix optional = Matrix.builder('Dates')
+    .columns(date: [sentinel == LocalDate.MAX ? null : sentinel]).types(LocalDate).build()
+assert MatrixAvroReader.read(MatrixAvroWriter.writeBytes(optional))[0, 'date'] == null
+
+Matrix tooFar = Matrix.builder('Dates')
+    .columns(when: [LocalDateTime.of(300000, 1, 1, 0, 0)])
+    .types(LocalDateTime).build()
+try {
+  MatrixAvroWriter.writeBytes(tooFar)
+  assert false: 'Expected microsecond overflow'
+} catch (AvroSchemaException failure) {
+  assert failure.columnName == 'when'
+  assert failure.rowNumber == 0
+  assert failure.cause instanceof ArithmeticException
+}
+```
+
+Year 300000 fits millisecond storage but not the public writer's microsecond
+storage. `LocalDate.MIN` and `LocalDate.MAX` similarly exceed Avro's date range.
+Validate application values before exporting when partial output is unacceptable:
+UUID and temporal value checks occur after container creation, so a failed write
+can leave a truncated file or a stream containing a header or partial rows.
+Schema-name conflicts are checked before output begins.
+
+OutputStream writes forward bulk arrays, flush output, and leave the caller's
+stream open on success and failure. File/Path writes close streams they open,
+even if Avro's final flush fails. When writing and cleanup both fail, the original
+failure is primary and cleanup failures are suppressed. These changes do not
+provide atomic file replacement or a throughput guarantee.
+
 ## License
 
 Same license as the parent Matrix project (MIT). See the repository [LICENSE file](../LICENSE).

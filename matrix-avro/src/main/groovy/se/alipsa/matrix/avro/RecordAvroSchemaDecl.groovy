@@ -31,17 +31,7 @@ class RecordAvroSchemaDecl extends AvroSchemaDecl {
   @Override
   @PackageScope
   Schema toAvroSchema(String defaultName, String namespace) {
-    String effectiveRecordName = recordName ?: "${defaultName}_record"
-    AvroSchemaUtil.validateAvroFieldName(effectiveRecordName, defaultName)
-    Schema recordSchema = Schema.createRecord(effectiveRecordName, null, namespace, false)
-    List<Schema.Field> recordFields = []
-    fields.each { String fieldName, AvroSchemaDecl fieldDecl ->
-      AvroSchemaUtil.validateAvroFieldName(fieldName, "${defaultName}.${fieldName}")
-      Schema valueSchema = fieldDecl.toAvroSchema("${defaultName}_${fieldName}", namespace)
-      recordFields << new Schema.Field(fieldName, AvroSchemaUtil.nullableSchema(valueSchema), null as String, (Object) null)
-    }
-    recordSchema.setFields(recordFields)
-    recordSchema
+    AvroSchemaContext.standalone(this, defaultName, namespace)
   }
 
 }

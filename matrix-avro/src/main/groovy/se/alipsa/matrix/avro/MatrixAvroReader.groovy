@@ -1,5 +1,6 @@
 package se.alipsa.matrix.avro
 
+import org.apache.avro.Conversions
 import org.apache.avro.LogicalType
 import org.apache.avro.LogicalTypes
 import org.apache.avro.Schema
@@ -606,6 +607,9 @@ class MatrixAvroReader {
   private static Object convertLogicalValue(LogicalType lt, Schema schema, Object v) {
     if (LogicalTypes.Decimal.isInstance(lt)) {
       return toDecimalValue((LogicalTypes.Decimal) lt, schema, v)
+    }
+    if (lt.name == 'uuid' && v instanceof GenericFixed) {
+      return new Conversions.UUIDConversion().fromFixed(v, schema, lt).toString()
     }
     LOGICAL_CONVERSIONS.get(lt.name)?.converter?.call(v)
   }

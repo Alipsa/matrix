@@ -230,3 +230,21 @@ The SPI maps are useful when you want format-agnostic entry points, but the type
 
 - use the [Avro cookbook](../cookbook/matrix-avro.md) for focused recipes
 - use the [module README](../../matrix-avro/README.md) as the complete API reference
+
+## Collision-safe schemas and validated values
+
+Version 0.4.0 disambiguates generated record names and reuses equal explicitly
+named declarations, including their unnamed children. Conflicting explicit
+fullnames fail before output is opened. Fixed UUIDs read as canonical strings;
+existing string UUID reads retain their spelling. Declared UUID writes require
+full 8-4-4-4-12 hexadecimal strings or UUID objects. Date and local timestamp
+writes reject overflow with column and zero-based row context. Local timestamp
+writes remain micros only, truncating submicrosecond digits.
+
+Value errors can leave partial output, while schema-name conflicts are checked
+before output begins. Caller-owned streams stay open; writer-owned files close
+even after flush failure. Cleanup failures are suppressed on the original error.
+
+See the [complete examples and migration guidance](../../matrix-avro/README.md#schema-names-uuids-and-temporal-bounds-in-040)
+for collision-safe explicit names, fixed UUID fixtures, storage bounds, sentinel
+handling, defaults, and successful and rejected exports.

@@ -1,0 +1,46 @@
+plugins { id 'java' }
+repositories {
+  maven {
+    url = uri(providers.systemProperty('matrix.avro.consumer.repo').get())
+    if (project.hasProperty('pomOnly')) {
+      metadataSources { mavenPom(); ignoreGradleMetadataRedirection() }
+    }
+    content { includeGroup 'se.alipsa.matrix' }
+  }
+  mavenCentral()
+}
+dependencies { implementation 'se.alipsa.matrix:matrix-avro:0.4.0-SNAPSHOT' }
+def expected = [
+    'org.apache.avro:avro': '1.12.2',
+    'com.fasterxml.jackson.core:jackson-core': '2.23.1',
+    'com.fasterxml.jackson.core:jackson-databind': '2.23.1',
+    'org.apache.commons:commons-compress': '1.28.0',
+    'commons-io:commons-io': '2.22.0',
+    'org.apache.commons:commons-lang3': '3.22.0',
+    'commons-codec:commons-codec': '1.23.0',
+    'org.slf4j:slf4j-api': '2.0.20'
+]
+tasks.register('verifyVersions') {
+  doLast {
+    def selected = configurations.runtimeClasspath.resolvedConfiguration.resolvedArtifacts.collectEntries {
+      [(it.moduleVersion.id.group + ':' + it.name): it.moduleVersion.id.version]
+    }
+
+    expected.each { key, version ->
+      assert selected[key] == version : "$key resolved ${selected[key]}, expected $version"
+      println "$key:${selected[key]}"
+    }
+    assert !selected.keySet().any { it.contains('slf4j-simple') || it.contains('logback-classic') }
+  }
+}
+
+tasks.register('verifyMavenVersions') {
+  doLast {
+    String tree = file(providers.gradleProperty('mavenTree').get()).text
+    expected.each { key, version ->
+      assert tree.contains("$key:jar:$version:") : "Missing $key:$version in Maven runtime tree"
+    }
+    assert !tree.contains('slf4j-simple') && !tree.contains('logback-classic')
+    println tree
+  }
+}

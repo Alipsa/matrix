@@ -1,8 +1,13 @@
 # Matrix-avro release history
 
 ## v0.4.0 (unreleased)
+- Generate collision-safe Avro record names, including unnamed records inside explicit declarations. Reuse equal explicitly named declarations and reject conflicting explicit names before opening output. Generated names change only when needed to prevent collisions; downstream fixed schemas and registries may need matching names.
+- Read 16-byte fixed UUIDs as canonical UUID strings. Existing string UUID reads retain their spelling. UUID writes now require the full 8-4-4-4-12 hexadecimal form (either case) and reject malformed strings with column and zero-based row context.
+- Reject dates and local timestamps outside their Avro storage ranges with `AvroSchemaException`, retaining the arithmetic cause, column, and zero-based row. Local timestamp writes remain microsecond precision, with submicrosecond digits truncated. UUID/value validation runs during writing, so a failed write may leave a truncated file or partial stream.
+- Forward OutputStream exports in bulk while leaving caller-owned streams open. Preserve the primary write failure and suppress cleanup failures. Always release writer-owned file streams, including when container creation or Avro's final flush fails.
+- Align published runtime dependencies for Maven and Gradle consumers: Jackson 2 BOM/core/databind 2.22.1 -> 2.23.1, Commons IO 2.20.0 -> 2.22.0, Commons Lang 3.18.0 -> 3.22.0, Commons Codec 1.19.0 -> 1.23.0, and SLF4J API 2.0.18 -> 2.0.20. Retain Avro 1.12.2 and Commons Compress 1.28.0; no logging provider is added.
 - Make scalar class-map typing explicit for Groovy 6.0.1 static checking.
-- Built with Groovy 6.0.0. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.
+- Built with Groovy 6.0.1. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.
 - Preserve interpolated and other non-String map keys through normalized lookup in record validation and writing. Reject null keys and normalized-key collisions in records and maps with column, row, and nested path diagnostics.
 - Read columns with schema-derived converted Java types instead of always Object, including empty/all-null columns. This changes `matrix.type(column)` and type comparisons. Read-then-write FLOAT and small-valued LONG schemas now remain FLOAT and LONG instead of DOUBLE and INT; downstream consumers with fixed reader schemas should account for the change. Original enum/fixed schemas are not preserved by converted Java types.
 - Write declared Byte/Short (and primitive byte/short) columns as INT, including nested values. Reads widen these values to Integer.

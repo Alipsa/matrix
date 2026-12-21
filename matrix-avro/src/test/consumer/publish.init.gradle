@@ -1,0 +1,8 @@
+gradle.projectsEvaluated {
+  def avro = rootProject.findProject(':matrix-avro')
+  if (avro == null) return
+  avro.publishing.repositories.maven {
+    name = 'ConsumerCheck'
+    url = uri(System.getProperty('matrix.avro.consumer.repo'))
+  }
+}
