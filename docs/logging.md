@@ -75,6 +75,16 @@ dependencies {
 }
 ```
 
+The Gradle examples use `implementation`, available with the `java`, `groovy`,
+and `application` plugins. A library may use `api` for the JUL bridge and SLF4J
+BOM to expose them to consumers, but `api` requires the `java-library` plugin:
+
+```groovy
+plugins {
+  id 'java-library'
+}
+```
+
 The JUL dependency and initialization are optional. If your application uses JUL,
 install the bridge before application logging starts. Direct startup calls need
 compile visibility (`implementation` in Gradle, default compile scope in Maven):

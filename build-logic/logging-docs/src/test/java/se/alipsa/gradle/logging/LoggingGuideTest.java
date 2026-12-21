@@ -121,6 +121,63 @@ class LoggingGuideTest {
   }
 
   @Test
+  void validatesEveryCoordinateInVarargDeclarations() throws Exception {
+    String guide = fixture();
+    String original = LoggingGuide.extract(guide).get("JUL").gradle();
+    for (String declaration : new String[] {
+        "runtimeOnly 'org.slf4j:slf4j-jdk14:2.0.20',\n    'org.apache.logging.log4j:log4j-to-jul:2.26.1'",
+        "runtimeOnly('org.example:unrelated:1', 'org.slf4j:slf4j-jdk14:2.0.20',\n"
+            + "    /* third argument */ \"org.apache.logging.log4j:log4j-to-jul:2.26.1\")",
+        "runtimeOnly(\n    'org.slf4j:slf4j-jdk14:2.0.20', // next coordinate\n"
+            + "    'org.apache.logging.log4j:log4j-to-jul:2.26.1'\n  )"}) {
+      String variant = guide.replace(original, "dependencies {\n  " + declaration + "\n}");
+      LoggingGuide.validateSetups("guide.md", variant, versions);
+      var error = assertThrows(IllegalArgumentException.class,
+          () -> LoggingGuide.validateSetups("guide.md",
+              variant.replace("log4j-to-jul:2.26.1", "log4j-to-jul:2.25.0"), versions));
+      assertTrue(error.getMessage().contains("log4j-to-jul expected 2.26.1; found 2.25.0"), error.getMessage());
+    }
+  }
+
+  @Test
+  void rejectsStaleOptionalVarargsAndIgnoresCommentedArguments() throws Exception {
+    String guide = fixture();
+    String original = "runtimeOnly 'org.slf4j:slf4j-jdk14:2.0.20'";
+    for (String arguments : new String[] {",\n    'ch.qos.logback:logback-core:0.1'",
+        ", 'org.example:unrelated:1',\n    \"ch.qos.logback:logback-core:0.1\""}) {
+      var error = assertThrows(IllegalArgumentException.class,
+          () -> LoggingGuide.validateSetups("guide.md", guide.replace(original, original + arguments), versions));
+      assertTrue(error.getMessage().contains("logback-core expected 1.6.10; found 0.1"), error.getMessage());
+    }
+    LoggingGuide.validateSetups("guide.md", guide.replace(original, original
+        + ", /* 'ch.qos.logback:logback-core:0.1', */\n    'org.example:unrelated:1'"), versions);
+  }
+
+  @Test
+  void sharesScopeAndPlatformMetadataCorrectlyAcrossVarargs() throws Exception {
+    String guide = fixture();
+    String bridge = "implementation 'org.slf4j:jul-to-slf4j'";
+    String bom = "implementation platform('org.slf4j:slf4j-bom:2.0.20')";
+    for (String declaration : new String[] {
+        "implementation('org.example:unrelated:1',\n    'org.slf4j:jul-to-slf4j')",
+        "implementation(platform('org.slf4j:slf4j-bom:2.0.20'),\n    'org.slf4j:jul-to-slf4j')",
+        "implementation enforcedPlatform('org.slf4j:slf4j-bom:2.0.20'),\n    'org.slf4j:jul-to-slf4j'"}) {
+      String variant = guide.replace(bridge, declaration);
+      if (declaration.contains("slf4j-bom")) {
+        variant = variant.replace(bom, "");
+      }
+      LoggingGuide.validateSetups("guide.md", variant, versions);
+      String snippet = LoggingGuide.extract(variant).get("SLF4J or Logback").gradle();
+      String negative = LoggingGuide.withGradleScope(snippet, "org.slf4j:jul-to-slf4j", "runtimeOnly");
+      assertEquals(snippet.replace(declaration, "runtimeOnly" + declaration.substring("implementation".length())), negative);
+      String broken = variant.replace(snippet, negative);
+      var error = assertThrows(IllegalArgumentException.class,
+          () -> LoggingGuide.validateSetups("guide.md", broken, versions));
+      assertTrue(error.getMessage().contains("compile-visible scope"), error.getMessage());
+    }
+  }
+
+  @Test
   void derivesGradleScopeRegressionsFromTheSameDeclarationsAsTheChecker() throws Exception {
     String guide = fixture();
     String original = "implementation 'org.slf4j:jul-to-slf4j'";

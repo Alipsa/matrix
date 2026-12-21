@@ -21,9 +21,10 @@ import java.util.regex.Pattern;
 /** Shared, local-only extraction and validation of the guide's documented setups. */
 public final class LoggingGuide {
   private static final Pattern FENCE = Pattern.compile("(?ms)^```(\\w+)\\R(.*?)^```[ \\t]*$");
-  private static final Pattern COORDINATE = Pattern.compile(
-      "\\b(\\w+)\\s*(?:\\(\\s*)?(?:(platform|enforcedPlatform)\\s*\\(\\s*)?"
-          + "['\"]((?:org\\.slf4j|org\\.apache\\.logging\\.log4j|ch\\.qos\\.logback):[\\w.-]+)(?::([^'\"]+))?['\"]");
+  private static final String GRADLE_ARGUMENT = "(?:(platform|enforcedPlatform)\\s*\\(\\s*)?"
+      + "['\"]([\\w.-]+:[\\w.-]+)(?::([^'\"\\r\\n]+))?['\"]";
+  private static final Pattern COORDINATE = Pattern.compile("\\b(\\w+)\\s*(?:\\(\\s*)?" + GRADLE_ARGUMENT);
+  private static final Pattern NEXT_COORDINATE = Pattern.compile("\\s*,\\s*" + GRADLE_ARGUMENT);
   private static final Map<String, List<String>> REQUIRED = requiredDependencies();
 
   private static Map<String, List<String>> requiredDependencies() {
@@ -210,13 +211,43 @@ public final class LoggingGuide {
 
   private static List<GradleDeclaration> gradleDeclarations(String text) {
     List<GradleDeclaration> result = new ArrayList<>();
-    Matcher matcher = COORDINATE.matcher(withoutGradleComments(text));
+    String code = withoutGradleComments(text);
+    Matcher matcher = COORDINATE.matcher(code);
+    Matcher next = NEXT_COORDINATE.matcher(code);
     while (matcher.find()) {
-      Dependency dependency = new Dependency(matcher.group(3), matcher.group(4),
-          matcher.group(2) != null, matcher.group(1));
-      result.add(new GradleDeclaration(dependency, matcher.start(1), matcher.end(1)));
+      String scope = matcher.group(1);
+      int scopeStart = matcher.start(1);
+      int scopeEnd = matcher.end(1);
+      Dependency dependency = gradleArgument(matcher, 2, scope);
+      result.add(new GradleDeclaration(dependency, scopeStart, scopeEnd));
+      int end = gradleArgumentEnd(code, matcher.end(), dependency.bom());
+      next.region(end, code.length());
+      while (next.lookingAt()) {
+        dependency = gradleArgument(next, 1, scope);
+        result.add(new GradleDeclaration(dependency, scopeStart, scopeEnd));
+        end = gradleArgumentEnd(code, next.end(), dependency.bom());
+        next.region(end, code.length());
+      }
+      matcher.region(end, code.length());
     }
     return result;
+  }
+
+  private static Dependency gradleArgument(Matcher matcher, int firstGroup, String scope) {
+    return new Dependency(matcher.group(firstGroup + 1), matcher.group(firstGroup + 2),
+        matcher.group(firstGroup) != null, scope);
+  }
+
+  private static int gradleArgumentEnd(String code, int end, boolean platform) {
+    if (platform) {
+      while (end < code.length() && Character.isWhitespace(code.charAt(end))) {
+        end++;
+      }
+      if (end < code.length() && code.charAt(end) == ')') {
+        end++;
+      }
+    }
+    return end;
   }
 
   private static List<Dependency> gradleCoordinates(String text) {
