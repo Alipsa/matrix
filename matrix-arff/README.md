@@ -284,7 +284,8 @@ WEKA era-less patterns can still lose BCE eras; choose an era-bearing pattern wh
 Type keywords are matched in full: `numeric{0.5}` declares NUMERIC with an ignored weight, while
 `numericx{0.5}` is unknown. Unknown types fail with `strict(true)` or
 `failOnUnknownAttributeType(true)`; the default lenient mode falls back to STRING. Malformed weights
-on a known type and invalid nominal suffixes fail in every mode, with the header's line and source.
+on a known type, unexpected text after a known type keyword (for example `numeric junk`), and invalid
+nominal suffixes fail in every mode, with the header's line and source.
 
 NUMERIC, REAL, INTEGER, STRING, DATE, RELATIONAL, and nominal declarations accept one optional
 `{weight}` group, which is parsed and discarded. Its trimmed contents must be accepted by

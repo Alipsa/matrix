@@ -76,6 +76,19 @@ class ArffHeaderParsingTest {
   }
 
   @Test
+  void unexpectedTextAfterKnownTypesHasDeclarationDiagnosticsInEveryMode() {
+    ['numeric junk', "string 'x'", 'real junk', 'integer junk', 'relational junk'].each { String type ->
+      [false, true].each { boolean strict ->
+        def error = assertThrows(IllegalArgumentException) {
+          MatrixArffReader.readString(document(type), new ArffReadOptions().strict(strict))
+        }
+        assertTrue(error.message.contains('Invalid @ATTRIBUTE declaration (unexpected text after type)'), error.message)
+        assertTrue(error.message.contains("line 2: @attribute a $type"), error.message)
+      }
+    }
+  }
+
+  @Test
   void nestedHeadersApplyTheSameTypeAndWeightRules() {
     ['UNKNOWN {yes,no}', 'NUMERIC {yes,no}', 'RELATIONAL {no}'].each { String type ->
       String text = "@relation r\n@attribute bag relational\n  @attribute a $type\n@end bag\n@data\n'yes'"

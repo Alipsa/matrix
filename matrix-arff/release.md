@@ -8,18 +8,15 @@
   **(changed)**. Era-bearing BCE round trips remain supported.
 - Validate LocalDate/LocalDateTime/Instant conversion range before writing in both modes, preventing partial output
   for values outside java.util.Date's range **(changed)**.
-
-- Parse nominal declarations and trailing attribute weights separately. Malformed known-type weights and nominal
-  suffixes are errors in every mode; unknown type prefixes containing braces no longer bypass strict validation
-  **(changed)**. All supported types retain ignored BigDecimal attribute weights, including negative, non-ASCII,
+- Parse nominal declarations and trailing attribute weights separately. Malformed known-type weights, unexpected
+  text after known type keywords, and nominal suffixes are errors in every mode; unknown type prefixes containing
+  braces no longer bypass strict validation **(changed)**. All supported types retain ignored BigDecimal attribute weights, including negative, non-ASCII,
   and out-of-double-range values.
 - Read braces within unquoted DATE format tokens as part of the format instead of nominal declarations **(changed)**.
   Separate a following weight with whitespace; quote formats beginning with `{`. Malformed unquoted leading-brace
   DATE declarations now fail with a contextual header error **(changed)**.
-
 - Fix omitted sparse relational values sharing nested matrices or dates with other rows; modifying one
   synthesized relation no longer changes another row **(changed)**.
-
 - Built with Groovy 6.0.1. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.
 - Fix headers being ignored under locales with special casing rules, such as Turkish.
 - Validate the full write schema, cells and target encoding before opening a file; invalid options or contents leave

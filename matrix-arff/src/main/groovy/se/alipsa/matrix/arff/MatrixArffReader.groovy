@@ -521,7 +521,8 @@ class MatrixArffReader {
 
     int whitespace = ArffScanner.indexOfWhitespaceOutsideQuotes(typeSpec)
     int brace = ArffScanner.indexOfOutsideQuotes(typeSpec, OPEN_BRACE_CHAR, 0)
-    int end = [whitespace, brace].findAll { int index -> index >= 0 }.min() ?: typeSpec.length()
+    Integer first = [whitespace, brace].findAll { int index -> index >= 0 }.min()
+    int end = first == null ? typeSpec.length() : first
     String keyword = typeSpec.substring(0, end).toUpperCase(Locale.ROOT)
     String suffix = typeSpec.substring(end).trim()
     ArffType type = switch (keyword) {
@@ -540,6 +541,9 @@ class MatrixArffReader {
     }
     if (type == ArffType.DATE) {
       return new ArffAttribute(name, type, Date, null, parseDateFormat(suffix, lineNumber, rawLine))
+    }
+    if (!suffix.isEmpty() && !suffix.startsWith(OPEN_BRACE)) {
+      throw parseError('Invalid @ATTRIBUTE declaration (unexpected text after type)', lineNumber, rawLine)
     }
     validateAttributeWeight(suffix, lineNumber, rawLine)
     Class javaType = switch (type) {

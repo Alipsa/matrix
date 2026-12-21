@@ -119,6 +119,19 @@ class ArffHistoricalDateTest {
   }
 
   @Test
+  void unsupportedDateCellsRetainTheirValueAndConversionAdvice() {
+    Matrix matrix = Matrix.builder('mixed').data(d: [new Date(0L), 5]).types(Object).build()
+    ArffDateMode.values().each { ArffDateMode mode ->
+      def error = assertThrows(IllegalArgumentException) {
+        MatrixArffWriter.writeString(matrix, new ArffWriteOptions().dateMode(mode)
+            .attributeTypesByColumn([d: ArffTypeDecl.DATE]))
+      }
+      assertTrue(error.message.contains("Column 'd' row 1 cannot be written as DATE: 5;"), error.message)
+      assertTrue(error.message.contains('use STRING or convert the column first'), error.message)
+    }
+  }
+
+  @Test
   void allTemporalConversionsAreValidatedBeforeWritingRegardlessOfModeOrEra() {
     [LocalDate.MIN, LocalDate.MAX, LocalDateTime.MIN, LocalDateTime.MAX, Instant.MIN, Instant.MAX].each { value ->
       ArffDateMode.values().each { ArffDateMode mode ->

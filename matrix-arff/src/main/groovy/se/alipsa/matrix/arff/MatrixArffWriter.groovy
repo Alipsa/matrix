@@ -293,7 +293,10 @@ class MatrixArffWriter {
     if (value instanceof CharSequence) {
       return validDateCell(value, info)
     }
-    return validDateCell(ArffDateFormats.toDate(value, info.dateMode), info)
+    if (!(value instanceof Date) && !isDateType(value.class)) {
+      return false
+    }
+    validDateCell(ArffDateFormats.toDate(value, info.dateMode), info)
   }
 
   private static boolean validDateCell(CharSequence value, ArffAttributeInfo info) {
