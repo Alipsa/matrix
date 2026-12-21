@@ -63,7 +63,7 @@ public final class DocExamples {
     write(gradleProject.resolve("settings.gradle"), "rootProject.name = 'logging-guide-fixture'\n");
     write(gradleProject.resolve("src/main/groovy/Startup.groovy"), source);
     write(gradleProject.resolve("src/main/resources/logback.xml"), setup.logback());
-    String build = "plugins { id 'groovy'; id 'java-library'; id 'application' }\nrepositories { mavenCentral() }\n"
+    String build = "plugins { id 'groovy'; id 'application' }\nrepositories { mavenCentral() }\n"
         + "java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }\n"
         + "application { mainClass = 'Startup' }\n"
         + "dependencies { implementation 'org.apache.groovy:groovy:" + versions.get("groovy") + "' }\n"

@@ -85,7 +85,7 @@ class LoggingGuideTest {
   @Test
   void enforcesCompileVisibilityInBothFormats() throws Exception {
     String guide = fixture();
-    for (String configuration : new String[] {"runtimeOnly", "compileOnly", "testImplementation"}) {
+    for (String configuration : new String[] {"runtimeOnly", "compileOnly", "testImplementation", "api"}) {
       for (String declaration : new String[] {"implementation 'org.slf4j:jul-to-slf4j'",
           "implementation platform('org.slf4j:slf4j-bom:2.0.20')"}) {
         String broken = guide.replace(declaration, declaration.replace("implementation", configuration));
@@ -112,7 +112,7 @@ class LoggingGuideTest {
     String guide = fixture().replace("runtimeOnly 'org.slf4j:slf4j-jdk14:2.0.20'",
         "runtimeOnly(\n    'org.slf4j:slf4j-jdk14:2.0.20'\n  )")
         .replace("implementation 'org.slf4j:jul-to-slf4j'",
-            "api /* compile and runtime */ (\n    \"org.slf4j:jul-to-slf4j\"\n  )")
+            "implementation /* compile and runtime */ (\n    \"org.slf4j:jul-to-slf4j\"\n  )")
         .replace("platform(", "enforcedPlatform(\n    ");
     LoggingGuide.validateSetups("guide.md", guide, versions);
     var error = assertThrows(IllegalArgumentException.class,
@@ -182,14 +182,13 @@ class LoggingGuideTest {
     String guide = fixture();
     String original = "implementation 'org.slf4j:jul-to-slf4j'";
     for (String declaration : new String[] {original, "implementation(\"org.slf4j:jul-to-slf4j\")",
-        "api 'org.slf4j:jul-to-slf4j'", "api(\n    'org.slf4j:jul-to-slf4j'\n  )",
+        "implementation(\n    'org.slf4j:jul-to-slf4j'\n  )",
         "implementation /* keep this comment */ (\n    \"org.slf4j:jul-to-slf4j\"\n  )"}) {
       String variant = guide.replace(original, declaration);
       LoggingGuide.validateSetups("guide.md", variant, versions);
       String snippet = LoggingGuide.extract(variant).get("SLF4J or Logback").gradle();
-      String scope = declaration.startsWith("api") ? "api" : "implementation";
       String negative = LoggingGuide.withGradleScope(snippet, "org.slf4j:jul-to-slf4j", "runtimeOnly");
-      assertEquals(snippet.replace(declaration, "runtimeOnly" + declaration.substring(scope.length())), negative);
+      assertEquals(snippet.replace(declaration, "runtimeOnly" + declaration.substring("implementation".length())), negative);
       var error = assertThrows(IllegalArgumentException.class,
           () -> LoggingGuide.validateSetups("guide.md", variant.replace(snippet, negative), versions));
       assertTrue(error.getMessage().contains("compile-visible scope"), error.getMessage());

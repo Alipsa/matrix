@@ -300,10 +300,10 @@ public final class LoggingGuide {
       if (setup.equals("SLF4J or Logback")) {
         if (dependency.coordinate().equals("org.slf4j:jul-to-slf4j")
             || (gradle && dependency.coordinate().equals("org.slf4j:slf4j-bom"))) {
-          boolean compileVisible = gradle ? List.of("implementation", "api").contains(dependency.scope())
+          boolean compileVisible = gradle ? dependency.scope().equals("implementation")
               : dependency.scope().isEmpty() || dependency.scope().equals("compile");
           require(compileVisible, path + ": " + dependency.coordinate()
-              + " expected compile-visible scope (" + (gradle ? "implementation or api" : "default or compile")
+              + " expected compile-visible scope (" + (gradle ? "implementation" : "default or compile")
               + "); found " + dependency.scope());
         }
       }
