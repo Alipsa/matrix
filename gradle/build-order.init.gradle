@@ -1,0 +1,57 @@
+import org.gradle.api.artifacts.ProjectDependency
+
+// Inspect configured declarations without resolving external artifacts or running module tasks.
+gradle.projectsEvaluated {
+  Map<String, List<String>> dependencies = [:]
+  rootProject.subprojects.findAll { module ->
+    module.path != ':matrix-examples' && !module.path.startsWith(':matrix-examples:')
+  }.each { module ->
+    dependencies[module.path] = ['compileClasspath', 'runtimeClasspath'].collectMany { name ->
+      module.configurations.findByName(name)?.allDependencies?.withType(ProjectDependency)?.collect {
+        dependency -> dependency.path
+      } ?: []
+    }.unique().sort()
+  }
+
+  rootProject.tasks.register('printApiBuildOrder') {
+    group = 'help'
+    description = 'Print library API update layers from production project dependencies.'
+    doLast {
+      dependencies.each { module, prerequisites ->
+        List<String> excluded = prerequisites.findAll { !dependencies.containsKey(it) }
+        if (excluded) {
+          throw new GradleException("Production dependency outside the library report: ${module} -> ${excluded}")
+        }
+      }
+
+      Map<String, List<String>> remaining = new TreeMap<>(dependencies)
+      Set<String> completed = [] as Set
+      List<List<String>> layers = []
+      while (!remaining.isEmpty()) {
+        List<String> ready = remaining.keySet().findAll { module ->
+          completed.containsAll(remaining[module])
+        }.toList().sort()
+        if (ready.isEmpty()) {
+          throw new GradleException("Production dependency cycle prevents ordering: ${remaining}")
+        }
+        layers << ready
+        ready.each { module ->
+          remaining.remove(module)
+          completed.add(module)
+        }
+      }
+
+      println 'API update order (production project dependencies)'
+      println ''
+      println '| Order | Modules |'
+      println '| --- | --- |'
+      layers.eachWithIndex { modules, int index ->
+        println "| ${index + 1} | ${modules.collect { it.substring(1) }.join(', ')} |"
+      }
+      println ''
+      println 'Modules in the same row have no production dependencies on each other.'
+      println 'Test dependencies, examples and Maven BOM aggregators are excluded.'
+      println 'For the full task execution order: ./gradlew build --dry-run --console=plain'
+    }
+  }
+}

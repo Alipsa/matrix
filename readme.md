@@ -42,6 +42,21 @@ The Matrix project consists of the following modules:
 ## Setup
 Maintainers can use [`releaseAll.sh`](docs/releaseAll.md) to release eligible modules together in one Central bundle.
 
+To list the library modules in API update order, use [`buildOrder.sh`](buildOrder.sh) with JDK 21 configured:
+
+```bash
+./buildOrder.sh
+./buildOrder.sh --help
+```
+
+With no arguments, the script reads the current Gradle production project dependencies and prints a table
+of numbered layers. Modules within a row have no production dependencies on each other. It includes
+`compileOnly` dependencies and excludes test dependencies, example projects and Maven BOM aggregators.
+`--help` (or `-h`) prints usage without starting Gradle. The script also works when called by path from
+another directory. For the actual task execution order, including test prerequisites, use
+`./gradlew build --dry-run --console=plain`. The report does not build or publish modules.
+To verify the reporter against isolated dependency graphs, run `./scripts/test-build-order.sh`.
+
 Matrix targets Groovy 6 and JDK 21. Binary builds can be downloaded
 from the [Matrix project release page](https://github.com/Alipsa/matrix/releases) but if you use a build system that 
 handles dependencies via maven central (gradle, maven ivy etc.) you can add your dependencies from there
