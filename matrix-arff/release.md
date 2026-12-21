@@ -10,8 +10,8 @@
   for values outside java.util.Date's range **(changed)**.
 - Parse nominal declarations and trailing attribute weights separately. Malformed known-type weights, unexpected
   text after known type keywords, and nominal suffixes are errors in every mode; unknown type prefixes containing
-  braces no longer bypass strict validation **(changed)**. All supported types retain ignored BigDecimal attribute weights, including negative, non-ASCII,
-  and out-of-double-range values.
+  braces no longer bypass strict validation **(changed)**. All supported types retain ignored BigDecimal attribute
+  weights, including negative, non-ASCII, and out-of-double-range values.
 - Read braces within unquoted DATE format tokens as part of the format instead of nominal declarations **(changed)**.
   Separate a following weight with whitespace; quote formats beginning with `{`. Malformed unquoted leading-brace
   DATE declarations now fail with a contextual header error **(changed)**.
