@@ -9,7 +9,9 @@ repositories {
   }
   mavenCentral()
 }
-dependencies { implementation 'se.alipsa.matrix:matrix-avro:0.4.0-SNAPSHOT' }
+dependencies {
+  implementation "se.alipsa.matrix:matrix-avro:${providers.gradleProperty('consumerVersion').get()}"
+}
 def expected = [
     'org.apache.avro:avro': '1.12.2',
     'com.fasterxml.jackson.core:jackson-core': '2.23.1',

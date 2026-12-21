@@ -32,7 +32,11 @@ final class AvroSchemaContext {
   }
 
   /** Reserves explicit names recursively, rejecting conflicting declarations before output. */
-  void reserve(AvroSchemaDecl declaration, String path, String namespace) {
+  void reserve(AvroSchemaDecl declaration, String column, String namespace) {
+    reserve(declaration, column, column, namespace)
+  }
+
+  private void reserve(AvroSchemaDecl declaration, String column, String path, String namespace) {
     if (declaration instanceof RecordAvroSchemaDecl) {
       if (declaration.recordName) {
         String name = declaration.recordName
@@ -43,16 +47,16 @@ final class AvroSchemaContext {
             return
           }
           throw new AvroSchemaException(
-              "Conflicting record '$fullName' at $path and ${locations[fullName]}", path, null, null)
+              "Conflicting record '$fullName' at $path and ${locations[fullName]}", column, null, null)
         }
         locations[fullName] = path
         declarations[fullName] = declaration
       }
-      declaration.fields.each { String field, AvroSchemaDecl child -> reserve(child, "${path}_$field", namespace) }
+      declaration.fields.each { String field, AvroSchemaDecl child -> reserve(child, column, "${path}.$field", namespace) }
     } else if (declaration instanceof ArrayAvroSchemaDecl) {
-      reserve(declaration.elementType, "${path}_item", namespace)
+      reserve(declaration.elementType, column, "${path}[]", namespace)
     } else if (declaration instanceof MapAvroSchemaDecl) {
-      reserve(declaration.valueType, "${path}_value", namespace)
+      reserve(declaration.valueType, column, "${path}{}", namespace)
     }
   }
 

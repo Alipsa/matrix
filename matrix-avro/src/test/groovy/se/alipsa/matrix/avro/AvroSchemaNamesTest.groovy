@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
 import se.alipsa.matrix.avro.exceptions.AvroSchemaException
+import se.alipsa.matrix.avro.exceptions.AvroValidationException
 import se.alipsa.matrix.core.Matrix
 
 class AvroSchemaNamesTest {
@@ -100,6 +101,38 @@ class AvroSchemaNamesTest {
       assertThrows(AvroSchemaException) { MatrixAvroWriter.write(input, output, options) }
       assertEquals(0, output.size())
     }
+  }
+
+  @Test
+  void nestedConflictsReportDistinctPathsAndTheActualTopLevelColumn() {
+    AvroSchemaDecl nested = AvroSchemaDecl.record('P', [x: AvroSchemaDecl.type(Integer)])
+    AvroSchemaDecl other = AvroSchemaDecl.record('P', [y: AvroSchemaDecl.type(Integer)])
+    [[AvroSchemaDecl.record([b: nested]), 'a_b', 'a.b'],
+     [AvroSchemaDecl.array(nested), 'a_item', 'a[]'],
+     [AvroSchemaDecl.map(nested), 'a_value', 'a{}']].each { AvroSchemaDecl declaration, String flat, String path ->
+      Matrix input = Matrix.builder('Root').columns([a: [null], (flat): [null]]).types(Object, Object).build()
+      [false, true].each { boolean nestedLast ->
+        Map<String, AvroSchemaDecl> declarations = nestedLast ? [(flat): other, a: declaration] : [a: declaration, (flat): other]
+        def options = new AvroWriteOptions().columnSchemas(declarations)
+        def failure = assertThrows(AvroSchemaException) { MatrixAvroWriter.buildSchema(input, options) }
+        assertEquals(nestedLast ? 'a' : flat, failure.columnName)
+        assertTrue(failure.message.contains(nestedLast ? "at $path and $flat" : "at $flat and $path"))
+      }
+    }
+  }
+
+  @Test
+  void schemaConflictsDoNotCreateParentDirectoriesAndNullFilesRetainTheirError() {
+    Matrix input = Matrix.builder('Root').columns(p: [[x: 1]]).types(Map).build()
+    def options = new AvroWriteOptions().columnSchema('p',
+        AvroSchemaDecl.record('Root', [x: AvroSchemaDecl.type(Integer)]))
+    File file = new File(directory, 'missing/parent/output.avro')
+    assertThrows(AvroSchemaException) { MatrixAvroWriter.write(input, file, options) }
+    assertFalse(file.parentFile.exists())
+    assertThrows(AvroSchemaException) { MatrixAvroWriter.write(input, file.toPath(), options) }
+    assertFalse(file.parentFile.exists())
+    def failure = assertThrows(AvroValidationException) { MatrixAvroWriter.write(input, (File) null, options) }
+    assertTrue(failure.message.contains('file'))
   }
 
   private static Schema branch(Schema schema, String field) {

@@ -38,6 +38,7 @@ import java.time.*
  */
 class MatrixAvroReader {
 
+  private static final Conversions.UUIDConversion UUID_CONVERSION = new Conversions.UUIDConversion()
   private static final Map<String, LogicalValueConversion> LOGICAL_CONVERSIONS = [
       'date': new LogicalValueConversion(LocalDate, { Object value -> toLocalDate(value) }),
       'time-millis': new LogicalValueConversion(LocalTime, { Object value -> toLocalTimeMillis(value) }),
@@ -609,7 +610,7 @@ class MatrixAvroReader {
       return toDecimalValue((LogicalTypes.Decimal) lt, schema, v)
     }
     if (lt.name == 'uuid' && v instanceof GenericFixed) {
-      return new Conversions.UUIDConversion().fromFixed(v, schema, lt).toString()
+      return UUID_CONVERSION.fromFixed(v, schema, lt).toString()
     }
     LOGICAL_CONVERSIONS.get(lt.name)?.converter?.call(v)
   }

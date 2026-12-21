@@ -232,8 +232,11 @@ class MatrixAvroWriter {
   @PackageScope
   static void write(Matrix matrix, File file, AvroWriteOptions options, Function<File, OutputStream> opener) {
     validateMatrix(matrix)
-    validateFile(file)
+    if (file == null) {
+      throw AvroValidationException.nullParameter('file')
+    }
     Schema schema = buildSchema(matrix, options)
+    createParentDirectories(file)
     OutputStream output = opener.apply(file)
     AvroResources.withResource(output) {
       writeToStream(matrix, output, schema, options)
@@ -290,15 +293,11 @@ class MatrixAvroWriter {
     }
   }
   /**
-   * Validates the file parameter and ensures parent directory exists.
+   * Creates parent directories after the complete schema has been validated.
    *
-   * @throws AvroValidationException if file is null
    * @throws IOException if parent directory creation fails
    */
-  private static void validateFile(File file) {
-    if (file == null) {
-      throw AvroValidationException.nullParameter('file')
-    }
+  private static void createParentDirectories(File file) {
     File parentDir = file.parentFile
     if (parentDir != null && !parentDir.exists()) {
       if (!parentDir.mkdirs()) {
@@ -648,7 +647,6 @@ class MatrixAvroWriter {
     if (!UUID_PATTERN.matcher(text).matches()) {
       throw new AvroSchemaException('Invalid UUID string', columnName, '8-4-4-4-12 hexadecimal UUID', text)
     }
-    UUID.fromString(text)
     text
   }
 

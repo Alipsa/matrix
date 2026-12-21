@@ -1,8 +1,14 @@
 gradle.projectsEvaluated {
   def avro = rootProject.findProject(':matrix-avro')
   if (avro == null) return
+  File consumerRepository = new File(System.getProperty('matrix.avro.consumer.repo'))
   avro.publishing.repositories.maven {
     name = 'ConsumerCheck'
-    url = uri(System.getProperty('matrix.avro.consumer.repo'))
+    url = consumerRepository.toURI()
+  }
+  avro.tasks.named('publishMavenPublicationToConsumerCheckRepository') {
+    doLast {
+      new File(consumerRepository, 'consumer-version.txt').text = avro.publishing.publications.maven.version
+    }
   }
 }

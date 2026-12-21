@@ -437,7 +437,9 @@ stable suffixes (`_2`, `_3`, ...); ordinary names remain unchanged. Unnamed
 `record(fields)` declarations and unnamed children of explicit records also have
 generated names. Equal declarations with the same explicit fullname reuse their
 first schema, including unnamed children. Incompatible explicit names, including
-an explicit name equal to the root fullname, fail before output is opened.
+an explicit name equal to the root fullname, fail before output is opened or missing parent directories are created. Conflict
+diagnostics retain the actual Matrix column and distinguish record (`a.b`),
+array (`a[]`), and map (`a{}`) locations from generated schema names.
 
 This example previously produced an unreadable file because the root and the
 inferred child shared a fullname. It now round-trips safely:

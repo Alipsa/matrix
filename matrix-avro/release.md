@@ -1,6 +1,7 @@
 # Matrix-avro release history
 
 ## v0.4.0 (unreleased)
+- Report explicit record-name conflicts with distinct nested record (`a.b`), array (`a[]`), and map (`a{}`) locations and the actual top-level Matrix column. Rejected schemas no longer create missing parent directories.
 - Generate collision-safe Avro record names, including unnamed records inside explicit declarations. Reuse equal explicitly named declarations and reject conflicting explicit names before opening output. Generated names change only when needed to prevent collisions; downstream fixed schemas and registries may need matching names.
 - Read 16-byte fixed UUIDs as canonical UUID strings. Existing string UUID reads retain their spelling. UUID writes now require the full 8-4-4-4-12 hexadecimal form (either case) and reject malformed strings with column and zero-based row context.
 - Reject dates and local timestamps outside their Avro storage ranges with `AvroSchemaException`, retaining the arithmetic cause, column, and zero-based row. Local timestamp writes remain microsecond precision, with submicrosecond digits truncated. UUID/value validation runs during writing, so a failed write may leave a truncated file or partial stream.
