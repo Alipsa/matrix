@@ -134,27 +134,63 @@ class AvroFileDestinationTest {
   @Test
   void deniedReplacementFallsBackToValidatedStagedContent() {
     assumePosix()
-    Path target = directory.resolve('data.avro')
-    MatrixAvroWriter.write(matrix('original'), target)
-    def permissions = Files.getPosixFilePermissions(directory)
-    int opens = 0
-    try {
-      MatrixAvroWriter.write(matrix('replacement'), target, AvroWriteOptions.defaults()) { File file ->
-        opens++
-        if (opens == 1) {
-          Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString('r-x------'))
-          assumeTrue(!Files.isWritable(directory), 'Requires a user without permission bypass privileges')
-        } else {
-          assertTrue(Files.isSameFile(target, file.toPath()))
-          Files.setPosixFilePermissions(directory, permissions)
+    ['rw-------', '-w--w----'].each { String mode ->
+      Path target = directory.resolve('data.avro')
+      MatrixAvroWriter.write(matrix('original'), target)
+      def directoryPermissions = Files.getPosixFilePermissions(directory)
+      def originalPermissions = Files.getPosixFilePermissions(target)
+      def targetPermissions = PosixFilePermissions.fromString(mode)
+      Files.setPosixFilePermissions(target, targetPermissions)
+      int opens = 0
+      try {
+        MatrixAvroWriter.write(matrix('replacement'), target, AvroWriteOptions.defaults()) { File file ->
+          opens++
+          if (opens == 1) {
+            def stagedPermissions = Files.getPosixFilePermissions(file.toPath())
+            assertTrue(stagedPermissions.containsAll(PosixFilePermissions.fromString('rw-------')))
+            assertTrue(Files.isReadable(file.toPath()))
+            assertTrue(Files.isWritable(file.toPath()))
+            Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString('r-x------'))
+            assumeTrue(!Files.isWritable(directory), 'Requires a user without permission bypass privileges')
+          } else {
+            assertTrue(Files.isSameFile(target, file.toPath()))
+            assertEquals(targetPermissions, Files.getPosixFilePermissions(target))
+            Files.setPosixFilePermissions(directory, directoryPermissions)
+          }
+          new FileOutputStream(file)
         }
-        new FileOutputStream(file)
+        assertEquals(2, opens)
+        assertEquals(targetPermissions, Files.getPosixFilePermissions(target))
+        Files.setPosixFilePermissions(target, originalPermissions)
+        assertEquals('replacement', MatrixAvroReader.read(target)[0, 'value'])
+        assertEquals(['data.avro'], directory.toFile().list().toList())
+      } finally {
+        Files.setPosixFilePermissions(directory, directoryPermissions)
+        Files.setPosixFilePermissions(target, originalPermissions)
       }
-      assertEquals(2, opens)
+    }
+  }
+
+  @Test
+  void writeOnlyDestinationRetainsExactPermissionsAfterAtomicMove() {
+    assumePosix()
+    Path target = directory.resolve('writeonly.avro')
+    MatrixAvroWriter.write(matrix('original'), target)
+    def originalPermissions = Files.getPosixFilePermissions(target)
+    def permissions = PosixFilePermissions.fromString('-w--w----')
+    try {
+      Files.setPosixFilePermissions(target, permissions)
+      MatrixAvroWriter.write(matrix('replacement'), target, AvroWriteOptions.defaults()) { File staged ->
+        assertFalse(Files.isSameFile(target, staged.toPath()))
+        assertTrue(Files.isReadable(staged.toPath()))
+        assertTrue(Files.isWritable(staged.toPath()))
+        new FileOutputStream(staged)
+      }
+      assertEquals(permissions, Files.getPosixFilePermissions(target))
+      Files.setPosixFilePermissions(target, originalPermissions)
       assertEquals('replacement', MatrixAvroReader.read(target)[0, 'value'])
-      assertEquals(['data.avro'], directory.toFile().list().toList())
     } finally {
-      Files.setPosixFilePermissions(directory, permissions)
+      Files.setPosixFilePermissions(target, originalPermissions)
     }
   }
 

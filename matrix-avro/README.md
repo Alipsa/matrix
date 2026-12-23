@@ -550,10 +550,14 @@ existing destination and remove the temporary file. Read-only destinations are
 rejected. Symbolic links are resolved first, preserving the link and replacing
 its real destination, including when a link chain ends at a file not yet created.
 Relative link targets resolve against the real parent directory, including
-when the parent is itself reached through a symlink. Link chains longer than 40 links are rejected to guard against cycles. New files use ordinary permissions filtered by the process
-umask; rewrites use the existing POSIX permission bits from the start of staging
-and restore those bits before replacement when supported. The staged file is
-assigned the destination POSIX group before data is written. If that group cannot
+when the parent is itself reached through a symlink. Link chains longer than 40
+links are rejected to guard against cycles. New files use ordinary permissions
+filtered by the process umask; staged rewrites use the existing POSIX permission bits plus owner read
+and write access so the writer can produce and copy staged data. Only the owner
+gains these staging permissions. The exact destination bits are restored before
+atomic replacement; a denied replacement restores owner access for the copy
+fallback, which leaves the existing destination permissions unchanged. The
+staged file is assigned the destination POSIX group before data is written. If that group cannot
 be assigned, the writer uses a direct write to the destination instead.
 
 Atomic replacement changes the file's identity: other hard links keep the old

@@ -264,10 +264,12 @@ class MatrixAvroWriter {
     PosixFileAttributeView attributes = existing ? Files.getFileAttributeView(target, PosixFileAttributeView) : null
     PosixFileAttributes destinationAttributes = attributes == null ? null : attributes.readAttributes()
     Set<PosixFilePermission> permissions = destinationAttributes == null ? null : destinationAttributes.permissions()
+    Set<PosixFilePermission> stagingPermissions = permissions == null ? null
+        : (permissions + [PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE]) as Set<PosixFilePermission>
     Path temporaryName = target.parent.resolve(".matrix-avro-${UUID.randomUUID()}.tmp")
     // Existing private files must remain private throughout staging, not just after replacement.
-    Path temporary = permissions == null ? Files.createFile(temporaryName)
-        : Files.createFile(temporaryName, PosixFilePermissions.asFileAttribute(permissions))
+    Path temporary = stagingPermissions == null ? Files.createFile(temporaryName)
+        : Files.createFile(temporaryName, PosixFilePermissions.asFileAttribute(stagingPermissions))
     Closeable cleanup = { Files.deleteIfExists(temporary) } as Closeable
     AvroResources.withResource(cleanup) {
       if (destinationAttributes != null) {
@@ -287,25 +289,34 @@ class MatrixAvroWriter {
       AvroResources.withResource(channel) {
         channel.force(true)
       }
+      replaceFromStagedFile(temporary, target, permissions, stagingPermissions, existing, opener)
+    }
+  }
+
+  private static void replaceFromStagedFile(Path temporary, Path target, Set<PosixFilePermission> permissions,
+                                            Set<PosixFilePermission> stagingPermissions, boolean existing,
+                                            Function<File, OutputStream> opener) {
+    boolean differentOwner = existing && Files.getOwner(target) != Files.getOwner(temporary)
+    if (!differentOwner) {
       if (permissions != null) {
         Files.setPosixFilePermissions(temporary, permissions)
       }
-      boolean differentOwner = existing && Files.getOwner(target) != Files.getOwner(temporary)
-      if (!differentOwner) {
-        try {
-          Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-          return
-        } catch (AccessDeniedException denied) {
-          if (!existing || !Files.isRegularFile(target) || !Files.isWritable(target)) {
-            throw denied
-          }
+      try {
+        Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        return
+      } catch (AccessDeniedException denied) {
+        if (!existing || !Files.isRegularFile(target) || !Files.isWritable(target)) {
+          throw denied
         }
       }
-      // Sticky directories may permit writing the file while forbidding replacement.
-      OutputStream output = opener.apply(target.toFile())
-      AvroResources.withResource(output) {
-        Files.copy(temporary, output)
-      }
+    }
+    if (stagingPermissions != null) {
+      Files.setPosixFilePermissions(temporary, stagingPermissions)
+    }
+    // Sticky directories may permit writing the file while forbidding replacement.
+    OutputStream output = opener.apply(target.toFile())
+    AvroResources.withResource(output) {
+      Files.copy(temporary, output)
     }
   }
 
