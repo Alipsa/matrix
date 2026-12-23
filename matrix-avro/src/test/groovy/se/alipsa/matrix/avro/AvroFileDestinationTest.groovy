@@ -36,20 +36,18 @@ class AvroFileDestinationTest {
   }
 
   @Test
-  void readOnlyDestinationIsPreserved() {
-    assumePosix()
+  void readOnlyDestinationIsPreservedOnAnyFileSystem() {
     Path target = directory.resolve('readonly.avro')
     MatrixAvroWriter.write(matrix('original'), target)
     byte[] original = Files.readAllBytes(target)
-    def permissions = Files.getPosixFilePermissions(target)
     try {
-      Files.setPosixFilePermissions(target, PosixFilePermissions.fromString('r--r--r--'))
-      assumeTrue(!Files.isWritable(target), 'Requires a user without permission bypass privileges')
+      assumeTrue(target.toFile().setWritable(false) && !Files.isWritable(target),
+          'Requires a file system and user that enforce read-only files')
       assertThrows(AccessDeniedException) { MatrixAvroWriter.write(matrix('replacement'), target) }
       assertArrayEquals(original, Files.readAllBytes(target))
       assertEquals(['readonly.avro'], directory.toFile().list().toList())
     } finally {
-      Files.setPosixFilePermissions(target, permissions)
+      target.toFile().setWritable(true)
     }
   }
 
