@@ -554,7 +554,9 @@ when the parent is itself reached through a symlink. Link chains longer than 40
 links are rejected to guard against cycles. New files use ordinary permissions
 filtered by the process umask; staged rewrites use the existing POSIX permission bits plus owner read
 and write access so the writer can produce and copy staged data. Only the owner
-gains these staging permissions. The exact destination bits are restored before
+gains these staging permissions. They are explicitly applied after file creation
+so a restrictive umask cannot prevent staging. New files retain the permissions
+produced by the umask when moved into place. The exact destination bits are restored before
 atomic replacement; a denied replacement restores owner access for the copy
 fallback, which leaves the existing destination permissions unchanged. The
 staged file is assigned the destination POSIX group before data is written. If that group cannot

@@ -264,16 +264,23 @@ class MatrixAvroWriter {
     PosixFileAttributeView attributes = existing ? Files.getFileAttributeView(target, PosixFileAttributeView) : null
     PosixFileAttributes destinationAttributes = attributes == null ? null : attributes.readAttributes()
     Set<PosixFilePermission> permissions = destinationAttributes == null ? null : destinationAttributes.permissions()
-    Set<PosixFilePermission> stagingPermissions = permissions == null ? null
-        : (permissions + [PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE]) as Set<PosixFilePermission>
+    Set<PosixFilePermission> stagingPermissions = withOwnerReadWrite(permissions)
     Path temporaryName = target.parent.resolve(".matrix-avro-${UUID.randomUUID()}.tmp")
     // Existing private files must remain private throughout staging, not just after replacement.
     Path temporary = stagingPermissions == null ? Files.createFile(temporaryName)
         : Files.createFile(temporaryName, PosixFilePermissions.asFileAttribute(stagingPermissions))
     Closeable cleanup = { Files.deleteIfExists(temporary) } as Closeable
     AvroResources.withResource(cleanup) {
+      PosixFileAttributeView stagedAttributes = Files.getFileAttributeView(temporary, PosixFileAttributeView)
+      Set<PosixFilePermission> finalPermissions = permissions
+      if (stagedAttributes != null) {
+        if (finalPermissions == null) {
+          finalPermissions = stagedAttributes.readAttributes().permissions()
+        }
+        // chmod is not filtered by umask, unlike the creation attributes.
+        Files.setPosixFilePermissions(temporary, withOwnerReadWrite(finalPermissions))
+      }
       if (destinationAttributes != null) {
-        PosixFileAttributeView stagedAttributes = Files.getFileAttributeView(temporary, PosixFileAttributeView)
         if (stagedAttributes.readAttributes().group() != destinationAttributes.group()) {
           try {
             stagedAttributes.setGroup(destinationAttributes.group())
@@ -289,13 +296,17 @@ class MatrixAvroWriter {
       AvroResources.withResource(channel) {
         channel.force(true)
       }
-      replaceFromStagedFile(temporary, target, permissions, stagingPermissions, existing, opener)
+      replaceFromStagedFile(temporary, target, finalPermissions, existing, opener)
     }
   }
 
+  private static Set<PosixFilePermission> withOwnerReadWrite(Set<PosixFilePermission> permissions) {
+    permissions == null ? null
+        : (permissions + [PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE]) as Set<PosixFilePermission>
+  }
+
   private static void replaceFromStagedFile(Path temporary, Path target, Set<PosixFilePermission> permissions,
-                                            Set<PosixFilePermission> stagingPermissions, boolean existing,
-                                            Function<File, OutputStream> opener) {
+                                            boolean existing, Function<File, OutputStream> opener) {
     boolean differentOwner = existing && Files.getOwner(target) != Files.getOwner(temporary)
     if (!differentOwner) {
       if (permissions != null) {
@@ -310,8 +321,8 @@ class MatrixAvroWriter {
         }
       }
     }
-    if (stagingPermissions != null) {
-      Files.setPosixFilePermissions(temporary, stagingPermissions)
+    if (permissions != null) {
+      Files.setPosixFilePermissions(temporary, withOwnerReadWrite(permissions))
     }
     // Sticky directories may permit writing the file while forbidding replacement.
     OutputStream output = opener.apply(target.toFile())
