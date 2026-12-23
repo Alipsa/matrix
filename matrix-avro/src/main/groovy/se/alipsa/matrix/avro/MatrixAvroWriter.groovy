@@ -19,9 +19,13 @@ import se.alipsa.matrix.core.util.DecimalColumnProfile
 
 import java.math.RoundingMode
 import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.PosixFileAttributeView
 import java.sql.Time
 import java.time.*
 import java.util.function.Function
@@ -237,14 +241,41 @@ class MatrixAvroWriter {
     Schema schema = buildSchema(matrix, options)
     createParentDirectories(file)
     Path target = file.toPath().toAbsolutePath()
-    Path temporary = Files.createTempFile(target.parent, '.matrix-avro-', '.tmp')
+    if (Files.isSymbolicLink(target)) {
+      target = target.toRealPath()
+    }
+    boolean existing = Files.exists(target)
+    if (existing && !Files.isWritable(target)) {
+      throw new AccessDeniedException(target.toString())
+    }
+    if (existing && (!Files.isRegularFile(target) || !Files.isWritable(target.parent))) {
+      writeOwnedStream(matrix, target, schema, options, opener)
+      return
+    }
+    // Unlike createTempFile, createFile uses ordinary file permissions filtered by the umask.
+    Path temporary = Files.createFile(target.parent.resolve(".matrix-avro-${UUID.randomUUID()}.tmp"))
     Closeable cleanup = { Files.deleteIfExists(temporary) } as Closeable
     AvroResources.withResource(cleanup) {
-      OutputStream output = opener.apply(temporary.toFile())
-      AvroResources.withResource(output) {
-        writeToStream(matrix, output, schema, options)
+      writeOwnedStream(matrix, temporary, schema, options, opener)
+      FileChannel channel = FileChannel.open(temporary, StandardOpenOption.WRITE)
+      AvroResources.withResource(channel) {
+        channel.force(true)
+      }
+      if (existing) {
+        PosixFileAttributeView attributes = Files.getFileAttributeView(target, PosixFileAttributeView)
+        if (attributes != null) {
+          Files.setPosixFilePermissions(temporary, attributes.readAttributes().permissions())
+        }
       }
       Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+    }
+  }
+
+  private static void writeOwnedStream(Matrix matrix, Path target, Schema schema, AvroWriteOptions options,
+                                        Function<File, OutputStream> opener) {
+    OutputStream output = opener.apply(target.toFile())
+    AvroResources.withResource(output) {
+      writeToStream(matrix, output, schema, options)
     }
   }
 

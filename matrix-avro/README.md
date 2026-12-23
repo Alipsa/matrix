@@ -543,11 +543,24 @@ try {
 
 Year 300000 fits millisecond storage but not the public writer's microsecond
 storage. `LocalDate.MIN` and `LocalDate.MAX` similarly exceed Avro's date range.
-File/Path writes use a temporary file in the destination directory and atomically
-replace the destination only after writing and closing succeed. Failures preserve
-an existing destination and remove the temporary file. Filesystems without atomic
-move support reject the write without replacing the destination. Caller-owned
-streams can contain a header or partial rows after UUID or temporal validation fails.
+File/Path writes to regular files in writable directories use a temporary file
+in the destination directory and atomically replace the destination only after
+writing, closing, and syncing the staged file succeed. Failures preserve an
+existing destination and remove the temporary file. Read-only destinations are
+rejected. Symbolic links are resolved first, preserving the link and replacing
+its real destination. New files use ordinary permissions filtered by the process
+umask; rewrites preserve existing POSIX permission bits when supported.
+
+Atomic replacement changes the file's identity: other hard links keep the old
+contents, and ownership, ACLs, and extended attributes are not copied. Syncing
+the staged file does not guarantee that the rename survives power loss; directory
+sync and filesystem guarantees also matter. Filesystems without atomic move
+support reject staged writes without replacing the destination.
+
+Existing special files (such as devices and FIFOs), and writable files in
+non-writable directories, use direct writes for compatibility. These writes and
+caller-owned streams may contain partial output after an I/O or value validation
+failure; they do not have the staged replacement guarantee.
 Schema-name conflicts are checked before output begins.
 
 OutputStream writes forward bulk arrays, flush output, and leave the caller's
