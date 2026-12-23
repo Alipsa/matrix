@@ -19,7 +19,9 @@ import se.alipsa.matrix.core.util.DecimalColumnProfile
 
 import java.math.RoundingMode
 import java.nio.ByteBuffer
+import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.sql.Time
 import java.time.*
 import java.util.function.Function
@@ -148,10 +150,7 @@ class MatrixAvroWriter {
    * @see AvroWriteOptions
    */
   static void write(Matrix matrix, Path path, AvroWriteOptions options) {
-    if (path == null) {
-      throw new IllegalArgumentException(PATH_NULL_MESSAGE)
-    }
-    write(matrix, path.toFile(), options)
+    write(matrix, path, options) { File target -> new FileOutputStream(target) }
   }
   /**
    * Write a Matrix to an OutputStream in Avro format with configurable options.
@@ -237,9 +236,15 @@ class MatrixAvroWriter {
     }
     Schema schema = buildSchema(matrix, options)
     createParentDirectories(file)
-    OutputStream output = opener.apply(file)
-    AvroResources.withResource(output) {
-      writeToStream(matrix, output, schema, options)
+    Path target = file.toPath().toAbsolutePath()
+    Path temporary = Files.createTempFile(target.parent, '.matrix-avro-', '.tmp')
+    Closeable cleanup = { Files.deleteIfExists(temporary) } as Closeable
+    AvroResources.withResource(cleanup) {
+      OutputStream output = opener.apply(temporary.toFile())
+      AvroResources.withResource(output) {
+        writeToStream(matrix, output, schema, options)
+      }
+      Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     }
   }
 
@@ -616,7 +621,7 @@ class MatrixAvroWriter {
       case 'date' -> toDateAvroValue(v, columnName)
       case 'time-millis' -> toTimeMillisAvroValue(v)
       case 'local-timestamp-micros' -> toLocalTimestampAvroValue(v, MICROS_PER_SECOND, columnName)
-      case 'timestamp-millis' -> toTimestampMillisAvroValue(v)
+      case 'timestamp-millis' -> toTimestampMillisAvroValue(v, columnName)
       case 'local-timestamp-millis' -> toLocalTimestampAvroValue(v, MILLIS_PER_SECOND, columnName)
       case 'uuid' -> toUuidAvroValue(v, columnName)
       case 'decimal' -> toDecimalAvroValue(fieldSchema, v, (LogicalTypes.Decimal) lt, decConv, columnName)
@@ -658,26 +663,35 @@ class MatrixAvroWriter {
   @PackageScope
   static long checkedLocalTimestamp(LocalDateTime value, long unitsPerSecond, String columnName) {
     try {
-      BigInteger seconds = BigInteger.valueOf(value.toEpochSecond(ZoneOffset.UTC))
-      BigInteger fraction = BigInteger.valueOf(value.nano.intdiv(1_000_000_000L.intdiv(unitsPerSecond)))
-      (seconds * BigInteger.valueOf(unitsPerSecond) + fraction).longValueExact()
+      long seconds = value.toEpochSecond(ZoneOffset.UTC)
+      long fraction = value.nano.intdiv(1_000_000_000L.intdiv(unitsPerSecond))
+      long safeSeconds = Long.MAX_VALUE.intdiv(unitsPerSecond) - 1
+      if (seconds > -safeSeconds && seconds < safeSeconds) {
+        return seconds * unitsPerSecond + fraction
+      }
+      (BigInteger.valueOf(seconds) * BigInteger.valueOf(unitsPerSecond) + BigInteger.valueOf(fraction)).longValueExact()
     } catch (ArithmeticException e) {
       throw new AvroSchemaException('Local timestamp is outside the Avro storage range',
           columnName, "local timestamp ($unitsPerSecond units/second)", value.toString(), e)
     }
   }
 
-  private static Object toTimestampMillisAvroValue(Object v) {
-    if (Date.isInstance(v)) {
-      return ((Date) v).getTime()
+  private static Object toTimestampMillisAvroValue(Object value, String columnName) {
+    try {
+      if (value instanceof Date) {
+        return value.time
+      }
+      if (value instanceof Instant) {
+        return value.toEpochMilli()
+      }
+      if (value instanceof LocalDateTime) {
+        return value.toInstant(ZoneOffset.UTC).toEpochMilli()
+      }
+      NO_AVRO_VALUE
+    } catch (ArithmeticException e) {
+      throw new AvroSchemaException('Timestamp is outside the Avro storage range',
+          columnName, 'timestamp-millis', value.toString(), e)
     }
-    if (Instant.isInstance(v)) {
-      return ((Instant) v).toEpochMilli()
-    }
-    if (!LocalDateTime.isInstance(v)) {
-      return NO_AVRO_VALUE
-    }
-    ((LocalDateTime) v).toInstant(ZoneOffset.UTC).toEpochMilli()
   }
   private static Object toDecimalAvroValue(Schema fieldSchema, Object v, LogicalTypes.Decimal dec,
                                            Conversions.DecimalConversion decConv, String columnName) {

@@ -72,8 +72,10 @@ class AvroStreamCleanupTest {
         [[failFlush: true], [failWrite: true], [failFlush: true, failClose: true], [failClose: true]].each { Map flags ->
           File file = new File(directory, 'owned.avro')
           def output = new TrackingStream(flags)
-          output.owned = new FileOutputStream(file)
-          Function<File, OutputStream> opener = { File ignored -> output }
+          Function<File, OutputStream> opener = { File temporary ->
+            output.owned = new FileOutputStream(temporary)
+            output
+          }
           def failure = assertThrows(IOException) {
             if (path) {
               MatrixAvroWriter.write(matrix(), file.toPath(), options, opener)
@@ -90,9 +92,38 @@ class AvroStreamCleanupTest {
           } else {
             assertSame(output.failWrite ? output.writeError : output.closeError, failure)
           }
-          assertTrue(file.delete())
+          assertFalse(file.exists())
+          assertEquals(0, directory.list().length)
         }
       }
+    }
+  }
+
+  @Test
+  void failedWritesPreserveDestinationAndRemoveTemporaryFiles() {
+    [false, true].each { boolean path ->
+      File file = new File(directory, 'saved.avro')
+      MatrixAvroWriter.write(matrix(), file)
+      byte[] original = file.bytes
+      Matrix invalid = Matrix.builder('Ids').columns(value: [UUID.randomUUID().toString(), 'invalid']).types(String).build()
+      def options = new AvroWriteOptions().columnSchema('value', AvroSchemaDecl.type(UUID))
+      [true, false].each { boolean existing ->
+        if (!existing) assertTrue(file.delete())
+        assertThrows(AvroSchemaException) {
+          if (path) MatrixAvroWriter.write(invalid, file.toPath(), options)
+          else MatrixAvroWriter.write(invalid, file, options)
+        }
+        if (existing) {
+          assertArrayEquals(original, file.bytes)
+          assertEquals('payload', MatrixAvroReader.read(file)[0, 'value'])
+        } else {
+          assertFalse(file.exists())
+        }
+        assertEquals(existing ? ['saved.avro'] : [], directory.list().toList())
+      }
+      MatrixAvroWriter.write(matrix(), file.toPath())
+      assertEquals('payload', MatrixAvroReader.read(file)[0, 'value'])
+      assertTrue(file.delete())
     }
   }
 

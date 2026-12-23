@@ -73,6 +73,19 @@ class AvroTemporalRangeTest {
     }
   }
 
+  @Test
+  void timestampMillisOverflowRetainsContext() {
+    [Instant.MIN, Instant.MAX, LocalDateTime.MIN, LocalDateTime.MAX].each { value ->
+      Matrix matrix = Matrix.builder('Dates').columns(value: [null, value]).types(value.class).build()
+      def options = new AvroWriteOptions().columnSchema('value', AvroSchemaDecl.scalar(AvroScalarTypeDecl.TIMESTAMP_MILLIS))
+      def failure = assertThrows(AvroSchemaException) { MatrixAvroWriter.writeBytes(matrix, options) }
+      assertEquals(1, failure.rowNumber)
+      assertEquals('value', failure.columnName)
+      assertTrue(failure.message.contains('outside the Avro storage range'))
+      assertInstanceOf(ArithmeticException, failure.cause)
+    }
+  }
+
   private static LocalDateTime fromUnits(long value, long units) {
     LocalDateTime.ofEpochSecond(Math.floorDiv(value, units),
         (int) (Math.floorMod(value, units) * 1000000000L.intdiv(units)), ZoneOffset.UTC)

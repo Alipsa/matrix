@@ -507,8 +507,8 @@ Avro dates store signed 32-bit epoch days (`Integer.MIN_VALUE` through
 microseconds, interpreted at UTC with submicrosecond digits truncated. The
 writer exposes no local-timestamp-millis declaration; millis conversion remains
 internal. Out-of-range values fail with `AvroSchemaException` whose cause is the
-arithmetic overflow. Existing instant/timestamp-millis and time-millis mappings
-retain their documented precision.
+arithmetic overflow. Instant/timestamp-millis overflow receives the same contextual exception.
+Temporal mappings retain their documented precision.
 
 ```groovy
 import se.alipsa.matrix.avro.*
@@ -543,9 +543,11 @@ try {
 
 Year 300000 fits millisecond storage but not the public writer's microsecond
 storage. `LocalDate.MIN` and `LocalDate.MAX` similarly exceed Avro's date range.
-Validate application values before exporting when partial output is unacceptable:
-UUID and temporal value checks occur after container creation, so a failed write
-can leave a truncated file or a stream containing a header or partial rows.
+File/Path writes use a temporary file in the destination directory and atomically
+replace the destination only after writing and closing succeed. Failures preserve
+an existing destination and remove the temporary file. Filesystems without atomic
+move support reject the write without replacing the destination. Caller-owned
+streams can contain a header or partial rows after UUID or temporal validation fails.
 Schema-name conflicts are checked before output begins.
 
 OutputStream writes forward bulk arrays, flush output, and leave the caller's

@@ -1,7 +1,9 @@
 gradle.projectsEvaluated {
   def avro = rootProject.findProject(':matrix-avro')
   if (avro == null) return
-  File consumerRepository = new File(System.getProperty('matrix.avro.consumer.repo'))
+  String repo = System.getProperty('matrix.avro.consumer.repo')
+  if (!repo) throw new GradleException('-Dmatrix.avro.consumer.repo=<absolute path> is required')
+  File consumerRepository = new File(repo)
   avro.publishing.repositories.maven {
     name = 'ConsumerCheck'
     url = consumerRepository.toURI()
