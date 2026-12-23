@@ -549,12 +549,16 @@ writing, closing, and syncing the staged file succeed. Failures preserve an
 existing destination and remove the temporary file. Read-only destinations are
 rejected. Symbolic links are resolved first, preserving the link and replacing
 its real destination, including when a link chain ends at a file not yet created.
-Link chains longer than 40 links are rejected to guard against cycles. New files use ordinary permissions filtered by the process
+Relative link targets resolve against the real parent directory, including
+when the parent is itself reached through a symlink. Link chains longer than 40 links are rejected to guard against cycles. New files use ordinary permissions filtered by the process
 umask; rewrites use the existing POSIX permission bits from the start of staging
-and restore those bits before replacement when supported.
+and restore those bits before replacement when supported. The staged file is
+assigned the destination POSIX group before data is written. If that group cannot
+be assigned, the writer uses a direct write to the destination instead.
 
 Atomic replacement changes the file's identity: other hard links keep the old
-contents, and ownership, ACLs, and extended attributes are not copied. Syncing
+contents, and file owner, ACLs, and extended attributes are not copied. The
+existing POSIX group is preserved as described above. Syncing
 the staged file does not guarantee that the rename survives power loss; directory
 sync and filesystem guarantees also matter. Filesystems without atomic move
 support reject staged writes without replacing the destination.

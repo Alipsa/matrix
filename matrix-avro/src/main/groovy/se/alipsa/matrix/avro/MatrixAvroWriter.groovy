@@ -27,6 +27,7 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFileAttributeView
+import java.nio.file.attribute.PosixFileAttributes
 import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
 import java.sql.Time
@@ -249,8 +250,9 @@ class MatrixAvroWriter {
       if (++links > 40) {
         throw new FileSystemLoopException(target.toString())
       }
-      target = target.parent.resolve(Files.readSymbolicLink(target)).normalize()
+      target = target.parent.toRealPath().resolve(Files.readSymbolicLink(target))
     }
+    target = target.parent.toRealPath().resolve(target.fileName)
     boolean existing = Files.exists(target)
     if (existing && !Files.isWritable(target)) {
       throw new AccessDeniedException(target.toString())
@@ -260,13 +262,26 @@ class MatrixAvroWriter {
       return
     }
     PosixFileAttributeView attributes = existing ? Files.getFileAttributeView(target, PosixFileAttributeView) : null
-    Set<PosixFilePermission> permissions = attributes == null ? null : attributes.readAttributes().permissions()
+    PosixFileAttributes destinationAttributes = attributes == null ? null : attributes.readAttributes()
+    Set<PosixFilePermission> permissions = destinationAttributes == null ? null : destinationAttributes.permissions()
     Path temporaryName = target.parent.resolve(".matrix-avro-${UUID.randomUUID()}.tmp")
     // Existing private files must remain private throughout staging, not just after replacement.
     Path temporary = permissions == null ? Files.createFile(temporaryName)
         : Files.createFile(temporaryName, PosixFilePermissions.asFileAttribute(permissions))
     Closeable cleanup = { Files.deleteIfExists(temporary) } as Closeable
     AvroResources.withResource(cleanup) {
+      if (destinationAttributes != null) {
+        PosixFileAttributeView stagedAttributes = Files.getFileAttributeView(temporary, PosixFileAttributeView)
+        if (stagedAttributes.readAttributes().group() != destinationAttributes.group()) {
+          try {
+            stagedAttributes.setGroup(destinationAttributes.group())
+          } catch (IOException ignored) {
+            // Do not write data with group permissions granted to a different group.
+            writeOwnedStream(matrix, target, schema, options, opener)
+            return
+          }
+        }
+      }
       writeOwnedStream(matrix, temporary, schema, options, opener)
       FileChannel channel = FileChannel.open(temporary, StandardOpenOption.WRITE)
       AvroResources.withResource(channel) {

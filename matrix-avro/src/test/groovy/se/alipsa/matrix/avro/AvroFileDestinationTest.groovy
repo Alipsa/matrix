@@ -12,6 +12,7 @@ import java.nio.file.AccessDeniedException
 import java.nio.file.FileSystemLoopException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFileAttributeView
 import java.nio.file.attribute.PosixFilePermissions
 
 class AvroFileDestinationTest {
@@ -144,7 +145,7 @@ class AvroFileDestinationTest {
           Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString('r-x------'))
           assumeTrue(!Files.isWritable(directory), 'Requires a user without permission bypass privileges')
         } else {
-          assertEquals(target, file.toPath())
+          assertTrue(Files.isSameFile(target, file.toPath()))
           Files.setPosixFilePermissions(directory, permissions)
         }
         new FileOutputStream(file)
@@ -155,6 +156,64 @@ class AvroFileDestinationTest {
     } finally {
       Files.setPosixFilePermissions(directory, permissions)
     }
+  }
+
+  @Test
+  void relativeLinkThroughAliasedParentUsesRealParentBeforeDotDot() {
+    assumePosix()
+    Path real = Files.createDirectory(directory.resolve('real'))
+    Path child = Files.createDirectory(real.resolve('c'))
+    Path alias = Files.createSymbolicLink(directory.resolve('alias'), directory.relativize(child))
+    Path target = real.resolve('data.avro')
+    Path wrongTarget = directory.resolve('data.avro')
+    MatrixAvroWriter.write(matrix('untouched'), wrongTarget)
+    Path link = Files.createSymbolicLink(child.resolve('link.avro'), Path.of('../data.avro'))
+    [false, true].each { boolean existing ->
+      assertEquals(existing, Files.exists(target))
+      MatrixAvroWriter.write(matrix('replacement'), alias.resolve('link.avro'))
+      assertEquals('replacement', MatrixAvroReader.read(target)[0, 'value'])
+      assertEquals('untouched', MatrixAvroReader.read(wrongTarget)[0, 'value'])
+      assertTrue(Files.isSymbolicLink(link))
+      assertTrue(Files.isSymbolicLink(alias))
+      assertEquals(['data.avro', 'c'] as Set, real.toFile().list().toSet())
+    }
+  }
+
+  @Test
+  void destinationGroupIsPreservedBeforeStagedDataIsWritten() {
+    assumePosix()
+    Path target = directory.resolve('shared.avro')
+    MatrixAvroWriter.write(matrix('original'), target)
+    def attributes = Files.getFileAttributeView(target, PosixFileAttributeView)
+    def originalGroup = attributes.readAttributes().group()
+    def lookup = directory.fileSystem.userPrincipalLookupService
+    def group = ['staff', 'users', 'daemon', 'nogroup'].findResult { String name ->
+      try {
+        def candidate = lookup.lookupPrincipalByGroupName(name)
+        if (candidate == originalGroup) return null
+        attributes.setGroup(candidate)
+        candidate
+      } catch (IOException ignored) {
+        null
+      }
+    }
+    assumeTrue(group != null, 'Requires permission to assign an alternate group')
+    def permissions = PosixFilePermissions.fromString('rw-rw----')
+    Files.setPosixFilePermissions(target, permissions)
+    int opens = 0
+    MatrixAvroWriter.write(matrix('replacement'), target, AvroWriteOptions.defaults()) { File staged ->
+      opens++
+      assertFalse(Files.isSameFile(target, staged.toPath()))
+      def stagedAttributes = Files.getFileAttributeView(staged.toPath(), PosixFileAttributeView).readAttributes()
+      assertEquals(group, stagedAttributes.group())
+      assertTrue(permissions.containsAll(stagedAttributes.permissions()))
+      new FileOutputStream(staged)
+    }
+    assertEquals(1, opens)
+    assertEquals(group, attributes.readAttributes().group())
+    assertEquals(permissions, Files.getPosixFilePermissions(target))
+    assertEquals('replacement', MatrixAvroReader.read(target)[0, 'value'])
+    assertEquals(['shared.avro'], directory.toFile().list().toList())
   }
 
   private void assumePosix() {
