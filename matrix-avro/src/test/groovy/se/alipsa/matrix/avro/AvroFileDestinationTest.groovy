@@ -9,6 +9,7 @@ import org.junit.jupiter.api.io.TempDir
 import se.alipsa.matrix.core.Matrix
 
 import java.nio.file.AccessDeniedException
+import java.nio.file.FileSystemLoopException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -87,6 +88,73 @@ class AvroFileDestinationTest {
     assumeTrue(Files.exists(device) && Files.isWritable(device) && !Files.isRegularFile(device))
     MatrixAvroWriter.write(matrix('payload'), device)
     assertFalse(Files.isRegularFile(device))
+  }
+
+  @Test
+  void privateDestinationRemainsPrivateDuringStaging() {
+    assumePosix()
+    Path target = directory.resolve('private.avro')
+    MatrixAvroWriter.write(matrix('original'), target)
+    def permissions = PosixFilePermissions.fromString('rw-------')
+    Files.setPosixFilePermissions(target, permissions)
+    MatrixAvroWriter.write(matrix('replacement'), target, AvroWriteOptions.defaults()) { File staged ->
+      assertEquals(permissions, Files.getPosixFilePermissions(staged.toPath()))
+      new FileOutputStream(staged)
+    }
+    assertEquals(permissions, Files.getPosixFilePermissions(target))
+    assertEquals('replacement', MatrixAvroReader.read(target)[0, 'value'])
+  }
+
+  @Test
+  void danglingSymbolicLinkChainsCreateDestination() {
+    assumePosix()
+    Path actualDirectory = Files.createDirectory(directory.resolve('actual'))
+    Path target = actualDirectory.resolve('new.avro')
+    Path inner = Files.createSymbolicLink(directory.resolve('inner.avro'), directory.relativize(target))
+    Path outer = Files.createSymbolicLink(directory.resolve('outer.avro'), inner)
+    MatrixAvroWriter.write(matrix('created'), outer)
+    assertTrue(Files.isSymbolicLink(outer))
+    assertTrue(Files.isSymbolicLink(inner))
+    assertEquals('created', MatrixAvroReader.read(target)[0, 'value'])
+    assertEquals(['new.avro'], actualDirectory.toFile().list().toList())
+  }
+
+  @Test
+  void symbolicLinkCyclesFailBeforeStaging() {
+    assumePosix()
+    Path first = directory.resolve('first')
+    Path second = directory.resolve('second')
+    Files.createSymbolicLink(first, second)
+    Files.createSymbolicLink(second, first)
+    assertThrows(FileSystemLoopException) { MatrixAvroWriter.write(matrix('payload'), first) }
+    assertEquals(2, directory.toFile().list().length)
+  }
+
+  @Test
+  void deniedReplacementFallsBackToValidatedStagedContent() {
+    assumePosix()
+    Path target = directory.resolve('data.avro')
+    MatrixAvroWriter.write(matrix('original'), target)
+    def permissions = Files.getPosixFilePermissions(directory)
+    int opens = 0
+    try {
+      MatrixAvroWriter.write(matrix('replacement'), target, AvroWriteOptions.defaults()) { File file ->
+        opens++
+        if (opens == 1) {
+          Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString('r-x------'))
+          assumeTrue(!Files.isWritable(directory), 'Requires a user without permission bypass privileges')
+        } else {
+          assertEquals(target, file.toPath())
+          Files.setPosixFilePermissions(directory, permissions)
+        }
+        new FileOutputStream(file)
+      }
+      assertEquals(2, opens)
+      assertEquals('replacement', MatrixAvroReader.read(target)[0, 'value'])
+      assertEquals(['data.avro'], directory.toFile().list().toList())
+    } finally {
+      Files.setPosixFilePermissions(directory, permissions)
+    }
   }
 
   private void assumePosix() {

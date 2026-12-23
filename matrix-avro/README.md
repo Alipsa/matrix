@@ -548,8 +548,10 @@ in the destination directory and atomically replace the destination only after
 writing, closing, and syncing the staged file succeed. Failures preserve an
 existing destination and remove the temporary file. Read-only destinations are
 rejected. Symbolic links are resolved first, preserving the link and replacing
-its real destination. New files use ordinary permissions filtered by the process
-umask; rewrites preserve existing POSIX permission bits when supported.
+its real destination, including when a link chain ends at a file not yet created.
+Link chains longer than 40 links are rejected to guard against cycles. New files use ordinary permissions filtered by the process
+umask; rewrites use the existing POSIX permission bits from the start of staging
+and restore those bits before replacement when supported.
 
 Atomic replacement changes the file's identity: other hard links keep the old
 contents, and ownership, ACLs, and extended attributes are not copied. Syncing
@@ -558,7 +560,12 @@ sync and filesystem guarantees also matter. Filesystems without atomic move
 support reject staged writes without replacing the destination.
 
 Existing special files (such as devices and FIFOs), and writable files in
-non-writable directories, use direct writes for compatibility. These writes and
+non-writable directories, use direct writes for compatibility. Existing files
+owned by a different user also use direct writes after staging. If replacement
+raises `AccessDeniedException` for an existing writable regular file, the writer
+falls back to copying the validated staged content directly into that file. This
+allows writes in sticky shared directories where replacement is forbidden.
+These writes and
 caller-owned streams may contain partial output after an I/O or value validation
 failure; they do not have the staged replacement guarantee.
 Schema-name conflicts are checked before output begins.
@@ -566,8 +573,8 @@ Schema-name conflicts are checked before output begins.
 OutputStream writes forward bulk arrays, flush output, and leave the caller's
 stream open on success and failure. File/Path writes close streams they open,
 even if Avro's final flush fails. When writing and cleanup both fail, the original
-failure is primary and cleanup failures are suppressed. These changes do not
-provide atomic file replacement or a throughput guarantee.
+failure is primary and cleanup failures are suppressed. Only the staged replacement cases described above provide atomic file
+replacement; no throughput guarantee is made.
 
 ## License
 

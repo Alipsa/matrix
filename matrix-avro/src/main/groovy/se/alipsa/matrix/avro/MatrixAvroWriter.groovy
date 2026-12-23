@@ -21,11 +21,14 @@ import java.math.RoundingMode
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.AccessDeniedException
+import java.nio.file.FileSystemLoopException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFileAttributeView
+import java.nio.file.attribute.PosixFilePermission
+import java.nio.file.attribute.PosixFilePermissions
 import java.sql.Time
 import java.time.*
 import java.util.function.Function
@@ -241,8 +244,12 @@ class MatrixAvroWriter {
     Schema schema = buildSchema(matrix, options)
     createParentDirectories(file)
     Path target = file.toPath().toAbsolutePath()
-    if (Files.isSymbolicLink(target)) {
-      target = target.toRealPath()
+    int links = 0
+    while (Files.isSymbolicLink(target)) {
+      if (++links > 40) {
+        throw new FileSystemLoopException(target.toString())
+      }
+      target = target.parent.resolve(Files.readSymbolicLink(target)).normalize()
     }
     boolean existing = Files.exists(target)
     if (existing && !Files.isWritable(target)) {
@@ -252,8 +259,12 @@ class MatrixAvroWriter {
       writeOwnedStream(matrix, target, schema, options, opener)
       return
     }
-    // Unlike createTempFile, createFile uses ordinary file permissions filtered by the umask.
-    Path temporary = Files.createFile(target.parent.resolve(".matrix-avro-${UUID.randomUUID()}.tmp"))
+    PosixFileAttributeView attributes = existing ? Files.getFileAttributeView(target, PosixFileAttributeView) : null
+    Set<PosixFilePermission> permissions = attributes == null ? null : attributes.readAttributes().permissions()
+    Path temporaryName = target.parent.resolve(".matrix-avro-${UUID.randomUUID()}.tmp")
+    // Existing private files must remain private throughout staging, not just after replacement.
+    Path temporary = permissions == null ? Files.createFile(temporaryName)
+        : Files.createFile(temporaryName, PosixFilePermissions.asFileAttribute(permissions))
     Closeable cleanup = { Files.deleteIfExists(temporary) } as Closeable
     AvroResources.withResource(cleanup) {
       writeOwnedStream(matrix, temporary, schema, options, opener)
@@ -261,13 +272,25 @@ class MatrixAvroWriter {
       AvroResources.withResource(channel) {
         channel.force(true)
       }
-      if (existing) {
-        PosixFileAttributeView attributes = Files.getFileAttributeView(target, PosixFileAttributeView)
-        if (attributes != null) {
-          Files.setPosixFilePermissions(temporary, attributes.readAttributes().permissions())
+      if (permissions != null) {
+        Files.setPosixFilePermissions(temporary, permissions)
+      }
+      boolean differentOwner = existing && Files.getOwner(target) != Files.getOwner(temporary)
+      if (!differentOwner) {
+        try {
+          Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+          return
+        } catch (AccessDeniedException denied) {
+          if (!existing || !Files.isRegularFile(target) || !Files.isWritable(target)) {
+            throw denied
+          }
         }
       }
-      Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+      // Sticky directories may permit writing the file while forbidding replacement.
+      OutputStream output = opener.apply(target.toFile())
+      AvroResources.withResource(output) {
+        Files.copy(temporary, output)
+      }
     }
   }
 
