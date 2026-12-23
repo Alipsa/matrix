@@ -28,6 +28,15 @@ dependencies {
   compileOnly project(':matrix-core')
   compileOnly libs.groovy
   api libs.avro
+  implementation platform(libs.jackson2.bom)
+  // Direct runtime dependencies also publish effective versions to Maven consumers.
+  runtimeOnly libs.jackson2.core
+  runtimeOnly libs.jackson2.databind
+  runtimeOnly libs.commons.io
+  runtimeOnly libs.commons.lang3
+  runtimeOnly libs.commons.codec
+  runtimeOnly platform(libs.slf4j.bom)
+  runtimeOnly libs.slf4j.api
   testImplementation libs.groovy
   testImplementation project(':matrix-core')
   testImplementation project(':matrix-datasets')

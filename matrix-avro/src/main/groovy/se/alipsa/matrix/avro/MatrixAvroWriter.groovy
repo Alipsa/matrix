@@ -1,5 +1,7 @@
 package se.alipsa.matrix.avro
 
+import groovy.transform.PackageScope
+
 import org.apache.avro.Conversions
 import org.apache.avro.LogicalTypes
 import org.apache.avro.Schema
@@ -17,9 +19,21 @@ import se.alipsa.matrix.core.util.DecimalColumnProfile
 
 import java.math.RoundingMode
 import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.AccessDeniedException
+import java.nio.file.FileSystemLoopException
+import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.PosixFileAttributeView
+import java.nio.file.attribute.PosixFileAttributes
+import java.nio.file.attribute.PosixFilePermission
+import java.nio.file.attribute.PosixFilePermissions
 import java.sql.Time
 import java.time.*
+import java.util.function.Function
+import java.util.regex.Pattern
 
 /**
  * Writes Matrix objects to Avro Object Container Files (OCF).
@@ -48,6 +62,8 @@ import java.time.*
  */
 class MatrixAvroWriter {
 
+  private static final Pattern UUID_PATTERN = Pattern.compile(
+      '[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}')
   private static final String PATH_NULL_MESSAGE = 'Path cannot be null'
   private static final String OUTPUT_STREAM_NULL_MESSAGE = 'OutputStream cannot be null'
   private static final String OPTIONS_NULL_MESSAGE = 'Options cannot be null'
@@ -56,7 +72,6 @@ class MatrixAvroWriter {
   private static final Object NO_AVRO_VALUE = new Object()
   private static final long MICROS_PER_SECOND = 1_000_000L
   private static final long MILLIS_PER_SECOND = 1_000L
-  private static final int NANOS_PER_MICRO = 1_000
   private static final int NANOS_PER_MILLI = 1_000_000
   /**
    * Write a Matrix to an Avro file.
@@ -69,16 +84,7 @@ class MatrixAvroWriter {
    * @throws IOException if an I/O error occurs or parent directory creation fails
    */
   static void write(Matrix matrix, File file, boolean inferPrecisionAndScale = false) {
-    validateMatrix(matrix)
-    validateFile(file)
-    Schema schema = buildSchema(matrix, inferPrecisionAndScale)
-    DataFileWriter<GenericRecord> dfw = new DataFileWriter<>(new GenericDatumWriter<GenericRecord>(schema))
-    dfw.create(schema, file)
-    try {
-      writeRows(matrix, dfw, schema)
-    } finally {
-      dfw.close()
-    }
+    write(matrix, file, new AvroWriteOptions().inferPrecisionAndScale(inferPrecisionAndScale))
   }
   /**
    * Write a Matrix to an Avro file at the specified Path.
@@ -111,18 +117,7 @@ class MatrixAvroWriter {
    * @throws IOException if an I/O error occurs
    */
   static void write(Matrix matrix, OutputStream out, boolean inferPrecisionAndScale = false) {
-    validateMatrix(matrix)
-    if (out == null) {
-      throw new IllegalArgumentException(OUTPUT_STREAM_NULL_MESSAGE)
-    }
-    Schema schema = buildSchema(matrix, inferPrecisionAndScale)
-    DataFileWriter<GenericRecord> dfw = new DataFileWriter<>(new GenericDatumWriter<GenericRecord>(schema))
-    dfw.create(schema, new NonClosingOutputStream(out))
-    try {
-      writeRows(matrix, dfw, schema)
-    } finally {
-      dfw.close()
-    }
+    write(matrix, out, new AvroWriteOptions().inferPrecisionAndScale(inferPrecisionAndScale))
   }
   /**
    * Write a Matrix to a byte array in Avro format.
@@ -134,17 +129,7 @@ class MatrixAvroWriter {
    * @throws IllegalArgumentException if matrix is null or has no columns
    */
   static byte[] writeBytes(Matrix matrix, boolean inferPrecisionAndScale = false) {
-    validateMatrix(matrix)
-    ByteArrayOutputStream baos = new ByteArrayOutputStream()
-    Schema schema = buildSchema(matrix, inferPrecisionAndScale)
-    DataFileWriter<GenericRecord> dfw = new DataFileWriter<>(new GenericDatumWriter<GenericRecord>(schema))
-    dfw.create(schema, baos)
-    try {
-      writeRows(matrix, dfw, schema)
-    } finally {
-      dfw.close()
-    }
-    return baos.toByteArray()
+    writeBytes(matrix, new AvroWriteOptions().inferPrecisionAndScale(inferPrecisionAndScale))
   }
   // ----------------------------------------------------------------------
   // Methods accepting AvroWriteOptions
@@ -160,19 +145,7 @@ class MatrixAvroWriter {
    * @see AvroWriteOptions
    */
   static void write(Matrix matrix, File file, AvroWriteOptions options) {
-    validateMatrix(matrix)
-    validateFile(file)
-    if (options == null) {
-      throw new IllegalArgumentException(OPTIONS_NULL_MESSAGE)
-    }
-    Schema schema = buildSchema(matrix, options)
-    DataFileWriter<GenericRecord> dfw = createDataFileWriter(schema, options)
-    dfw.create(schema, file)
-    try {
-      writeRows(matrix, dfw, schema)
-    } finally {
-      dfw.close()
-    }
+    write(matrix, file, options) { File target -> new FileOutputStream(target) }
   }
   /**
    * Write a Matrix to an Avro file at the specified Path with configurable options.
@@ -185,10 +158,7 @@ class MatrixAvroWriter {
    * @see AvroWriteOptions
    */
   static void write(Matrix matrix, Path path, AvroWriteOptions options) {
-    if (path == null) {
-      throw new IllegalArgumentException(PATH_NULL_MESSAGE)
-    }
-    write(matrix, path.toFile(), options)
+    write(matrix, path, options) { File target -> new FileOutputStream(target) }
   }
   /**
    * Write a Matrix to an OutputStream in Avro format with configurable options.
@@ -207,17 +177,8 @@ class MatrixAvroWriter {
     if (out == null) {
       throw new IllegalArgumentException(OUTPUT_STREAM_NULL_MESSAGE)
     }
-    if (options == null) {
-      throw new IllegalArgumentException(OPTIONS_NULL_MESSAGE)
-    }
     Schema schema = buildSchema(matrix, options)
-    DataFileWriter<GenericRecord> dfw = createDataFileWriter(schema, options)
-    dfw.create(schema, new NonClosingOutputStream(out))
-    try {
-      writeRows(matrix, dfw, schema)
-    } finally {
-      dfw.close()
-    }
+    writeToStream(matrix, out, schema, options)
   }
   /**
    * Write a Matrix to a byte array in Avro format with configurable options.
@@ -229,20 +190,9 @@ class MatrixAvroWriter {
    * @see AvroWriteOptions
    */
   static byte[] writeBytes(Matrix matrix, AvroWriteOptions options) {
-    validateMatrix(matrix)
-    if (options == null) {
-      throw new IllegalArgumentException(OPTIONS_NULL_MESSAGE)
-    }
-    ByteArrayOutputStream baos = new ByteArrayOutputStream()
-    Schema schema = buildSchema(matrix, options)
-    DataFileWriter<GenericRecord> dfw = createDataFileWriter(schema, options)
-    dfw.create(schema, baos)
-    try {
-      writeRows(matrix, dfw, schema)
-    } finally {
-      dfw.close()
-    }
-    return baos.toByteArray()
+    ByteArrayOutputStream output = new ByteArrayOutputStream()
+    write(matrix, output, options)
+    output.toByteArray()
   }
   /**
    * Write a Matrix to an Avro file with exact decimal logical types inferred from the data.
@@ -285,6 +235,127 @@ class MatrixAvroWriter {
   static byte[] writeExactDecimalBytes(Matrix matrix) {
     writeBytes(matrix, AvroWriteOptions.exactDecimals())
   }
+  /** Opens a writer-owned stream after schema validation, with a test-local opener. */
+  @PackageScope
+  static void write(Matrix matrix, File file, AvroWriteOptions options, Function<File, OutputStream> opener) {
+    validateMatrix(matrix)
+    if (file == null) {
+      throw AvroValidationException.nullParameter('file')
+    }
+    Schema schema = buildSchema(matrix, options)
+    createParentDirectories(file)
+    Path target = file.toPath().toAbsolutePath()
+    int links = 0
+    while (Files.isSymbolicLink(target)) {
+      if (++links > 40) {
+        throw new FileSystemLoopException(target.toString())
+      }
+      target = target.parent.toRealPath().resolve(Files.readSymbolicLink(target))
+    }
+    target = target.parent.toRealPath().resolve(target.fileName)
+    boolean existing = Files.exists(target)
+    if (existing && !Files.isWritable(target)) {
+      throw new AccessDeniedException(target.toString())
+    }
+    if (existing && (!Files.isRegularFile(target) || !Files.isWritable(target.parent))) {
+      writeOwnedStream(matrix, target, schema, options, opener)
+      return
+    }
+    PosixFileAttributeView attributes = existing ? Files.getFileAttributeView(target, PosixFileAttributeView) : null
+    PosixFileAttributes destinationAttributes = attributes == null ? null : attributes.readAttributes()
+    Set<PosixFilePermission> permissions = destinationAttributes == null ? null : destinationAttributes.permissions()
+    Set<PosixFilePermission> stagingPermissions = withOwnerReadWrite(permissions)
+    Path temporaryName = target.parent.resolve(".matrix-avro-${UUID.randomUUID()}.tmp")
+    // Existing private files must remain private throughout staging, not just after replacement.
+    Path temporary = stagingPermissions == null ? Files.createFile(temporaryName)
+        : Files.createFile(temporaryName, PosixFilePermissions.asFileAttribute(stagingPermissions))
+    Closeable cleanup = { Files.deleteIfExists(temporary) } as Closeable
+    AvroResources.withResource(cleanup) {
+      PosixFileAttributeView stagedAttributes = Files.getFileAttributeView(temporary, PosixFileAttributeView)
+      Set<PosixFilePermission> finalPermissions = permissions
+      if (stagedAttributes != null) {
+        if (finalPermissions == null) {
+          finalPermissions = stagedAttributes.readAttributes().permissions()
+        }
+        // chmod is not filtered by umask, unlike the creation attributes.
+        Files.setPosixFilePermissions(temporary, withOwnerReadWrite(finalPermissions))
+      }
+      if (destinationAttributes != null) {
+        if (stagedAttributes.readAttributes().group() != destinationAttributes.group()) {
+          try {
+            stagedAttributes.setGroup(destinationAttributes.group())
+          } catch (IOException ignored) {
+            // Do not write data with group permissions granted to a different group.
+            writeOwnedStream(matrix, target, schema, options, opener)
+            return
+          }
+        }
+      }
+      writeOwnedStream(matrix, temporary, schema, options, opener)
+      FileChannel channel = FileChannel.open(temporary, StandardOpenOption.WRITE)
+      AvroResources.withResource(channel) {
+        channel.force(true)
+      }
+      replaceFromStagedFile(temporary, target, finalPermissions, existing, opener)
+    }
+  }
+
+  private static Set<PosixFilePermission> withOwnerReadWrite(Set<PosixFilePermission> permissions) {
+    permissions == null ? null
+        : (permissions + [PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE]) as Set<PosixFilePermission>
+  }
+
+  private static void replaceFromStagedFile(Path temporary, Path target, Set<PosixFilePermission> permissions,
+                                            boolean existing, Function<File, OutputStream> opener) {
+    boolean differentOwner = existing && Files.getOwner(target) != Files.getOwner(temporary)
+    if (!differentOwner) {
+      if (permissions != null) {
+        Files.setPosixFilePermissions(temporary, permissions)
+      }
+      try {
+        Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        return
+      } catch (AccessDeniedException denied) {
+        if (!existing || !Files.isRegularFile(target) || !Files.isWritable(target)) {
+          throw denied
+        }
+      }
+    }
+    if (permissions != null) {
+      Files.setPosixFilePermissions(temporary, withOwnerReadWrite(permissions))
+    }
+    // Sticky directories may permit writing the file while forbidding replacement.
+    OutputStream output = opener.apply(target.toFile())
+    AvroResources.withResource(output) {
+      Files.copy(temporary, output)
+    }
+  }
+
+  private static void writeOwnedStream(Matrix matrix, Path target, Schema schema, AvroWriteOptions options,
+                                        Function<File, OutputStream> opener) {
+    OutputStream output = opener.apply(target.toFile())
+    AvroResources.withResource(output) {
+      writeToStream(matrix, output, schema, options)
+    }
+  }
+
+  /** Path counterpart of the stream-opening test seam. */
+  @PackageScope
+  static void write(Matrix matrix, Path path, AvroWriteOptions options, Function<File, OutputStream> opener) {
+    if (path == null) {
+      throw new IllegalArgumentException(PATH_NULL_MESSAGE)
+    }
+    write(matrix, path.toFile(), options, opener)
+  }
+
+  private static void writeToStream(Matrix matrix, OutputStream output, Schema schema, AvroWriteOptions options) {
+    DataFileWriter<GenericRecord> writer = createDataFileWriter(schema, options)
+    AvroResources.withResource(writer) {
+      writer.create(schema, new NonClosingOutputStream(output))
+      writeRows(matrix, writer, schema)
+    }
+  }
+
   /**
    * Creates a DataFileWriter configured with the specified options.
    */
@@ -318,15 +389,11 @@ class MatrixAvroWriter {
     }
   }
   /**
-   * Validates the file parameter and ensures parent directory exists.
+   * Creates parent directories after the complete schema has been validated.
    *
-   * @throws AvroValidationException if file is null
    * @throws IOException if parent directory creation fails
    */
-  private static void validateFile(File file) {
-    if (file == null) {
-      throw AvroValidationException.nullParameter('file')
-    }
+  private static void createParentDirectories(File file) {
     File parentDir = file.parentFile
     if (parentDir != null && !parentDir.exists()) {
       if (!parentDir.mkdirs()) {
@@ -405,6 +472,8 @@ class MatrixAvroWriter {
     Map<String, AvroSchemaDecl> declaredSchemas = columnSchemas ?: [:]
     validateDeclaredColumnSchemas(matrix, declaredSchemas)
     Schema record = Schema.createRecord(schemaName, 'Generated by MatrixAvroWriter', namespace, false)
+    AvroSchemaContext context = new AvroSchemaContext(record)
+    declaredSchemas.each { String column, AvroSchemaDecl declaration -> context.reserve(declaration, column, namespace) }
     List<Schema.Field> fields = new ArrayList<>(matrix.columnCount())
     Map<String, ColumnProfile> profiles = analyzeColumns(matrix, inferPrecisionAndScale)
     for (String col : matrix.columnNames()) {
@@ -412,8 +481,8 @@ class MatrixAvroWriter {
       Schema fieldSchema
       AvroSchemaDecl declaredSchema = declaredSchemas.get(col)
       fieldSchema = declaredSchema != null
-          ? declaredSchema.toAvroSchema(col, namespace)
-          : inferredFieldSchema(profiles.get(col), col, inferPrecisionAndScale, namespace)
+          ? context.build(declaredSchema, col, namespace)
+          : inferredFieldSchema(profiles.get(col), col, inferPrecisionAndScale, namespace, context)
       Schema nullable = AvroSchemaUtil.nullableSchema(fieldSchema)
       fields.add(new Schema.Field(col, nullable, null as String, (Object) null))
     }
@@ -421,13 +490,13 @@ class MatrixAvroWriter {
     return record
   }
   private static Schema inferredFieldSchema(ColumnProfile profile, String columnName,
-                                             boolean inferPrecisionAndScale, String namespace) {
+                                             boolean inferPrecisionAndScale, String namespace, AvroSchemaContext context) {
     Class<?> clazz = profile.effectiveType
     if (clazz == List) {
       return listFieldSchema(profile)
     }
     if (clazz == Map) {
-      return profile.recordLike ? recordFieldSchema(profile, columnName, namespace) : mapFieldSchema(profile)
+      return profile.recordLike ? recordFieldSchema(profile, columnName, namespace, context) : mapFieldSchema(profile)
     }
     int[] metadata = (clazz == BigInteger || (clazz == BigDecimal && (inferPrecisionAndScale || profile.forceDecimal)))
         ? profile.decimalMeta() : null
@@ -451,8 +520,8 @@ class MatrixAvroWriter {
         needsDecimal || valueClass == BigInteger ? decimalMeta(numericProfile?.decimalProfile, valueClass == BigInteger) : null)
     Schema.createMap(AvroSchemaUtil.nullableSchema(valueSchema))
   }
-  private static Schema recordFieldSchema(ColumnProfile profile, String columnName, String namespace) {
-    Schema record = Schema.createRecord(columnName + '_record', null, namespace, false)
+  private static Schema recordFieldSchema(ColumnProfile profile, String columnName, String namespace, AvroSchemaContext context) {
+    Schema record = context.generatedRecord(columnName + '_record', namespace)
     List<Schema.Field> fields = []
     profile.recordKeys.each { String fieldName ->
       AvroSchemaUtil.validateAvroFieldName(fieldName, "${columnName}.${fieldName}")
@@ -640,19 +709,26 @@ class MatrixAvroWriter {
       return NO_AVRO_VALUE
     }
     switch (lt.getName()) {
-      case 'date' -> toDateAvroValue(v)
+      case 'date' -> toDateAvroValue(v, columnName)
       case 'time-millis' -> toTimeMillisAvroValue(v)
-      case 'local-timestamp-micros' -> toLocalTimestampMicrosAvroValue(v)
-      case 'timestamp-millis' -> toTimestampMillisAvroValue(v)
-      case 'local-timestamp-millis' -> toLocalTimestampMillisAvroValue(v)
-      case 'uuid' -> v.toString()
+      case 'local-timestamp-micros' -> toLocalTimestampAvroValue(v, MICROS_PER_SECOND, columnName)
+      case 'timestamp-millis' -> toTimestampMillisAvroValue(v, columnName)
+      case 'local-timestamp-millis' -> toLocalTimestampAvroValue(v, MILLIS_PER_SECOND, columnName)
+      case 'uuid' -> toUuidAvroValue(v, columnName)
       case 'decimal' -> toDecimalAvroValue(fieldSchema, v, (LogicalTypes.Decimal) lt, decConv, columnName)
       default -> NO_AVRO_VALUE
     }
   }
-  private static Object toDateAvroValue(Object v) {
+  private static Object toDateAvroValue(Object v, String columnName) {
     Object value = java.sql.Date.isInstance(v) ? ((java.sql.Date) v).toLocalDate() : v
-    LocalDate.isInstance(value) ? (int) ((LocalDate) value).toEpochDay() : NO_AVRO_VALUE
+    if (!(value instanceof LocalDate)) {
+      return NO_AVRO_VALUE
+    }
+    try {
+      Math.toIntExact(value.toEpochDay())
+    } catch (ArithmeticException e) {
+      throw new AvroSchemaException('Date is outside the Avro storage range', columnName, 'date', value.toString(), e)
+    }
   }
   private static Object toTimeMillisAvroValue(Object v) {
     Object value = Time.isInstance(v) ? ((Time) v).toLocalTime() : v
@@ -662,31 +738,51 @@ class MatrixAvroWriter {
     int nanosMs = ((LocalTime) value).getNano().intdiv(NANOS_PER_MILLI)
     (int) (((LocalTime) value).toSecondOfDay() * MILLIS_PER_SECOND + nanosMs)
   }
-  private static Object toLocalTimestampMicrosAvroValue(Object v) {
-    if (!LocalDateTime.isInstance(v)) {
-      return NO_AVRO_VALUE
+  private static Object toUuidAvroValue(Object value, String columnName) {
+    String text = String.valueOf(value)
+    if (!UUID_PATTERN.matcher(text).matches()) {
+      throw new AvroSchemaException('Invalid UUID string', columnName, '8-4-4-4-12 hexadecimal UUID', text)
     }
-    int nanosUs = ((LocalDateTime) v).getNano().intdiv(NANOS_PER_MICRO)
-    ((LocalDateTime) v).toEpochSecond(ZoneOffset.UTC) * MICROS_PER_SECOND + nanosUs
+    text
   }
-  private static Object toTimestampMillisAvroValue(Object v) {
-    if (Date.isInstance(v)) {
-      return ((Date) v).getTime()
-    }
-    if (Instant.isInstance(v)) {
-      return ((Instant) v).toEpochMilli()
-    }
-    if (!LocalDateTime.isInstance(v)) {
-      return NO_AVRO_VALUE
-    }
-    ((LocalDateTime) v).toInstant(ZoneOffset.UTC).toEpochMilli()
+
+  private static Object toLocalTimestampAvroValue(Object value, long unitsPerSecond, String columnName) {
+    value instanceof LocalDateTime ? checkedLocalTimestamp(value, unitsPerSecond, columnName) : NO_AVRO_VALUE
   }
-  private static Object toLocalTimestampMillisAvroValue(Object v) {
-    if (!LocalDateTime.isInstance(v)) {
-      return NO_AVRO_VALUE
+
+  /** Converts a local timestamp to checked epoch units, truncating subunit precision. */
+  @PackageScope
+  static long checkedLocalTimestamp(LocalDateTime value, long unitsPerSecond, String columnName) {
+    try {
+      long seconds = value.toEpochSecond(ZoneOffset.UTC)
+      long fraction = value.nano.intdiv(1_000_000_000L.intdiv(unitsPerSecond))
+      long safeSeconds = Long.MAX_VALUE.intdiv(unitsPerSecond) - 1
+      if (seconds > -safeSeconds && seconds < safeSeconds) {
+        return seconds * unitsPerSecond + fraction
+      }
+      (BigInteger.valueOf(seconds) * BigInteger.valueOf(unitsPerSecond) + BigInteger.valueOf(fraction)).longValueExact()
+    } catch (ArithmeticException e) {
+      throw new AvroSchemaException('Local timestamp is outside the Avro storage range',
+          columnName, "local timestamp ($unitsPerSecond units/second)", value.toString(), e)
     }
-    int nanosMs = ((LocalDateTime) v).getNano().intdiv(NANOS_PER_MILLI)
-    ((LocalDateTime) v).toEpochSecond(ZoneOffset.UTC) * MILLIS_PER_SECOND + nanosMs
+  }
+
+  private static Object toTimestampMillisAvroValue(Object value, String columnName) {
+    try {
+      if (value instanceof Date) {
+        return value.time
+      }
+      if (value instanceof Instant) {
+        return value.toEpochMilli()
+      }
+      if (value instanceof LocalDateTime) {
+        return value.toInstant(ZoneOffset.UTC).toEpochMilli()
+      }
+      NO_AVRO_VALUE
+    } catch (ArithmeticException e) {
+      throw new AvroSchemaException('Timestamp is outside the Avro storage range',
+          columnName, 'timestamp-millis', value.toString(), e)
+    }
   }
   private static Object toDecimalAvroValue(Schema fieldSchema, Object v, LogicalTypes.Decimal dec,
                                            Conversions.DecimalConversion decConv, String columnName) {
@@ -1051,6 +1147,16 @@ class MatrixAvroWriter {
 
     private NonClosingOutputStream(OutputStream out) {
       super(out)
+    }
+
+    @Override
+    void write(byte[] bytes, int offset, int length) throws IOException {
+      out.write(bytes, offset, length)
+    }
+
+    @Override
+    void write(byte[] bytes) throws IOException {
+      out.write(bytes)
     }
 
     @Override

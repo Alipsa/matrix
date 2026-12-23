@@ -1,5 +1,6 @@
 package se.alipsa.matrix.avro
 
+import org.apache.avro.Conversions
 import org.apache.avro.LogicalType
 import org.apache.avro.LogicalTypes
 import org.apache.avro.Schema
@@ -37,6 +38,7 @@ import java.time.*
  */
 class MatrixAvroReader {
 
+  private static final Conversions.UUIDConversion UUID_CONVERSION = new Conversions.UUIDConversion()
   private static final Map<String, LogicalValueConversion> LOGICAL_CONVERSIONS = [
       'date': new LogicalValueConversion(LocalDate, { Object value -> toLocalDate(value) }),
       'time-millis': new LogicalValueConversion(LocalTime, { Object value -> toLocalTimeMillis(value) }),
@@ -606,6 +608,9 @@ class MatrixAvroReader {
   private static Object convertLogicalValue(LogicalType lt, Schema schema, Object v) {
     if (LogicalTypes.Decimal.isInstance(lt)) {
       return toDecimalValue((LogicalTypes.Decimal) lt, schema, v)
+    }
+    if (lt.name == 'uuid' && v instanceof GenericFixed) {
+      return UUID_CONVERSION.fromFixed(v, schema, lt).toString()
     }
     LOGICAL_CONVERSIONS.get(lt.name)?.converter?.call(v)
   }

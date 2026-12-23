@@ -1,0 +1,6 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>test</groupId><artifactId>avro-consumer</artifactId><version>1</version>
+  <repositories><repository><id>avro-consumer-check</id><url>${consumerRepository}</url></repository></repositories>
+  <dependencies><dependency><groupId>se.alipsa.matrix</groupId><artifactId>matrix-avro</artifactId><version>${consumerVersion}</version></dependency></dependencies>
+</project>

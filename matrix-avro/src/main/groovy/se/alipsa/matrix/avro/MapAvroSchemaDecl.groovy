@@ -25,8 +25,7 @@ class MapAvroSchemaDecl extends AvroSchemaDecl {
   @Override
   @PackageScope
   Schema toAvroSchema(String defaultName, String namespace) {
-    Schema valueSchema = valueType.toAvroSchema("${defaultName}_value", namespace)
-    Schema.createMap(AvroSchemaUtil.nullableSchema(valueSchema))
+    AvroSchemaContext.standalone(this, defaultName, namespace)
   }
 
 }

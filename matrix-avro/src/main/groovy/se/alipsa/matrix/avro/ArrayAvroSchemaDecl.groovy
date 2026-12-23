@@ -25,8 +25,7 @@ class ArrayAvroSchemaDecl extends AvroSchemaDecl {
   @Override
   @PackageScope
   Schema toAvroSchema(String defaultName, String namespace) {
-    Schema elementSchema = elementType.toAvroSchema("${defaultName}_item", namespace)
-    Schema.createArray(AvroSchemaUtil.nullableSchema(elementSchema))
+    AvroSchemaContext.standalone(this, defaultName, namespace)
   }
 
 }
