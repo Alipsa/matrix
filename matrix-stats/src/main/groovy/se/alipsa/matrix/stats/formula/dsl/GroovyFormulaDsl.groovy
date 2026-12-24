@@ -2,6 +2,8 @@ package se.alipsa.matrix.stats.formula.dsl
 
 import groovy.transform.CompileDynamic
 
+import se.alipsa.matrix.stats.formula.FormulaExpression
+
 /**
  * Closure delegate for Groovy-native formula expressions.
  *
@@ -141,6 +143,67 @@ class GroovyFormulaDsl {
       throw new IllegalArgumentException('df cannot be null')
     }
     new FunctionTermExpr(SMOOTH_FUNCTION, [expression, df])
+  }
+
+  /**
+   * Creates a smooth with named k/bs options.
+   * @param options k (default 10) and bs (default tp); use cr before tp implementation
+   * @param expression numeric predictor expression
+   * @return the smooth term
+   */
+  TermExpr smooth(Map<String, ?> options, TermExpr expression) {
+    namedSmooth(options, expression, null)
+  }
+
+  /**
+   * Creates a legacy-df smooth with named basis selection.
+   * @param options bs option; k conflicts with positional df
+   * @param expression numeric predictor expression
+   * @param df requested centered output dimension
+   * @return the smooth term
+   */
+  TermExpr smooth(Map<String, ?> options, TermExpr expression, Number df) {
+    namedSmooth(options, expression, df)
+  }
+
+  /**
+   * Creates a smooth with named options; alias of smooth.
+   * @param options k and bs options
+   * @param expression numeric predictor expression
+   * @return the smooth term
+   */
+  TermExpr s(Map<String, ?> options, TermExpr expression) {
+    smooth(options, expression)
+  }
+
+  /**
+   * Creates a positional-df smooth with a named basis; alias of smooth.
+   * @param options bs option
+   * @param expression numeric predictor expression
+   * @param df requested centered output dimension
+   * @return the smooth term
+   */
+  TermExpr s(Map<String, ?> options, TermExpr expression, Number df) {
+    smooth(options, expression, df)
+  }
+
+  private static TermExpr namedSmooth(Map<String, ?> options, TermExpr expression, Number df) {
+    List<Object> arguments = [expression]
+    if (df != null) {
+      arguments << df
+    }
+    options.each { String name, Object value ->
+      FormulaExpression literal
+      if (value instanceof Number) {
+        literal = new FormulaExpression.NumberLiteral(value as BigDecimal, "${value}", 0, 0)
+      } else if (value instanceof String) {
+        literal = new FormulaExpression.StringLiteral(value, 0, 0)
+      } else {
+        throw new IllegalArgumentException("Invalid smooth option '${name}'")
+      }
+      arguments << new FormulaExpression.NamedArgument(name, literal, 0, 0)
+    }
+    new FunctionTermExpr(SMOOTH_FUNCTION, arguments)
   }
 
   /**

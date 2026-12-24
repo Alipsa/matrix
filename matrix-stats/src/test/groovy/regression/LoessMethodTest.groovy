@@ -25,7 +25,7 @@ class LoessMethodTest {
     // R 4.6.1: predict(loess(y ~ x, span=s, degree=2, surface="direct"))[1:4].
     [0.5d: [2.06271888d, 4.03179696d, 5.99890548d, 7.97789131d],
      0.75d: [2.05362005d, 4.02989285d, 6.02134370d, 8.02866459d]].each { double span, List<Double> expected ->
-      def result = new LoessMethod().fit(ModelFrame.of('y ~ x', data).evaluate(), new LoessOptions(span))
+      def result = new LoessMethod().fit(ModelFrame.of('y ~ x', data).evaluate(), new LoessOptions(span, 2, 'direct'))
       double[] fittedValues = result.fittedValues
       expected.eachWithIndex { double value, int i -> assertEquals(value, fittedValues[i], 1e-6d) }
     }
@@ -102,7 +102,7 @@ class LoessMethodTest {
 
     // Weighted fit
     ModelFrameResult weightedFrame = ModelFrame.of('y ~ x', data).weights('w').evaluate()
-    FitResult weighted = (FitRegistry.instance().get('loess') as LoessMethod).fit(weightedFrame, new LoessOptions(0.75d))
+    FitResult weighted = (FitRegistry.instance().get('loess') as LoessMethod).fit(weightedFrame, new LoessOptions(1.0d, 2, 'direct'))
 
     // Unweighted fit (no weights column)
     Matrix unwData = Matrix.builder()
@@ -111,7 +111,7 @@ class LoessMethodTest {
       .types([BigDecimal, BigDecimal])
       .build()
     ModelFrameResult unwFrame = ModelFrame.of('y ~ x', unwData).evaluate()
-    FitResult unweighted = (FitRegistry.instance().get('loess') as LoessMethod).fit(unwFrame, new LoessOptions(0.75d))
+    FitResult unweighted = (FitRegistry.instance().get('loess') as LoessMethod).fit(unwFrame, new LoessOptions(1.0d, 2, 'direct'))
 
     assertEquals(6, weighted.fittedValues.length)
     // Weighted fit at x=1 should be closer to 10 than unweighted
@@ -193,7 +193,7 @@ class LoessMethodTest {
     Matrix data = Matrix.builder().columns([x: [1,1,2,2,3,3,4,4,5,5,6,6],
       y: [2.1,1.9,4.1,3.8,6.2,5.9,8.1,7.8,10.2,9.9,12.1,11.8]]).types(Integer, BigDecimal).build()
     // R 4.6.1 loess(y~x,span=.61,degree=2,control=loess.control(surface='direct'))$fitted.
-    def fit = new LoessMethod().fit(ModelFrame.of('y~x', data).evaluate(), new LoessOptions(0.61, 2))
+    def fit = new LoessMethod().fit(ModelFrame.of('y~x', data).evaluate(), new LoessOptions(0.61, 2, 'direct'))
     assertArrayEquals([2d,2d,3.95d,3.95d,6.05d,6.05d,7.95d,7.95d,10.05d,10.05d,11.95d,11.95d] as double[], fit.fittedValues, 1e-9)
   }
 }

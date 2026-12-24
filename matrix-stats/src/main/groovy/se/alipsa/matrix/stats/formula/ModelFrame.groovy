@@ -349,7 +349,7 @@ final class ModelFrame {
     new ModelFrameResult(
       designMatrix.data, responseValues, responseName, normalized.includeIntercept,
       designMatrix.predictorNames, resolvedWeights, resolvedOffset, droppedRows, normalized,
-      designMatrix.terms
+      designMatrix.terms, designMatrix.fittedDesign
     )
   }
 
@@ -506,6 +506,8 @@ final class ModelFrame {
       collectVariableNamesFromExpression(expression.left, names)
       collectVariableNamesFromExpression(expression.right, names)
     } else if (expression instanceof FormulaExpression.Grouping) {
+      collectVariableNamesFromExpression(expression.expression, names)
+    } else if (expression instanceof FormulaExpression.NamedArgument) {
       collectVariableNamesFromExpression(expression.expression, names)
     } else if (expression instanceof FormulaExpression.FunctionCall) {
       for (FormulaExpression arg : expression.arguments) {

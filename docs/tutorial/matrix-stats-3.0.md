@@ -112,10 +112,12 @@ Formula terms now follow interaction degree and first appearance; use coefficien
 instead of assuming alphabetical positions. NaN is missing under the selected NA policy,
 including weights and offsets. Linear-model aliases are NaN in primitive arrays and null
 in list accessors. Polynomial regression and confidence bands use a centered/scaled basis.
-Loess defaults to degree 2 and span 0.75, accepts spans in (0,1], and computes the direct
-surface; its neighbourhood size is floor(n·span). GAM smooths use an identity ridge penalty,
-and standard errors do not account for smoothing effective degrees of freedom.
+Loess changes from released 2.5.3's degree 1/direct defaults to degree 2/interpolate,
+with span 0.75 and cell 0.2. Direct mode remains explicit. Neighborhood size follows R's
+`min(n, floor(n*span + 1e-5))`. GAM uses cr/tp curvature penalties, total-EDF residual
+scale and Bayesian standard errors; automatic REML replaces fixed ridge lambda=1.
+The separately profiled `remlScale` evaluates REML and differs from reported residual `scale`.
 
 Unit-root critical values and common-sample MAIC/AIC lag selection changed; automatic lag
 choices and conclusions can therefore change. Pass an explicit lag when comparing historical
-results. Durbin-Watson's alternative overload is deprecated because it computes no p-value.
+results. Durbin–Watson's residuals/alternative overload was removed; use the response/design or ModelFrame API for inference.

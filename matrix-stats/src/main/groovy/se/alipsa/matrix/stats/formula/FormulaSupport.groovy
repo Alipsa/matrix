@@ -2,12 +2,16 @@ package se.alipsa.matrix.stats.formula
 
 import groovy.transform.PackageScope
 
+import se.alipsa.matrix.core.util.Logger
+
 /**
  * Internal parsing and normalization support for formula handling.
  */
 @PackageScope
 @SuppressWarnings(['DuplicateNumberLiteral', 'DuplicateStringLiteral'])
 final class FormulaSupport {
+
+  private static final Logger log = Logger.getLogger(FormulaSupport)
 
   private FormulaSupport() {
   }
@@ -33,10 +37,15 @@ final class FormulaSupport {
 
   static NormalizedFormula normalize(ParsedFormula parsedFormula) {
     FormulaExpression normalizedResponse = normalizeResponse(parsedFormula.response)
+    List<String> adjusted = []
+    FormulaExpression predictors = SmoothSpecification.normalizeTree(parsedFormula.predictors, adjusted)
+    if (!adjusted.isEmpty()) {
+      log.warn("Smooth minimum dimension adjusted: ${adjusted.join('; ')}")
+    }
     boolean includeIntercept = true
     Set<FormulaTerm> terms = [] as LinkedHashSet<FormulaTerm>
 
-    for (SignedExpression component : flattenSignedExpressions(parsedFormula.predictors, 1)) {
+    for (SignedExpression component : flattenSignedExpressions(predictors, 1)) {
       Boolean interceptDirective = interceptDirective(component.expression)
       if (interceptDirective != null) {
         includeIntercept = component.sign > 0 ? interceptDirective : !interceptDirective
@@ -475,6 +484,8 @@ final class FormulaSupport {
     LPAREN,
     RPAREN,
     COMMA,
+    ASSIGN,
+    STRING,
     DOT,
     EOF
   }
@@ -519,6 +530,10 @@ final class FormulaSupport {
           tokens << identifier(start)
           continue
         }
+        if ((int) current in [39, 34]) {
+          tokens << stringLiteral(current, start)
+          continue
+        }
         FormulaToken singleCharacterToken = singleCharacterToken(current, start)
         if (singleCharacterToken != null) {
           tokens << singleCharacterToken
@@ -553,10 +568,39 @@ final class FormulaSupport {
         case '(' -> new FormulaToken(TokenType.LPAREN, '(', start, ++index)
         case ')' -> new FormulaToken(TokenType.RPAREN, ')', start, ++index)
         case ',' -> new FormulaToken(TokenType.COMMA, ',', start, ++index)
+        case '=' -> new FormulaToken(TokenType.ASSIGN, '=', start, ++index)
         case '.' -> new FormulaToken(TokenType.DOT, '.', start, ++index)
         case '`' -> backtickIdentifier(start)
         default -> null
       }
+    }
+
+    private FormulaToken stringLiteral(char quote, int start) {
+      index++
+      StringBuilder value = new StringBuilder()
+      while (index < source.length()) {
+        char current = source.charAt(index++)
+        if (current == quote) {
+          return new FormulaToken(TokenType.STRING, value.toString(), start, index)
+        }
+        if ((int) current == 92) {
+          if (index >= source.length()) {
+            throw parseError('Unterminated string escape', start)
+          }
+          char escaped = source.charAt(index++)
+          String decoded = switch ((int) escaped) {
+            case 92, 39, 34 -> String.valueOf(escaped)
+            case 110 -> Character.toString(10)
+            case 114 -> Character.toString(13)
+            case 116 -> Character.toString(9)
+            default -> throw parseError('Unsupported string escape', index - 1)
+          }
+          value.append(decoded)
+        } else {
+          value.append(current)
+        }
+      }
+      throw parseError('Unterminated string literal', start)
     }
 
     private FormulaToken identifier(int start) {
@@ -732,6 +776,9 @@ final class FormulaSupport {
       if (token.type == TokenType.BACKTICK_IDENTIFIER) {
         return new FormulaExpression.Variable(token.text, true, token.start, token.end)
       }
+      if (token.type == TokenType.STRING) {
+        return new FormulaExpression.StringLiteral(token.text, token.start, token.end)
+      }
       if (token.type == TokenType.NUMBER) {
         return new FormulaExpression.NumberLiteral(new BigDecimal(token.text), token.text, token.start, token.end)
       }
@@ -750,7 +797,14 @@ final class FormulaSupport {
       List<FormulaExpression> arguments = []
       if (!match(TokenType.RPAREN)) {
         do {
-          arguments << parseExpression()
+          if (peek().type == TokenType.IDENTIFIER && tokens[index + 1].type == TokenType.ASSIGN) {
+            FormulaToken argumentName = advance()
+            advance()
+            FormulaExpression value = parseExpression()
+            arguments << new FormulaExpression.NamedArgument(argumentName.text, value, argumentName.start, value.end)
+          } else {
+            arguments << parseExpression()
+          }
         } while (match(TokenType.COMMA))
         FormulaToken closing = expect(TokenType.RPAREN, "Expected ')' after function arguments")
         return new FormulaExpression.FunctionCall(nameToken.text, arguments, nameToken.start, closing.end)

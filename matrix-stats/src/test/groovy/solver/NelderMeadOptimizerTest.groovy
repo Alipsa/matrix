@@ -10,6 +10,27 @@ import se.alipsa.matrix.stats.solver.NelderMeadOptimizer
 class NelderMeadOptimizerTest {
 
   @Test
+  void replacesNonfiniteVerticesAndExploresForAFeasibleAnchor() {
+    int calls = 0
+    MultivariateObjective objective = { double[] point ->
+      calls++
+      point[0] < 2d || point[1] < -1d ? Double.POSITIVE_INFINITY :
+        (point[0] - 3d)**2 + (point[1] - 0.25d)**2
+    } as MultivariateObjective
+    def result = NelderMeadOptimizer.minimize(objective, [0d, 0d] as double[], [1d, 1d] as double[], 500, 1e-10d, 1e-10d)
+    assertTrue(result.converged)
+    assertArrayEquals([3d, 0.25d] as double[], result.point, 1e-6d)
+    assertEquals(calls, result.evaluations)
+    assertTrue(calls <= 500)
+    def invalid = NelderMeadOptimizer.minimize({ double[] point -> Double.NaN } as MultivariateObjective,
+      [0d, 0d] as double[], [1d, 1d] as double[], 17, 1e-10d, 1e-10d)
+    assertFalse(invalid.converged)
+    assertEquals('no admissible point', invalid.status)
+    assertEquals(17, invalid.evaluations)
+    assertNull(invalid.objectiveValue)
+  }
+
+  @Test
   void reflectionIsRetainedWhenExpansionHasNoBudget() {
     [false, true].each { boolean lists ->
       int calls = 0
@@ -48,7 +69,7 @@ class NelderMeadOptimizerTest {
         assertTrue(evaluated.size() <= budget)
         assertEquals(evaluated.size(), result.evaluations)
         assertEquals(evaluate(result.point), result.value)
-        assertEquals(evaluated.collect { it.value }.min(), result.value)
+        assertEquals(evaluated*.value.min(), result.value)
         assertTrue(evaluated.any { Arrays.equals(it.point as double[], result.point) && it.value == result.value })
         if (budget == 3) {
           assertEquals(0, result.iterations)

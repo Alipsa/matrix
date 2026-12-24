@@ -18,6 +18,7 @@ final class ModelFrameResult {
   final List<Integer> droppedRows
   final NormalizedFormula formula
   final Terms terms
+  final FittedDesign fittedDesign
 
   /**
    * Creates a model frame result.
@@ -32,6 +33,7 @@ final class ModelFrameResult {
    * @param droppedRows original row indices removed by subset and NA handling
    * @param formula the fully resolved normalized formula
    * @param terms metadata mapping formula terms to design matrix columns
+   * @param fittedDesign frozen encoding state, default null for legacy manually built frames
    */
   @SuppressWarnings('ParameterCount')
   ModelFrameResult(
@@ -44,7 +46,8 @@ final class ModelFrameResult {
     List<Number> offset,
     List<Integer> droppedRows,
     NormalizedFormula formula,
-    Terms terms
+    Terms terms,
+    FittedDesign fittedDesign = null
   ) {
     this.data = requireNonNull(data, 'data')
     this.response = List.copyOf(requireNonNull(response, 'response'))
@@ -56,6 +59,7 @@ final class ModelFrameResult {
     this.droppedRows = List.copyOf(requireNonNull(droppedRows, 'droppedRows'))
     this.formula = requireNonNull(formula, 'formula')
     this.terms = requireNonNull(terms, 'terms')
+    this.fittedDesign = fittedDesign
   }
 
   private static <T> T requireNonNull(T value, String label) {

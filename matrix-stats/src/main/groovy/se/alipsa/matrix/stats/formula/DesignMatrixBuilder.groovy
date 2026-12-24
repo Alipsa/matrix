@@ -1,6 +1,7 @@
 package se.alipsa.matrix.stats.formula
 
 import se.alipsa.matrix.core.Matrix
+import se.alipsa.matrix.stats.util.LeastSquaresKernel
 
 /**
  * Builds the predictor-side design matrix for a normalized formula.
@@ -15,6 +16,7 @@ import se.alipsa.matrix.core.Matrix
  * only a reference level after filtering, the returned {@link Terms} metadata preserves
  * that dropped-term state even though no predictor column is emitted.
  */
+@SuppressWarnings('DuplicateNumberLiteral')
 final class DesignMatrixBuilder {
 
   private final Matrix data
@@ -23,16 +25,24 @@ final class DesignMatrixBuilder {
   private final ExpressionEvaluator evaluator
   private final Map<String, ContrastType> contrastConfig
   private final ContrastType defaultContrast
+  private final Map<String, List<String>> trainingLevels = [:]
+  private final Map<String, SmoothBasis> smooths = [:]
+  private final List<double[]> unpenalizedColumns = []
+  private final Map<String, Integer> smoothNameCounts = [:]
+  private final Map<String, SmoothBasis> fittedSmooths
 
   DesignMatrixBuilder(
     Matrix data,
     Map<String, List<?>> env,
     Map<String, ContrastType> contrastConfig,
-    ContrastType defaultContrast
+    ContrastType defaultContrast,
+    Map<String, List<String>> fittedLevels = [:],
+    Map<String, SmoothBasis> fittedSmooths = null
   ) {
     this.data = data
+    this.fittedSmooths = fittedSmooths
     this.env = env
-    this.encoder = new CategoricalEncoder(data)
+    this.encoder = new CategoricalEncoder(data, fittedLevels)
     this.evaluator = new ExpressionEvaluator(data, env)
     this.contrastConfig = contrastConfig ?: [:]
     this.defaultContrast = defaultContrast ?: ContrastType.TREATMENT
@@ -46,6 +56,13 @@ final class DesignMatrixBuilder {
    *   and aligned {@link Terms} metadata
    */
   DesignMatrix build(NormalizedFormula formula) {
+    unpenalizedColumns.clear()
+    smoothNameCounts.clear()
+    trainingLevels.clear()
+    smooths.clear()
+    if (formula.includeIntercept) {
+      unpenalizedColumns.add(([1.0d] * data.rowCount()) as double[])
+    }
     List<String> predictorNames = []
     List<List<BigDecimal>> predictorColumns = []
     List<Terms.TermInfo> termInfos = []
@@ -53,25 +70,10 @@ final class DesignMatrixBuilder {
     List<FormulaTerm> orderedTerms = formula.predictorTerms.toList().sort { FormulaTerm a, FormulaTerm b ->
       a.factors.size() <=> b.factors.size()
     }
-    Set<Set<String>> earlier = new LinkedHashSet<>()
-    earlier.add(new LinkedHashSet<String>())
-    String fullFactor = null
-    if (!formula.includeIntercept) {
-      fullFactor = orderedTerms.collectMany { FormulaTerm term -> term.factors }.find { FormulaExpression factor ->
-        factor instanceof FormulaExpression.Variable && encoder.isCategorical((factor as FormulaExpression.Variable).name)
-      }?.asFormulaString()
-    }
+    Map<FormulaTerm, Map<String, Boolean>> codings = termCoding(orderedTerms, formula.includeIntercept)
+    Map<FormulaTerm, List<ColumnInfo>> prepared = prepareParametricTerms(orderedTerms, codings)
     for (FormulaTerm term : orderedTerms) {
-      Map<String, Boolean> coding = [:]
-      Set<String> factors = term.factors*.asFormulaString() as Set<String>
-      term.factors.each { FormulaExpression factor ->
-        String key = factor.asFormulaString()
-        Set<String> margin = new LinkedHashSet<>(factors)
-        margin.remove(key)
-        coding[key] = key == fullFactor && term == orderedTerms.find { it.factors*.asFormulaString().contains(fullFactor) } || !earlier.any { Set<String> preceding -> preceding.containsAll(margin) }
-      }
-      List<ColumnInfo> columns = encodeTerm(term, coding)
-      earlier.add(factors)
+      List<ColumnInfo> columns = prepared.containsKey(term) ? prepared[term] : encodeTerm(term, codings[term])
       if (columns.isEmpty()) {
         termInfos << new Terms.TermInfo(
           term,
@@ -108,7 +110,45 @@ final class DesignMatrixBuilder {
     Terms terms = new Terms(formula.response, formula.includeIntercept, termInfos)
     Matrix designMatrix = buildMatrix(predictorNames, predictorColumns)
 
-    new DesignMatrix(designMatrix, predictorNames, terms)
+    new DesignMatrix(designMatrix, predictorNames, terms,
+      new FittedDesign(formula, trainingLevels, contrastConfig, defaultContrast, predictorNames, smooths))
+  }
+
+  private Map<FormulaTerm, Map<String, Boolean>> termCoding(List<FormulaTerm> orderedTerms, boolean intercept) {
+    Set<Set<String>> earlier = new LinkedHashSet<>()
+    earlier.add(new LinkedHashSet<String>())
+    String fullFactor = null
+    if (!intercept) {
+      fullFactor = orderedTerms.collectMany { FormulaTerm term -> term.factors }.find { FormulaExpression factor ->
+        factor instanceof FormulaExpression.Variable && encoder.isCategorical((factor as FormulaExpression.Variable).name)
+      }?.asFormulaString()
+    }
+    Map<FormulaTerm, Map<String, Boolean>> result = [:]
+    for (FormulaTerm term : orderedTerms) {
+      Map<String, Boolean> coding = [:]
+      Set<String> factors = term.factors*.asFormulaString() as Set<String>
+      term.factors.each { FormulaExpression factor ->
+        String key = factor.asFormulaString()
+        Set<String> margin = new LinkedHashSet<>(factors)
+        margin.remove(key)
+        coding[key] = key == fullFactor && term == orderedTerms.find { it.factors*.asFormulaString().contains(fullFactor) } ||
+          !earlier.any { Set<String> preceding -> preceding.containsAll(margin) }
+      }
+      result[term] = coding
+      earlier.add(factors)
+    }
+    result
+  }
+
+  private Map<FormulaTerm, List<ColumnInfo>> prepareParametricTerms(List<FormulaTerm> terms,
+      Map<FormulaTerm, Map<String, Boolean>> codings) {
+    Map<FormulaTerm, List<ColumnInfo>> result = [:]
+    terms.findAll { FormulaTerm term -> !term.factors.any { SmoothSpecification.containsSmooth(it) } }.each { FormulaTerm term ->
+      List<ColumnInfo> columns = encodeTerm(term, codings[term])
+      result[term] = columns
+      columns.each { ColumnInfo column -> unpenalizedColumns.add(column.values*.doubleValue() as double[]) }
+    }
+    result
   }
 
   private List<ColumnInfo> encodeTerm(FormulaTerm term, Map<String, Boolean> coding) {
@@ -126,7 +166,7 @@ final class DesignMatrixBuilder {
       if (call.name.equalsIgnoreCase('poly')) {
         return encodePoly(call)
       }
-      if (call.name.equalsIgnoreCase('s')) {
+      if (SmoothSpecification.isSmooth(call.name)) {
         return encodeSmooth(call)
       }
     }
@@ -140,6 +180,7 @@ final class DesignMatrixBuilder {
         ContrastType contrast = contrastConfig.getOrDefault(varName, defaultContrast)
         Map<String, List<BigDecimal>> encoded = indicators ? encoder.encodeIndicators(varName) : encoder.encode(varName, contrast)
         List<String> levels = encoder.levels(varName)
+        trainingLevels[varName] = levels
         if (encoded.isEmpty()) {
           return []
         }
@@ -184,49 +225,59 @@ final class DesignMatrixBuilder {
     result
   }
 
-  private static final int DEFAULT_SMOOTH_DF = 4
-  private static final int MAX_SMOOTH_ARGUMENTS = 2
   private static final int POLY_ARGUMENTS = 2
 
   private List<ColumnInfo> encodeSmooth(FormulaExpression.FunctionCall call) {
-    if (call.arguments.isEmpty() || call.arguments.size() > MAX_SMOOTH_ARGUMENTS) {
-      throw new IllegalArgumentException("s() requires 1 or 2 arguments (variable and optional df), got ${call.arguments.size()}")
+    SmoothSpecification specification = SmoothSpecification.fromCanonical(call)
+    List<BigDecimal> values = evaluator.evaluate(specification.predictor)
+    double[] x = values*.doubleValue() as double[]
+    String label = call.asFormulaString()
+    SmoothBasis fitted = fittedSmooths == null ? SmoothBasis.fit(x, specification.k, specification.basis, linearAlreadyRepresented(x)) : fittedSmooths[label]
+    if (fitted == null) {
+      throw new IllegalStateException("No frozen smooth basis for '${label}'")
     }
-
-    FormulaExpression varExpr = call.arguments[0]
-    int df = DEFAULT_SMOOTH_DF
-    if (call.arguments.size() == MAX_SMOOTH_ARGUMENTS) {
-      FormulaExpression dfExpr = call.arguments[1]
-      if (!(dfExpr instanceof FormulaExpression.NumberLiteral)) {
-        throw new IllegalArgumentException('s() df must be a numeric literal')
-      }
-      BigDecimal dfValue = (dfExpr as FormulaExpression.NumberLiteral).value
-      if (dfValue.scale() > 0 || dfValue < 1) {
-        throw new IllegalArgumentException("s() df must be an integer >= 1, got ${dfValue}")
-      }
-      df = dfValue.intValue()
+    smooths[label] = fitted
+    double[][] basis = fitted.evaluate(x)
+    String baseName = generateColumnName(specification.predictor)
+    int occurrence = smoothNameCounts.getOrDefault(baseName, 0) + 1
+    smoothNameCounts[baseName] = occurrence
+    if (occurrence > 1) {
+      baseName = "${baseName}_${occurrence}"
     }
-
-    List<BigDecimal> baseValues = evaluator.evaluate(varExpr)
-    String baseName = generateColumnName(varExpr)
-
-    double[] x = new double[baseValues.size()]
-    for (int i = 0; i < baseValues.size(); i++) {
-      x[i] = baseValues[i].doubleValue()
+    if (fitted.dimension > fitted.rank) {
+      double center = (x.sum() as double) / x.length
+      unpenalizedColumns.add(x.collect { double value -> value - center } as double[])
     }
-    double[][] basis = SplineBasisExpander.naturalCubicSplineBasis(x, df)
-
-    List<ColumnInfo> result = []
-    for (int j = 0; j < df; j++) {
-      String colName = "s_${baseName}_${j + 1}"
-      List<BigDecimal> values = (0..<baseValues.size()).collect { int i -> basis[i][j] as BigDecimal }
-      // Mark as smooth so GamMethod can apply penalty selectively
-      result << new ColumnInfo(colName, values, false, [], true)
+    (0..<fitted.dimension).collect { int column ->
+      new ColumnInfo("s_${baseName}_${column + 1}", (0..<x.length).collect { int row ->
+        BigDecimal.valueOf(basis[row][column])
+      }, false, [], true)
     }
-    result
+  }
+
+  private boolean linearAlreadyRepresented(double[] x) {
+    if (unpenalizedColumns.isEmpty()) {
+      return false
+    }
+    double mean = (x.sum() as double) / x.length
+    double[] centered = x.collect { double value -> value - mean } as double[]
+    double[][] parametric = (0..<x.length).collect { int row ->
+      unpenalizedColumns.collect { double[] column -> column[row] } as double[]
+    } as double[][]
+    def qr = LeastSquaresKernel.factorize(parametric)
+    double[] transformed = qr.applyQt(centered)
+    double remainder = 0.0d
+    for (int i = qr.rank; i < transformed.length; i++) {
+      remainder = Math.hypot(remainder, transformed[i])
+    }
+    double norm = Math.sqrt(centered.sum { double value -> value * value } as double)
+    remainder <= 1e-10d * norm
   }
 
   private List<ColumnInfo> encodeInteraction(FormulaTerm term, Map<String, Boolean> coding) {
+    if (term.factors.any { SmoothSpecification.containsSmooth(it) }) {
+      throw new IllegalArgumentException("Smooth terms cannot be used in interactions: ${term.asFormulaString()}")
+    }
     List<List<ColumnInfo>> factorColumns = []
     for (FormulaExpression factor : term.factors) {
       List<ColumnInfo> cols = encodeFactor(factor, coding[factor.asFormulaString()])
@@ -359,11 +410,13 @@ final class DesignMatrixBuilder {
     final Matrix data
     final List<String> predictorNames
     final Terms terms
+    final FittedDesign fittedDesign
 
-    DesignMatrix(Matrix data, List<String> predictorNames, Terms terms) {
+    DesignMatrix(Matrix data, List<String> predictorNames, Terms terms, FittedDesign fittedDesign) {
       this.data = data
       this.predictorNames = List.copyOf(predictorNames)
       this.terms = terms
+      this.fittedDesign = fittedDesign
     }
   }
 

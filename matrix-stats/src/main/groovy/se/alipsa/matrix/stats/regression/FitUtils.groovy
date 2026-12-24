@@ -1,7 +1,8 @@
 package se.alipsa.matrix.stats.regression
 
 import se.alipsa.matrix.core.Matrix
-
+import se.alipsa.matrix.stats.formula.ModelFrameResult
+import se.alipsa.matrix.stats.formula.SmoothSpecification
 import se.alipsa.matrix.stats.util.NumericConversion
 
 /**
@@ -11,6 +12,20 @@ import se.alipsa.matrix.stats.util.NumericConversion
 final class FitUtils {
 
   private FitUtils() {}
+
+  /**
+   * Rejects unpenalized fitting of formula smooths, including manually supplied frame metadata.
+   * @param frame model frame to validate
+   * @param method fit or diagnostic method name for the error
+   */
+  static void rejectSmooths(ModelFrameResult frame, String method) {
+    boolean smooth = frame.terms.terms.any { it.isSmooth } || frame.formula.predictorTerms.any { term ->
+      term.factors.any { SmoothSpecification.containsSmooth(it) }
+    }
+    if (smooth) {
+      throw new IllegalArgumentException("${method} does not support smooth terms; use gam for penalized smooth fitting")
+    }
+  }
 
   /**
    * Converts a list of numbers to a primitive double array.

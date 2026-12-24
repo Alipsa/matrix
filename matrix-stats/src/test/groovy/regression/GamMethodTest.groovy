@@ -30,7 +30,7 @@ class GamMethodTest {
       .types([BigDecimal, BigDecimal])
       .build()
 
-    ModelFrameResult frame = ModelFrame.of('y ~ s(x)', data).evaluate()
+    ModelFrameResult frame = ModelFrame.of('y ~ s(x, k=5, bs="cr")', data).evaluate()
     FitResult result = FitRegistry.instance().get('gam').fit(frame)
 
     assertEquals(30, result.fittedValues.length)
@@ -55,7 +55,7 @@ class GamMethodTest {
       .build()
 
     // Mix of smooth and linear terms
-    ModelFrameResult frame = ModelFrame.of('y ~ s(x) + z', data).evaluate()
+    ModelFrameResult frame = ModelFrame.of('y ~ s(x, k=5, bs="cr") + z', data).evaluate()
     FitResult result = FitRegistry.instance().get('gam').fit(frame)
 
     // Should have intercept + 4 spline basis + z = 6 coefficients
@@ -77,7 +77,7 @@ class GamMethodTest {
       .types([BigDecimal, BigDecimal])
       .build()
 
-    ModelFrameResult frame = ModelFrame.of('y ~ s(x)', data).evaluate()
+    ModelFrameResult frame = ModelFrame.of('y ~ s(x, k=5, bs="cr")', data).evaluate()
     FitResult lowPenalty = FitRegistry.instance().get('gam').fit(frame, new GamOptions(0.001d))
     FitResult highPenalty = FitRegistry.instance().get('gam').fit(frame, new GamOptions(500.0d))
 
@@ -99,7 +99,7 @@ class GamMethodTest {
       .types([BigDecimal, BigDecimal])
       .build()
 
-    ModelFrameResult frame = ModelFrame.of('y ~ x + s(x)', data).evaluate()
+    ModelFrameResult frame = ModelFrame.of('y ~ x + s(x, k=5, bs="cr")', data).evaluate()
     FitResult result = FitRegistry.instance().get('gam').fit(frame)
 
     assertEquals(frame.data.columnCount() + 1, result.coefficients.length)
@@ -119,7 +119,7 @@ class GamMethodTest {
       .types([BigDecimal, BigDecimal, BigDecimal])
       .build()
 
-    ModelFrameResult frame = ModelFrame.of('y ~ s(x)', data).weights('w').evaluate()
+    ModelFrameResult frame = ModelFrame.of('y ~ s(x, k=3, bs="cr")', data).weights('w').evaluate()
     UnsupportedOperationException ex = assertThrows(UnsupportedOperationException) {
       FitRegistry.instance().get('gam').fit(frame)
     }
@@ -140,7 +140,7 @@ class GamMethodTest {
       .types([BigDecimal, BigDecimal, BigDecimal])
       .build()
 
-    ModelFrameResult frame = ModelFrame.of('y ~ s(x)', data).offset('off').evaluate()
+    ModelFrameResult frame = ModelFrame.of('y ~ s(x, k=3, bs="cr")', data).offset('off').evaluate()
     UnsupportedOperationException ex = assertThrows(UnsupportedOperationException) {
       FitRegistry.instance().get('gam').fit(frame)
     }

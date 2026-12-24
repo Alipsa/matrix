@@ -14,6 +14,7 @@ import se.alipsa.matrix.stats.formula.dsl.GroovyFormulaSpec
  */
 final class FitDsl {
   private static final String GAM_METHOD = 'gam'
+  private static final String QUANTILE_METHOD = 'rq'
   private static final String LOESS_METHOD = 'loess'
 
   private FitDsl() {
@@ -32,6 +33,29 @@ final class FitDsl {
     Closure<GroovyFormulaSpec> formula
   ) {
     fit('lm', data, formula)
+  }
+
+  /**
+   * Fits a median regression using the Groovy formula DSL.
+   * @param data training data
+   * @param formula formula closure with ordinary numeric/factor/interaction predictors
+   * @return quantile fit; standard errors and R-squared are unavailable
+   */
+  static FitResult rq(Matrix data,
+    @DelegatesTo(value = GroovyFormulaDsl, strategy = Closure.DELEGATE_FIRST) Closure<GroovyFormulaSpec> formula) {
+    fit(QUANTILE_METHOD, data, formula)
+  }
+
+  /**
+   * Fits a quantile regression using explicit options.
+   * @param data training data
+   * @param options quantile options, tau defaults to 0.5
+   * @param formula formula closure
+   * @return quantile fit with frozen prediction state
+   */
+  static FitResult rq(Matrix data, QuantileOptions options,
+    @DelegatesTo(value = GroovyFormulaDsl, strategy = Closure.DELEGATE_FIRST) Closure<GroovyFormulaSpec> formula) {
+    fit(QUANTILE_METHOD, data, formula, options)
   }
 
   /**

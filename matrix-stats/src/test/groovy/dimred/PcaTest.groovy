@@ -291,7 +291,7 @@ class PcaTest {
     // Mean [2,3]; centered cross-product matrix [[2,2],[2,8]].
     List<List<BigDecimal>> rows = [[1G, 1G], [2G, 5G], [3G, 3G]]
     Closure<Matrix> matrixAt = { BigDecimal scale ->
-      Matrix.builder().columnNames(['a', 'b']).rows(rows.collect { row -> row.collect { it * scale } })
+      Matrix.builder().columnNames(['a', 'b']).rows(rows.collectNested { it * scale })
           .types([BigDecimal, BigDecimal]).build()
     }
     Matrix ordinary = matrixAt(1G)

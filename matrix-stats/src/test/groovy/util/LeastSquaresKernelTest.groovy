@@ -12,6 +12,34 @@ import se.alipsa.matrix.stats.util.LeastSquaresKernel
 class LeastSquaresKernelTest {
 
   @Test
+  void completeOrthogonalTransformPreservesResidualComplementAndAliases() {
+    double[][] design = [[1, 0, 0], [1, 1, 2], [1, 2, 4], [1, 3, 6]] as double[][]
+    def qr = LeastSquaresKernel.factorize(design)
+    assertEquals(2, qr.rank)
+    assertArrayEquals([0, 1] as int[], qr.retainedColumns)
+    int[] retained = qr.retainedColumns
+    retained[0] = 99
+    assertArrayEquals([0, 1] as int[], qr.retainedColumns)
+    double[] original = [0.2d, -3.0d, 7.0d, 0.9d] as double[]
+    assertArrayEquals(original, qr.applyQ(qr.applyQt(original)), 1e-12d)
+    assertArrayEquals(original, qr.applyQt(qr.applyQ(original)), 1e-12d)
+    (0..<4).each { int column ->
+      double[] unit = new double[4]
+      unit[column] = 1.0d
+      double[] transformed = qr.applyQ(unit)
+      assertEquals(1.0d, transformed.collect { it * it }.sum() as double, 1e-12d)
+      if (column >= qr.rank) {
+        (0..<3).each { int predictor ->
+          assertEquals(0.0d, (0..<4).sum { int row -> transformed[row] * design[row][predictor] } as double, 1e-12d)
+        }
+      }
+    }
+    assertThrows(IllegalArgumentException) { qr.applyQ([1, 2] as double[]) }
+    assertThrows(IllegalArgumentException) { qr.applyQt([1, 2, 3, Double.NaN] as double[]) }
+    assertThrows(IllegalArgumentException) { qr.applyQ(null) }
+  }
+
+  @Test
   void rankIsRelativeToEachColumnAndAliasesPreserveOrder() {
     double[] y = [3.1d, 4.9d, 7.2d, 8.8d, 11.1d, 13.0d] as double[]
     double[] z = [1, 0, 1, 0, 1, 1] as double[]

@@ -87,9 +87,9 @@ class SplineBasisTest {
       .types([BigDecimal, BigDecimal])
       .build()
 
-    ModelFrameResult frame = ModelFrame.of('y ~ s(x)', data).evaluate()
+    ModelFrameResult frame = ModelFrame.of('y ~ s(x, k=5, bs="cr")', data).evaluate()
 
-    // s(x) with default df=4 should produce 4 basis columns
+    // s(x, k: 5, bs: 'cr') with default df=4 should produce 4 basis columns
     assertEquals(4, frame.data.columnCount())
     assertTrue(frame.predictorNames[0].startsWith('s_x_'))
     assertEquals(20, frame.response.size())
@@ -107,7 +107,7 @@ class SplineBasisTest {
       .types([BigDecimal, BigDecimal])
       .build()
 
-    ModelFrameResult frame = ModelFrame.of('y ~ s(x, 6)', data).evaluate()
+    ModelFrameResult frame = ModelFrame.of('y ~ s(x, k=7, bs="cr")', data).evaluate()
 
     assertEquals(6, frame.data.columnCount())
   }
@@ -126,9 +126,9 @@ class SplineBasisTest {
       .types([BigDecimal, BigDecimal])
       .build()
 
-    ModelFrameResult frame = ModelFrame.of('y ~ x + s(x)', data).evaluate()
+    ModelFrameResult frame = ModelFrame.of('y ~ x + s(x, k=5, bs="cr")', data).evaluate()
 
-    assertEquals(5, frame.data.columnCount())
+    assertEquals(4, frame.data.columnCount())
     assertTrue(frame.predictorNames.contains('x'))
     assertTrue(frame.predictorNames.any { String name -> name.startsWith('s_x_') })
     Set<BigDecimal> xColumnValues = (0..<frame.data.rowCount()).collect { int i ->
@@ -157,7 +157,7 @@ class SplineBasisTest {
       .build()
 
     IllegalArgumentException ex = assertThrows(IllegalArgumentException) {
-      ModelFrame.of('y ~ s(x):z', data).evaluate()
+      ModelFrame.of('y ~ s(x, k=5, bs="cr"):z', data).evaluate()
     }
 
     assertTrue(ex.message.contains('Smooth terms cannot be used in interactions'))
@@ -178,7 +178,7 @@ class SplineBasisTest {
       .build()
 
     IllegalArgumentException ex = assertThrows(IllegalArgumentException) {
-      ModelFrame.of('y ~ s(x) * z', data).evaluate()
+      ModelFrame.of('y ~ s(x, k=5, bs="cr") * z', data).evaluate()
     }
 
     assertTrue(ex.message.contains('Smooth terms cannot be used in interactions'))

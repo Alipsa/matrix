@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*
 
 import org.junit.jupiter.api.Test
 
+import se.alipsa.matrix.datasets.Dataset
 import se.alipsa.matrix.charm.CharmGeomType
 import se.alipsa.matrix.charm.CharmPositionType
 import se.alipsa.matrix.charm.CharmStatType
@@ -245,6 +246,31 @@ class P1StatTest {
     List<LayerData> result = StatEngine.apply(layer, data)
     assertEquals(6, result.size())
     assertTrue(result.every { it.meta.quantile != null })
+  }
+
+  @Test
+  void testQuantileStatRetainsMtcarsReferenceVertices() {
+    // quantreg 6.1 rq(mpg ~ wt, mtcars, tau=c(.25,.5,.75), method="br").
+    // These are also the old dense-simplex vertices, verified before replacement.
+    def cars = Dataset.mtcars()
+    List<LayerData> data = (0..<cars.rowCount()).collect { int i ->
+      new LayerData(x: cars[i, 'wt'], y: cars[i, 'mpg'], rowIndex: i)
+    }
+    def references = [
+      [0.25d, 36.913333333333341d, -6.0833333333333339d],
+      [0.5d, 34.232236842105259d, -4.5394736842105257d],
+      [0.75d, 38.137151623625662d, -5.1137816415239055d]
+    ]
+    List<LayerData> output = StatEngine.apply(makeLayer(CharmStatType.QUANTILE, [n: 80]), data)
+    assertEquals(240, output.size())
+    references.each { List<Double> ref ->
+      def line = output.findAll { (it.meta.quantile as BigDecimal).doubleValue() == ref[0] }
+      assertEquals(80, line.size())
+      line.each { LayerData point ->
+        double expected = ref[1] + ref[2] * (point.x as Number).doubleValue()
+        assertEquals(expected, (point.y as Number).doubleValue(), 1e-10)
+      }
+    }
   }
 
   private static LayerSpec makeLayer(CharmStatType statType, Map<String, Object> params = [:]) {

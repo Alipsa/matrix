@@ -224,8 +224,8 @@ The current v2.4.0 scope is intentionally narrow:
 - convenience overloads for evenly spaced numeric series and Matrix/Grid-backed columns
 - no extrapolation: target positions outside the supported domain are rejected
 
-Public spline interpolation is not part of the v2.4.0 API. The existing spline logic in
-`matrix-stats` remains internal to formula/GAM smooth-term support.
+The public `SplineBasisExpander.naturalCubicSplineBasis` utility retains its legacy df semantics.
+Formula GAM smooths use separate fitted cr/tp bases; the utility is not their implementation.
 
 ```groovy
 import se.alipsa.matrix.core.Matrix
@@ -262,7 +262,7 @@ fit-method dispatch:
 - quoted identifiers: `` `gross margin` ~ `unit price` ``
 - transformed numeric terms: `log(x)`, `sqrt(x)`, `exp(x)`, `I(x + 1)`
 - polynomial terms: `poly(x, 3)`
-- smooth terms for GAMs: `s(x)` and `s(x, 6)`
+- smooth terms for GAMs: `s(x)` (k=10, tp), `s(x, k=7, bs="cr")`, and legacy positional `s(x, 6)` (k=7, tp)
 
 The Groovy-native closure DSL, `Formula.build { y | x + group }`, relies on dynamic
 `propertyMissing` lookup for bare column names and is not supported inside `@CompileStatic`
@@ -313,7 +313,8 @@ environment entries that the formula does not reference are ignored.
 Supported fit methods through `FitRegistry`:
 
 - `lm` for ordinary least squares
-- `loess` for univariate local regression
+- `rq` for quantile regression (`tau=0.5`)
+- `loess` for univariate local regression (degree 2, interpolated surface)
 - `gam` for additive models using `s(...)` smooth terms
 
 Current limitations:
@@ -321,8 +322,8 @@ Current limitations:
 - transformed responses on the left-hand side are not supported
 - `na.action` supports only `OMIT` and `FAIL`
 - `loess` supports only a single predictor
-- `lm`, `loess`, and `gam` currently reject unsupported frame metadata rather than silently ignoring it:
-  `lm` rejects weights and offsets, `loess` rejects offsets, and `gam` rejects weights and offsets
+- `lm`, `rq`, `loess`, and `gam` reject unsupported frame metadata rather than silently ignoring it:
+  `lm`, `rq`, and `gam` reject weights and offsets; `loess` rejects offsets
 - smooth terms cannot be used inside interactions such as `s(x):z` or `s(x) * z`
 
 ## Groovy Formula DSL
@@ -520,3 +521,165 @@ centroid snapshots. Mutating those returned arrays does not change the input or 
 - [Correlation tests](https://github.com/Alipsa/matrix/blob/main/matrix-stats/src/test/groovy/CorrelationTest.groovy)
 - [Normalization tests](https://github.com/Alipsa/matrix/blob/main/matrix-stats/src/test/groovy/NormalizeTest.groovy)
 - [Time series tests](https://github.com/Alipsa/matrix/tree/main/matrix-stats/src/test/groovy/timeseries)
+
+## Regression and residual inference in 3.0
+
+The examples below run with Java 21 and matrix-stats 3.0.0 on the Groovy classpath.
+For this checkout, run `./gradlew :matrix-stats:test --tests regression.DocumentationExamplesTest`
+from the repository root to execute the documented workflows; no R installation is needed.
+Applications should depend on `se.alipsa.matrix:matrix-stats:3.0.0` once released
+(or publish this checkout to Maven local during development).
+
+<!-- stats3-example: basic -->
+```groovy
+import se.alipsa.matrix.core.Matrix
+import se.alipsa.matrix.stats.formula.ModelFrame
+import se.alipsa.matrix.stats.regression.*
+import se.alipsa.matrix.stats.timeseries.DurbinWatson
+
+Matrix data = Matrix.builder('Example')
+    .columns(x: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+        y: [3.2, 4.8, 7.3, 8.7, 11.2, 12.9, 15.4, 16.8, 19.1, 20.7, 23.3, 24.9])
+    .types(Integer, BigDecimal)
+    .build()
+
+def frame = ModelFrame.of('y ~ x', data).evaluate()
+def dw = DurbinWatson.testModel(frame)
+assert dw.pValue != null
+
+def qr = QuantileRegression.fit((1..12).collect { [it] }, data['y'], 0.5)
+def prediction = qr.predictRow([13])
+assert prediction instanceof BigDecimal
+
+def rqResult = FitDsl.rq(data, new QuantileOptions(0.5)) { y | x }
+def interpolated = FitDsl.loess(data) { y | x }
+def direct = FitDsl.loess(data, new LoessOptions(0.75, 2, 'direct', 0.2)) { y | x }
+Matrix future = Matrix.builder().columns(x: [13]).types(Integer).build()
+assert rqResult.predict(future).size() == 1
+assert interpolated.predict(future) == [null]
+assert direct.predict(future)[0] != null
+```
+<!-- /stats3-example -->
+
+`QuantileRegression.fit` takes rectangular predictor **rows**, an aligned response, required
+`tau` in (0,1), and `includeIntercept=true` by default. Names are `x1..xp`; the response is
+`Y`. Legacy list constructors label their one predictor `X`; Matrix constructors retain column
+names. Names and coefficients are immutable snapshots. `predictRow` predicts one row and
+`predictRows` predicts multiple rows. Existing `predict(Number)` and `predict(List)` still mean
+one scalar predictor and a batch of scalar predictors, respectively; slope/intercept convenience
+accessors reject models where that quantity is unavailable. Formula rq uses expanded names in
+coefficient order, including `(Intercept)` when present. Its standard errors/list are empty,
+`rSquared` is NaN, and `getRSquaredValue()` explains that quantile R² is undefined. Non-unique
+solutions can yield different coefficient vertices with the same loss. Weights/offsets and
+rank-deficient designs are rejected.
+
+| Options | Defaults and meaning | Validation |
+|---|---|---|
+| `QuantileOptions(tau)` | tau=0.5, conditional median | finite 0<tau<1 |
+| `DurbinWatsonOptions(alternative, exact, includeIntercept)` | greater tests positive autocorrelation; exact=null uses Pan at n<100, normal otherwise; includeIntercept=null uses the frame or true for raw rows | alternative is greater, less, or two.sided; true/false force exact/approximate; a frame-intercept conflict is an error |
+| `LoessOptions(span, degree, surface, cell)` | 0.75, 2, interpolate, 0.2; cell controls grid refinement | finite 0<span<=1, degree 1/2, interpolate/direct, finite cell>0; direct ignores cell |
+| `GamOptions()` / `auto(method)` | null lambda selects automatic per-smooth smoothing; method=REML | REML or GCV.Cp only |
+| `GamOptions(number)` / `fixed(lambda, method)` | one shared raw multiplier; method=REML evaluates that criterion without selection | finite lambda>=0; explicit null is invalid; no fixed per-smooth list |
+| `s(x, k, bs)` | k=10 before constraints, bs="tp"; "cr" is available | k>=3 and <=unique retained x; tp also k<=2000; univariate only |
+
+For raw DW inference, call `DurbinWatson.test(response, predictorRows, options)` with rows
+omitting the intercept. Empty rows permit an intercept-only model; empty rows with
+`includeIntercept=false` are rejected. Rank-deficient designs are rejected. A saturated or
+perfect fit returns null statistic/p-value; one residual degree of freedom retains DW with
+null p-value. The response-aware perfect-fit guard is `100*n*epsilon*norm(y)` and deliberately
+cannot distinguish genuine noise below that scale. Residuals-only `test(residuals)` needs at
+least three observations, has no p-value, and flags only exactly all-zero residuals because y
+is unavailable. The old residuals/alternative overload was removed.
+
+Interpolated loess returns null outside the inclusive x range after ModelFrame subset/NA
+filtering; retained zero-weight rows count towards that range. The internal kd-tree box is
+slightly wider, but does not permit public extrapolation. Local regression uses tricube
+weights and `min(n, floor(n*span+1e-5))` neighbors. The grid target is `floor(n*span*cell)`;
+zero targets split until singleton/tied leaves or the R-compatible cell/vertex caps, rather
+than inventing a cell size of one. Tiny cells may hit a cap and log a warning. Direct mode
+fits each query and allows extrapolation. Both modes retain their training x/y/weights and
+options; prediction never refits from a new batch. All-constant x, all-zero weights and a
+local neighborhood with no usable width/effective weight are rejected descriptively.
+
+### Gaussian GAM, fitted prediction, and migration
+
+For the following complete example, work in the `matrix-stats` directory of this checkout.
+The checked-in mcycle fixture comes from MASS and requires no runtime R package.
+
+<!-- stats3-example: gam -->
+```groovy
+import se.alipsa.matrix.core.Matrix
+import se.alipsa.matrix.stats.formula.Formula
+import se.alipsa.matrix.stats.formula.ModelFrame
+import se.alipsa.matrix.stats.formula.SplineBasisExpander
+import se.alipsa.matrix.stats.regression.*
+
+def rows = new File('src/test/resources/r-reference/mcycle.csv').readLines('UTF-8')
+    .drop(1).collect { line -> line.split(',').collect { it.toBigDecimal() } }
+Matrix mcycle = Matrix.builder('mcycle').columnNames('times', 'accel')
+    .rows(rows).types(BigDecimal, BigDecimal).build()
+def gam = FitRegistry.instance().get('gam')
+def defaultFrame = ModelFrame.of('accel ~ s(times)', mcycle).evaluate()
+def fit = gam.fit(defaultFrame)
+GamDiagnostics diagnostics = fit.diagnostics as GamDiagnostics
+assert diagnostics.criterion == 'REML'
+assert diagnostics.edf > 1             // total EDF includes the intercept
+assert diagnostics.smoothEdf.size() == 1
+assert diagnostics.scale > 0           // RSS / (n - total EDF)
+assert diagnostics.remlScale > 0       // profiled Dp / (n - Mp), used by REML
+Matrix query = Matrix.builder().columns(times: [5, 20, 40]).types(Integer).build()
+assert fit.predict(query).size() == 3
+
+def crFrame = ModelFrame.of('accel ~ s(times, k=10, bs="cr")', mcycle).evaluate()
+def cr = gam.fit(crFrame)
+def gcv = gam.fit(crFrame, GamOptions.auto('GCV.Cp'))
+def fixed = gam.fit(crFrame, GamOptions.fixed(1.0))
+assert gcv.diagnostics.remlScale == null
+assert fixed.diagnostics.optimizer == 'fixed'
+assert fixed.diagnostics.iterations == 0
+assert new GamOptions().lambda == null
+
+assert Formula.normalize('accel ~ S(times, 6)').asFormulaString() ==
+    'accel ~ 1 + s(times, k=7, bs="tp")'
+double[][] legacy = SplineBasisExpander.naturalCubicSplineBasis(mcycle['times'], 6)
+assert legacy[0].length == 6
+```
+<!-- /stats3-example -->
+
+GAM supports Gaussian responses with identity link, one-dimensional tp/cr smooths and ordinary
+parametric/factor terms. The solver uses augmented QR, curvature penalties and safeguarded
+outer Newton selection. Bayesian standard errors use residual scale and total EDF.
+`remlScale` profiles `(RSS + beta' S_lambda beta)/(n-Mp)` independently; it is not mgcv's
+jointly estimated `reml.scale`. Diagnostics include total `edf`, per-smooth `smoothEdf`, raw
+`smoothingParameters`, `normalizedSp`, `scale`, nullable `remlScale`, `score`, `gcv`/`reml`,
+`adjustedRSquared`, `devianceExplained`, structural `penaltyRank`/`penaltyNullity`, evaluation/
+iteration counts, optimizer, convergence and active bounds. Maps/lists are immutable.
+`normalizedSp` uses the pre-constraint matrix one/infinity norm normalization of this
+implementation's unconstrained basis; tp eigenvector conventions can make its values differ
+from mgcv sp while preserving fits and scores. Above 2000 unique tp values, deterministic
+order-statistic knots replace R's seeded sampling, so exact R parity is not promised there.
+
+Fixed lambda multiplies the **raw** curvature penalty, shared across every smooth. It has a
+different meaning from the released 2.5.3 identity-ridge parameter. Predictor units and basis
+parameterization affect its strength; fixed(1.0) is not equivalent across differently scaled
+covariates or cr/tp bases. Automatic selection adapts each smooth independently. Zero is legal
+only with positive residual DF; every public fit requires `n-total EDF > 100*n*epsilon`, and
+otherwise fails before constructing scale/SEs. `GamOptions.lambda` is now nullable BigDecimal;
+audit old primitive unboxing. No-argument options now select REML instead of fixed lambda=1.
+
+String `s`/`smooth` aliases are case-insensitive. Parsing preserves `S` or `smooth`; normalization
+serializes canonical lowercase `s(x, k=10, bs="tp")`, fills defaults and maps positional df to
+k=df+1. k below three is raised with one warning per normalization; canonical re-normalization
+and basis construction are silent. `s(x,1)` therefore becomes k=3. The DSL named form is
+`smooth(times, k:10, bs:'cr')`. Released `SplineBasisExpander.naturalCubicSplineBasis` overloads
+remain supported with their original df semantics. Formula lm/rq/loess and DW testModel reject
+smooth terms: migrate old implicit unpenalized spline fits to gam. Smooth interactions,
+multivariate smooths, GAM weights/offsets, and tensor products are unsupported.
+
+Built-in lm/rq/GAM/loess results predict using frozen training factors/transforms/bases and
+coefficient order. No response column is required in new data. Unknown factor levels fail;
+aliased lm coefficients also fail descriptively before numeric conversion, including aliases
+from expanded interactions. `x+s(x)` removes the already represented linear null direction.
+Manual legacy six-argument FitResult construction remains supported but has no prediction state.
+The loess breaking changes relative to released 2.5.3 are degree 1→2 and direct→interpolate;
+use explicit `new LoessOptions(0.75, 2, 'direct')` when that surface is needed.

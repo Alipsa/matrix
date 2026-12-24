@@ -124,6 +124,53 @@ println(fit.predictorNames)
 println(fit.rSquared)
 ```
 
+## Quantile, Loess and GAM Fits
+
+`FitRegistry` also provides `rq` (quantile regression), `loess` (univariate local
+regression) and `gam` (Gaussian additive models with `s(...)` smooths). All built-in
+lm/rq/GAM/loess results predict from frozen training state with
+`FitResult.predict(Matrix)`; the returned list is immutable and may contain null entries
+(interpolated loess outside the inclusive training-x range).
+
+```groovy
+import se.alipsa.matrix.core.Matrix
+import se.alipsa.matrix.stats.regression.FitDsl
+import se.alipsa.matrix.stats.regression.GamOptions
+import se.alipsa.matrix.stats.regression.LoessOptions
+import se.alipsa.matrix.stats.regression.QuantileOptions
+
+Matrix data = Matrix.builder()
+  .columnNames(['y', 'x'])
+  .rows((1..20).collect { [it * 1.5, it * 2 + (it % 3)] })
+  .types([BigDecimal, BigDecimal])
+  .build()
+
+// tau defaults to 0.5; rq rejects weights/offsets and rank-deficient designs
+def rq = FitDsl.rq(data, new QuantileOptions(0.5)) { y | x }
+
+// span defaults to 0.75, degree to 2, surface to 'interpolate', cell to 0.2
+def smooth = FitDsl.loess(data) { y | x }
+def exact = FitDsl.loess(data, new LoessOptions(0.75, 2, 'direct', 0.2)) { y | x }
+
+// s(x) means k=10, bs="tp"; cr is explicit: s(x, k=7, bs="cr")
+// GamOptions() selects REML automatically; fixed(lambda) skips selection
+def gam = FitDsl.gam(data, GamOptions.auto('GCV.Cp')) { y | smooth(x, k: 7, bs: 'cr') }
+```
+
+Durbin-Watson inference is design-aware: give it the response and predictor rows (or a
+`ModelFrameResult`) and it computes lmtest-compatible exact (Pan) or approximate p-values.
+Saturated designs, perfect fits and one residual degree of freedom return a null p-value
+by design; see the matrix-stats README for the full null-state policy.
+
+```groovy
+import se.alipsa.matrix.stats.formula.ModelFrame
+import se.alipsa.matrix.stats.timeseries.DurbinWatson
+
+def frame = ModelFrame.of('y ~ x', data).evaluate()
+def dw = DurbinWatson.testModel(frame) // alternative='greater', exact auto at n<100
+println(dw.pValue)
+```
+
 ## Groovy Formula DSL Recipes
 
 Compare the string and Groovy operator forms side by side when building the same model frame:

@@ -83,6 +83,55 @@ abstract class FormulaExpression {
     }
   }
 
+  /** String literal in named smooth options; serialized with escaped double quotes. */
+  static final class StringLiteral extends FormulaExpression {
+    final String value
+
+    /**
+     * Creates a string literal.
+     * @param value decoded literal value
+     * @param start source start position
+     * @param end source end position
+     */
+    StringLiteral(String value, int start, int end) {
+      super(start, end)
+      this.value = requireNonNullValue(value, 'value')
+    }
+
+    @Override
+    String asFormulaString() {
+      String slash = Character.toString(92)
+      String quote = Character.toString(34)
+      quote + value.replace(slash, slash + slash).replace(quote, slash + quote)
+        .replace(Character.toString(10), slash + 'n').replace(Character.toString(13), slash + 'r')
+        .replace(Character.toString(9), slash + 't') + quote
+    }
+  }
+
+  /** Named function argument, restricted by normalization to supported smooth options. */
+  static final class NamedArgument extends FormulaExpression {
+    final String name
+    final FormulaExpression expression
+
+    /**
+     * Creates a named argument.
+     * @param name argument name
+     * @param expression argument value
+     * @param start source start position
+     * @param end source end position
+     */
+    NamedArgument(String name, FormulaExpression expression, int start, int end) {
+      super(start, end)
+      this.name = requireNonBlank(name, 'name')
+      this.expression = requireNonNullValue(expression, 'expression')
+    }
+
+    @Override
+    String asFormulaString() {
+      "${name}=${expression.asFormulaString()}"
+    }
+  }
+
   /**
    * Function or transform call such as {@code log(x)} or {@code I(x + y)}.
    */

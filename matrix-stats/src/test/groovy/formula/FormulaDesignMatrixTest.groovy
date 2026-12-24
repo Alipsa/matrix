@@ -455,10 +455,10 @@ class FormulaDesignMatrixTest {
       .types([BigDecimal, BigDecimal])
       .build()
 
-    ModelFrameResult result = ModelFrame.of('y ~ s(x, 3)', data).evaluate()
+    ModelFrameResult result = ModelFrame.of('y ~ s(x, k=4, bs="cr")', data).evaluate()
 
     assertEquals(['s_x_1', 's_x_2', 's_x_3'], result.predictorNames)
-    Terms.TermInfo smoothTerm = result.terms.terms.find { Terms.TermInfo t -> t.label == 's(x, 3)' }
+    Terms.TermInfo smoothTerm = result.terms.terms.find { Terms.TermInfo t -> t.label == 's(x, k=4, bs="cr")' }
     assertNotNull(smoothTerm)
     assertTrue(smoothTerm.isSmooth)
     assertFalse(smoothTerm.isCategorical)

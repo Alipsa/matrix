@@ -34,3 +34,7 @@ t<-1:60; x<-sin(.17*t)+cos(.31*t); y<-c(0,x[-60])+.2*sin(.43*t); p<-2
 idx<-(p+1):60; response<-y[idx]
 restricted<-lm(response~y[idx-1]+y[idx-2]); unrestricted<-lm(response~y[idx-1]+y[idx-2]+x[idx-1]+x[idx-2])
 print(anova(restricted,unrestricted),digits=17)
+
+# 3.0.0 design-aware DW input; lmtest references are recorded in the plan-check script.
+write.csv(mtcars[c('mpg', 'wt', 'hp')],
+  'matrix-stats/src/test/resources/r-reference/dw-mtcars.csv', row.names = FALSE)
