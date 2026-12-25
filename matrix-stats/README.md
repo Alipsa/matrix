@@ -658,6 +658,9 @@ assert legacy[0].length == 6
 GAM supports Gaussian responses with identity link, one-dimensional tp/cr smooths and ordinary
 parametric/factor terms. The solver uses augmented QR, curvature penalties and safeguarded
 outer Newton selection. Bayesian standard errors use residual scale and total EDF.
+Newton regularization replaces each Hessian eigenvalue by its absolute magnitude, floored at
+`max(1e-7, 1e-7 * largestAbsoluteEigenvalue)` (using score-normalized derivatives for GCV).
+Selection is local, so different optimizers can reach different criterion minima.
 Automatic REML selection rejects exact or near-exact fits with a specific error because the
 profiled residual scale is undefined at zero. The test compares residual and response norms
 using a relative tolerance of `100 * n * ulp(1.0)`, matching Durbin–Watson's perfect-fit policy.

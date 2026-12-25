@@ -396,4 +396,39 @@ class GamMethodTest {
     assertArrayEquals(selected.fitted(), result.fittedValues, 1e-12d)
   }
 
+  @Test
+  void threeSmoothGcvHandlesNegativeHessianCurvature() {
+    Random random = new Random(345L)
+    List<Double> x = (0..<200).collect { 10d * random.nextDouble() }
+    List<Double> z = (0..<200).collect { 6d * random.nextDouble() }
+    List<Double> w = (0..<200).collect { 3d * random.nextDouble() }
+    List<Double> y = (0..<200).collect { int i ->
+      Math.abs(x[i] - 5d) + 0.1d * z[i] + 0.01d * random.nextGaussian()
+    }
+    Matrix data = Matrix.builder().columns(x: x, z: z, w: w, y: y).types(Double, Double, Double, Double).build()
+    def frame = ModelFrame.of('y ~ s(x, k=5, bs="tp") + s(z, k=5, bs="tp") + s(w, k=5, bs="tp")', data).evaluate()
+    def kernel = se.alipsa.matrix.stats.regression.GamMethod.createKernel(frame)
+    def selection = se.alipsa.matrix.stats.regression.GamOptimizer.select(kernel, 'GCV.Cp', true)
+    assertTrue(selection.converged, "${selection.status}: score=${selection.score}, rho=${selection.rho.toList()}")
+    assertTrue(selection.iterations < 100, "${selection.iterations} iterations")
+    assertTrue(selection.evaluations < 1000, "${selection.evaluations} evaluations")
+    def reference = se.alipsa.matrix.stats.regression.GamOptimizer.select(kernel, 'GCV.Cp', false)
+    assertTrue(Double.isFinite(reference.score))
+    def point = kernel.evaluateRho(selection.rho, 'GCV.Cp', true)
+    assertTrue(point.gradient().every { Math.abs(it / point.score()) <= 1e-8d })
+    def spectrum = new org.ejml.simple.SimpleMatrix(point.hessian()).eig()
+    assertTrue((0..<3).every { spectrum.getEigenvalue(it).getReal() >= -1e-8d * Math.abs(point.score()) })
+    // The two methods reach distinct local minima on this nonconvex surface.
+    assertTrue(selection.score <= reference.score * 1.01d,
+      "Newton score ${selection.score}, Nelder-Mead score ${reference.score}")
+    assertTrue(selection.score < 0.02d)
+    def selected = kernel.evaluateRho(selection.rho, 'GCV.Cp', false)
+    def result = FitRegistry.instance().get('gam').fit(frame, GamOptions.auto('GCV.Cp'))
+    assertTrue(result.diagnostics.converged)
+    assertTrue(result.fittedValues.every { Double.isFinite(it) })
+    assertTrue(result.residuals.every { Double.isFinite(it) })
+    assertEquals(selection.score, result.diagnostics.score.doubleValue(), 1e-12d)
+    assertArrayEquals(selected.fitted(), result.fittedValues, 1e-12d)
+  }
+
 }

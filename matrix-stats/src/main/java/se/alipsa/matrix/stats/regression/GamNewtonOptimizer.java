@@ -49,17 +49,26 @@ public final class GamNewtonOptimizer {
       }
       SimpleMatrix hessian = new SimpleMatrix(current.hessian());
       hessian = hessian.divide(criterionScale);
+      hessian = hessian.plus(hessian.transpose()).scale(0.5);
       var spectrum = hessian.eig();
-      double minimum = Double.POSITIVE_INFINITY, maximum = 0;
+      double maximum = 0;
       for (int j = 0; j < dimension; j++) {
-        double eigenvalue = spectrum.getEigenvalue(j).getReal();
-        minimum = Math.min(minimum, eigenvalue); maximum = Math.max(maximum, Math.abs(eigenvalue));
+        maximum = Math.max(maximum, Math.abs(spectrum.getEigenvalue(j).getReal()));
       }
-      double shift = Math.max(0, Math.max(1e-7, maximum * 1e-7) - minimum);
-      for (int j = 0; j < dimension; j++) hessian.set(j, j, hessian.get(j, j) + shift);
+      double floor = Math.max(1e-7, maximum * 1e-7);
+      SimpleMatrix regularized = new SimpleMatrix(dimension, dimension);
+      for (int j = 0; j < dimension; j++) {
+        SimpleMatrix vector = spectrum.getEigenVector(j);
+        if (vector == null) return new Result(rho.clone(), current.score(), evaluations, iterations, false,
+            "Hessian eigendecomposition did not yield real eigenvectors");
+        // Reflect negative curvature instead of shifting it nearly to zero,
+        // which would inflate that step and throttle every other coordinate.
+        double curvature = Math.max(Math.abs(spectrum.getEigenvalue(j).getReal()), floor);
+        regularized = regularized.plus(vector.mult(vector.transpose()).scale(curvature));
+      }
       SimpleMatrix g = new SimpleMatrix(dimension, 1);
       for (int j = 0; j < dimension; j++) g.set(j, 0, gradient[j]);
-      SimpleMatrix step = hessian.solve(g).negative();
+      SimpleMatrix step = regularized.solve(g).negative();
       double largest = 0;
       for (int j = 0; j < dimension; j++) largest = Math.max(largest, Math.abs(step.get(j)));
       double stepScale = largest > 5 ? 5 / largest : 1;
