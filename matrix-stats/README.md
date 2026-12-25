@@ -576,7 +576,7 @@ rank-deficient designs are rejected.
 | Options | Defaults and meaning | Validation |
 |---|---|---|
 | `QuantileOptions(tau)` | tau=0.5, conditional median | finite 0<tau<1 |
-| `DurbinWatsonOptions(alternative, exact, includeIntercept)` | greater tests positive autocorrelation; exact=null uses Pan at n<100, normal otherwise; includeIntercept=null uses the frame or true for raw rows | alternative is greater, less, or two.sided; true/false force exact/approximate; a frame-intercept conflict is an error |
+| `DurbinWatsonOptions(alternative, exact, includeIntercept)` | greater tests positive autocorrelation; exact=null uses Pan at n<100, normal otherwise; includeIntercept=null uses the frame or true for raw rows | alternative is greater, less, or two.sided; true requests exact (above 1000 observations, warns and uses approximation); false forces approximation; a frame-intercept conflict is an error |
 | `LoessOptions(span, degree, surface, cell)` | 0.75, 2, interpolate, 0.2; cell controls grid refinement | finite 0<span<=1, degree 1/2, interpolate/direct, finite cell>0; direct ignores cell |
 | `GamOptions()` / `auto(method)` | null lambda selects automatic per-smooth smoothing; method=REML | REML or GCV.Cp only |
 | `GamOptions(number)` / `fixed(lambda, method)` | one shared raw multiplier; method=REML evaluates that criterion without selection | finite lambda>=0; explicit null is invalid; no fixed per-smooth list |
@@ -649,6 +649,13 @@ assert legacy[0].length == 6
 GAM supports Gaussian responses with identity link, one-dimensional tp/cr smooths and ordinary
 parametric/factor terms. The solver uses augmented QR, curvature penalties and safeguarded
 outer Newton selection. Bayesian standard errors use residual scale and total EDF.
+REML rejects exact or near-exact fits with a specific error because the profiled residual
+scale is undefined at zero. The test compares residual and response norms using a relative
+tolerance of `100 * n * ulp(1.0)`, matching Durbin–Watson's perfect-fit policy. To fit such data
+with a chosen penalty, use, for example, `gam.fit(frame, GamOptions.fixed(1.0, 'GCV.Cp'))`.
+Automatic GCV selection normalizes its Newton calculations so changing response units
+preserves the selected EDF. Failed automatic searches distinguish an exhausted evaluation
+budget, an iteration limit, a failed line search, and an inadmissible starting criterion.
 `remlScale` profiles `(RSS + beta' S_lambda beta)/(n-Mp)` independently; it is not mgcv's
 jointly estimated `reml.scale`. Diagnostics include total `edf`, per-smooth `smoothEdf`, raw
 `smoothingParameters`, `normalizedSp`, `scale`, nullable `remlScale`, `score`, `gcv`/`reml`,

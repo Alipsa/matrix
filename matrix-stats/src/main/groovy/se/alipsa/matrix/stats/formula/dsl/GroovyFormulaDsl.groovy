@@ -147,7 +147,7 @@ class GroovyFormulaDsl {
 
   /**
    * Creates a smooth with named k/bs options.
-   * @param options k (default 10) and bs (default tp); use cr before tp implementation
+   * @param options k (default 10) and bs (default tp); both cubic regression (cr) and thin-plate (tp) bases are supported
    * @param expression numeric predictor expression
    * @return the smooth term
    */

@@ -19,6 +19,29 @@ public final class LeastSquaresKernel {
   }
 
   /**
+   * Detect a residual norm indistinguishable from zero relative to the response.
+   * @param response finite response vector
+   * @param residuals aligned fitted residuals
+   * @param intercept whether the model contains an intercept
+   * @return true for exact or numerically negligible residuals
+   */
+  public static boolean perfectFit(double[] response, double[] residuals, boolean intercept) {
+    double magnitude = 0;
+    boolean constant = intercept;
+    for (int i = 0; i < response.length; i++) {
+      constant &= response[i] == response[0];
+      magnitude = Math.max(magnitude, Math.max(Math.abs(response[i]), Math.abs(residuals[i])));
+    }
+    if (constant || magnitude == 0) return true;
+    double responseNorm = 0, residualNorm = 0;
+    for (int i = 0; i < response.length; i++) {
+      responseNorm = Math.hypot(responseNorm, response[i] / magnitude);
+      residualNorm = Math.hypot(residualNorm, residuals[i] / magnitude);
+    }
+    return residualNorm <= 100.0 * response.length * Math.ulp(1.0) * responseNorm;
+  }
+
+  /**
    * Fit an ordinary least squares regression model and return the full computation result.
    *
    * @param response the response vector

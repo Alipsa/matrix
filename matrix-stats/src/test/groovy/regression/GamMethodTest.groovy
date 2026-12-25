@@ -155,4 +155,60 @@ class GamMethodTest {
     assertEquals(1.5d, options.lambda, 1e-10d)
   }
 
+  @Test
+  void gcvSmoothingIsInvariantToResponseUnits() {
+    ['cr', 'tp'].each { String basis ->
+      Double expectedEdf = null
+      double[] expectedFitted = null
+      [1d, 0.01d, 0.001d, 0.0001d, 1e-8d, 1e4d].each { double scale ->
+        Matrix data = Matrix.builder().columns(
+          x: (0..<80).collect { it * 0.1d },
+          y: (0..<80).collect { scale * (Math.sin(it * 0.1d) + 0.1d * Math.cos(it * 1.7d)) }
+        ).types(Double, Double).build()
+        def frame = ModelFrame.of("y ~ s(x, bs=\"${basis}\")", data).evaluate()
+        def result = FitRegistry.instance().get('gam').fit(frame, GamOptions.auto('GCV.Cp'))
+        assertTrue(result.diagnostics.converged)
+        double edf = result.diagnostics.edf.doubleValue()
+        double[] fitted = result.fittedValues.collect { it / scale } as double[]
+        if (expectedEdf == null) {
+          expectedEdf = edf
+          expectedFitted = fitted
+        } else {
+          assertEquals(expectedEdf, edf, 1e-5d, "${basis}, response scale ${scale}")
+          assertArrayEquals(expectedFitted, fitted, 1e-6d)
+        }
+      }
+    }
+  }
+
+  @Test
+  void remlRejectsNegligibleResidualsWithSpecificMessage() {
+    ['cr', 'tp'].each { String basis ->
+      [0d, 1e-12d].each { double noise ->
+        [false, true].each { boolean constant ->
+          Matrix data = Matrix.builder().columns(
+            x: (0..<40).toList(),
+            y: (0..<40).collect { (constant ? 3d : 2d * it + 1d) + noise * Math.sin(it) }
+          ).types(Integer, Double).build()
+          def frame = ModelFrame.of("y ~ s(x, bs=\"${basis}\")", data).evaluate()
+          def ex = assertThrows(IllegalArgumentException) { FitRegistry.instance().get('gam').fit(frame) }
+          assertTrue(ex.message.contains('perfect or near-perfect fit'), ex.message)
+          // Fixed GCV remains available when a profiled REML scale is undefined.
+          assertNotNull(FitRegistry.instance().get('gam').fit(frame, GamOptions.fixed(1, 'GCV.Cp')))
+        }
+      }
+    }
+  }
+
+  @Test
+  void optimizerReportsExhaustedBudgetSeparatelyFromInvalidCriterion() {
+    Matrix data = Matrix.builder().columns(x: (1..30).toList(),
+      y: (1..30).collect { Math.sin(it * 0.2d) }).types(Integer, Double).build()
+    def kernel = se.alipsa.matrix.stats.regression.GamMethod.createKernel(ModelFrame.of('y ~ s(x)', data).evaluate())
+    def result = se.alipsa.matrix.stats.regression.GamNewtonOptimizer.minimize(kernel, 'REML', 1)
+    assertFalse(result.converged())
+    assertEquals('evaluation budget exhausted', result.status())
+    assertEquals(1, result.evaluations())
+  }
+
 }

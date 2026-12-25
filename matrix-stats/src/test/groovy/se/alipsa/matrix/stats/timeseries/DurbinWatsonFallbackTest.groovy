@@ -33,4 +33,15 @@ class DurbinWatsonFallbackTest {
     assertEquals(1d, PanDistribution.cumulative(maximum-1e-12d, eigenvalues), 1e-12d)
     assertEquals(0.5d, PanDistribution.cumulative(2d, eigenvalues), 1e-12d)
   }
+  @Test
+  void forcedExactAboveSizeLimitUsesApproximationWithoutCallingExact() {
+    List<Number> y = (1..1001).collect { Math.sin(it * 0.3d) + it * 0.01d }
+    def x = (1..1001).collect { [it] }
+    def expected = DurbinWatson.test(y, x, new DurbinWatsonOptions('greater', false))
+    def actual = DurbinWatson.testWithExactProbability(y, x, new DurbinWatsonOptions('greater', true),
+      { double ignored -> fail('Exact inference must be skipped above the size limit'); 0d } as DoubleUnaryOperator)
+    assertEquals('normal approximation', actual.method)
+    assertEquals(expected.pValue, actual.pValue)
+  }
+
 }

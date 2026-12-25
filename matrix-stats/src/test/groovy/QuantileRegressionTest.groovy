@@ -232,7 +232,8 @@ class QuantileRegressionTest {
 
   @Test
   void testToStringUsesExplicitPerTermSigns() {
-    def decreasing = new QuantileRegression([1, 2, 3, 4, 5], [14, 11, 10, 8, 7], 0.5)
+    // A unique optimum keeps this formatting assertion independent of simplex tie-breaking.
+    def decreasing = new QuantileRegression([1, 2, 3, 4, 5], [14, 12, 10, 8, 7], 0.5)
     assertEquals('Y = -2.00X + 16.00 (τ=0.50)', decreasing.toString())
 
     def singleNoIntercept = QuantileRegression.fit([[1], [2], [3], [4], [5]], [2, 4, 6, 8, 11], 0.5, false)

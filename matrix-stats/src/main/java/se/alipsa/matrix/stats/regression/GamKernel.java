@@ -151,6 +151,9 @@ public final class GamKernel {
     double scale = rss / (n - edf), deviance = rss + penaltyEnergy;
     int nullity = p - rank;
     boolean reml = "REML".equals(method);
+    if (reml && LeastSquaresKernel.perfectFit(response, residuals, false)) {
+      return invalid("GAM REML is undefined for a perfect or near-perfect fit (negligible residual norm)");
+    }
     double remlScale = reml ? deviance / (n - nullity) : Double.NaN;
     if (reml && (!(n > nullity) || !(remlScale > 0) || !Double.isFinite(remlScale))) {
       return invalid("GAM REML requires finite positive profiled scale and n > penalty nullity");

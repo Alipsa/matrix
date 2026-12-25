@@ -146,7 +146,10 @@ final class SmoothSpecification {
 
   private static int dimension(BigDecimal df, FormulaExpression k) {
     if (df != null) {
-      return Math.addExact(df.intValueExact(), 1)
+      if (df >= Integer.MAX_VALUE) {
+        throw new IllegalArgumentException('s() df must be less than 2147483647')
+      }
+      return df.intValueExact() + 1
     }
     if (k == null) {
       return 10
@@ -154,7 +157,11 @@ final class SmoothSpecification {
     if (!(k instanceof FormulaExpression.NumberLiteral)) {
       throw new IllegalArgumentException('s() k must be a positive integer literal')
     }
-    positiveDimension(k.value, K_OPTION).intValueExact()
+    BigDecimal value = positiveDimension(k.value, K_OPTION)
+    if (value > Integer.MAX_VALUE) {
+      throw new IllegalArgumentException('s() k must be at most 2147483647')
+    }
+    value.intValueExact()
   }
 
   private static BigDecimal positiveDimension(BigDecimal value, String name) {

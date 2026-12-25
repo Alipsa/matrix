@@ -179,4 +179,29 @@ class SmoothBasisTest {
     println "Thin-plate tp basis construction at 2000 knots, median of 3: ${median} ms"
     assertTrue(median < 5000, "Thin-plate basis construction took ${median} ms")
   }
+  @Test
+  void smoothDimensionsRejectIntegerOverflowAsInvalidInput() {
+    ['s(x, k=99999999999)', 's(x, 99999999999)', 's(x, 2147483647)'].each { String term ->
+      def ex = assertThrows(IllegalArgumentException) { Formula.normalize("y ~ ${term}") }
+      assertTrue(ex.message.contains('s()'), ex.message)
+    }
+  }
+
+  @Test
+  void repeatedSmoothColumnsRemainUniqueAndFrozenForPrediction() {
+    Matrix data = Matrix.builder().columns(x: (1..30).toList(),
+      x_2: (1..30).collect { (it * 7) % 31 },
+      s_x_1: (1..30).collect { it % 4 }, y: (1..30).toList()
+    ).types(Integer, Integer, Integer, Integer).build()
+    ['y ~ s(x) + s(x, k=5) + s(x_2) + s_x_1',
+      'y ~ s(x_2) + s(x) + s(x, k=5) + s_x_1'].each { String formula ->
+      def frame = ModelFrame.of(formula, data).evaluate()
+      assertEquals(frame.predictorNames.size(), frame.predictorNames.toSet().size())
+      assertEquals(frame.predictorNames.size(), frame.data.columnCount())
+      assertEquals(frame.data.columnNames(), frame.fittedDesign.transform(data).columnNames())
+      assertEquals(frame.data, frame.fittedDesign.transform(data))
+      assertEquals(frame.predictorNames.toSet(), frame.terms.terms.collectMany { it.columns }.toSet())
+    }
+  }
+
 }

@@ -6,6 +6,7 @@ import se.alipsa.matrix.core.util.Logger
 import se.alipsa.matrix.stats.distribution.SpecialFunctions
 import se.alipsa.matrix.stats.formula.ModelFrameResult
 import se.alipsa.matrix.stats.regression.FitUtils
+import se.alipsa.matrix.stats.util.LeastSquaresKernel
 import se.alipsa.matrix.stats.util.NumericConversion
 import se.alipsa.matrix.stats.util.NumericTolerance
 
@@ -121,7 +122,7 @@ final class DurbinWatson {
       return notComputed(n, options.alternative, 'saturated design')
     }
     double[] residuals = projection.residuals
-    if (perfectFit(y, residuals, intercept)) {
+    if (LeastSquaresKernel.perfectFit(y, residuals, intercept)) {
       return notComputed(n, options.alternative, 'perfect fit')
     }
     double dw = statistic(residuals)
@@ -129,7 +130,12 @@ final class DurbinWatson {
       log.warn('Durbin-Watson inference not computed: n − k = 1')
       return result(dw, n, null, options.alternative, 'not computed (n − k = 1)')
     }
-    if (options.exact == null ? n < 100 : options.exact) {
+    boolean useExact = options.exact == null ? n < 100 : options.exact
+    if (useExact && n > 1000) {
+      log.warn('Durbin-Watson exact inference is limited to 1000 observations; normal approximation will be used')
+      useExact = false
+    }
+    if (useExact) {
       double lower = exactProbability == null ? PanDistribution.cumulative(dw, projection.eigenvalues()) :
         exactProbability.applyAsDouble(dw)
       if (Double.isFinite(lower) && lower >= 0.0d && lower <= 1.0d) {
@@ -160,22 +166,6 @@ final class DurbinWatson {
     }
   }
 
-  private static boolean perfectFit(double[] y, double[] residuals, boolean intercept) {
-    if (intercept && y.every { double value -> value == y[0] }) {
-      return true
-    }
-    double magnitude = Math.max(NumericTolerance.maxMagnitude(y), NumericTolerance.maxMagnitude(residuals))
-    if (magnitude == 0.0d) {
-      return true
-    }
-    double yNorm = 0.0d
-    double residualNorm = 0.0d
-    for (int i = 0; i < y.length; i++) {
-      yNorm = Math.hypot(yNorm, y[i] / magnitude)
-      residualNorm = Math.hypot(residualNorm, residuals[i] / magnitude)
-    }
-    NumericTolerance.isNegligible(residualNorm, yNorm, 100.0d * y.length * Math.ulp(1.0d))
-  }
 
   private static double statistic(double[] residuals) {
     double magnitude = NumericTolerance.maxMagnitude(residuals)

@@ -23,6 +23,7 @@ class GamMethod implements FitMethod {
    * @param options GAM options; defaults are automatic REML
    * @return immutable fit with Gaussian GAM diagnostics
    */
+  @SuppressWarnings('DuplicateNumberLiteral')
   FitResult fit(ModelFrameResult frame, GamOptions options) {
     if (options == null) {
       throw new IllegalArgumentException('gam requires non-null GamOptions')
@@ -39,7 +40,7 @@ class GamMethod implements FitMethod {
       throw new IllegalArgumentException(evaluation.failure())
     }
     if (selection != null && !selection.converged) {
-      throw new IllegalArgumentException('GAM smoothing selection did not converge within its evaluation budget')
+      throw new IllegalArgumentException("GAM smoothing selection failed: ${selection.status}")
     }
     double rSquared = FitUtils.computeRSquared(FitUtils.toDoubleArray(frame.response), evaluation.residuals())
     // mgcv dev.expl: (null deviance - deviance)/null deviance. For intercept models and for
@@ -49,7 +50,7 @@ class GamMethod implements FitMethod {
     if (!frame.includeIntercept && options.method == 'GCV.Cp') {
       double[] response = FitUtils.toDoubleArray(frame.response)
       double ssTotal = 0.0d
-      double rss = ssTotal
+      double rss = 0.0d
       for (int i = 0; i < response.length; i++) {
         ssTotal += response[i] * response[i]
         double residual = evaluation.residuals()[i]

@@ -62,7 +62,16 @@ public final class BarrodaleRoberts {
     if (LeastSquaresKernel.factorize(design).getRank() != design[0].length) {
       throw new IllegalArgumentException("Quantile design must have full rank; aliased predictors are unsupported");
     }
-    return new BarrodaleRoberts(response, design, tau).solve();
+    // The tableau uses absolute pivot tolerances; remove predictor units first.
+    int columns = design[0].length;
+    double[] scales = new double[columns];
+    for (double[] row : design) for (int j = 0; j < columns; j++) scales[j] = Math.max(scales[j], Math.abs(row[j]));
+    double[][] normalized = new double[design.length][columns];
+    for (int i = 0; i < design.length; i++) for (int j = 0; j < columns; j++) normalized[i][j] = design[i][j] / scales[j];
+    double[] coefficients = new BarrodaleRoberts(response, normalized, tau).solve();
+    for (int j = 0; j < columns; j++) coefficients[j] /= scales[j];
+    for (double value : coefficients) if (!Double.isFinite(value)) throw new IllegalStateException("Nonfinite quantile coefficient after rescaling");
+    return coefficients;
   }
 
   private double[] solve() {

@@ -113,4 +113,23 @@ class QuantileMethodTest {
     assertThrows(IllegalArgumentException) { new QuantileMethod().fit(smoothFrame) }
     assertThrows(IllegalArgumentException) { FitDsl.rq(data) { y | smooth(x, k: 3, bs: 'cr') } }
   }
+  @Test
+  void brPreservesFitsAcrossPredictorUnitsWithoutMutatingInputs() {
+    List<List<Number>> rows = (1..31).collect { int i -> [i, (i * 7) % 13] }
+    List<Number> y = rows.collect { row -> -0.7d + 2.0d * row[0] - 0.3d * row[1] + Math.sin(row[0] as double) }
+    [0.25, 0.5, 0.9].each { Number tau ->
+      def reference = QuantileRegression.fit(rows, y, tau)
+      [1e-12d, 1e-8d, 1e8d, 1e12d].each { double scale ->
+        def scaledRows = rows.collect { row -> [row[0] * scale, row[1] / scale] }
+        def fit = QuantileRegression.fit(scaledRows, y, tau)
+        assertEquals(reference.coefficients[0], fit.coefficients[0], 1e-8d)
+        assertEquals(reference.coefficients[1], fit.coefficients[1] * scale, 1e-8d)
+        assertEquals(reference.coefficients[2], fit.coefficients[2] / scale, 1e-8d)
+        assertArrayEquals(reference.predictRows(rows)*.doubleValue() as double[],
+          fit.predictRows(scaledRows)*.doubleValue() as double[], 1e-8d)
+        assertEquals(rows[0][0] * scale, scaledRows[0][0])
+      }
+    }
+  }
+
 }

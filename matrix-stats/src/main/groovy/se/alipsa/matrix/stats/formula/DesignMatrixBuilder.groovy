@@ -72,8 +72,21 @@ final class DesignMatrixBuilder {
     }
     Map<FormulaTerm, Map<String, Boolean>> codings = termCoding(orderedTerms, formula.includeIntercept)
     Map<FormulaTerm, List<ColumnInfo>> prepared = prepareParametricTerms(orderedTerms, codings)
+    Set<String> usedNames = []
+    prepared.values().each { List<ColumnInfo> columns -> usedNames.addAll(columns*.name) }
     for (FormulaTerm term : orderedTerms) {
       List<ColumnInfo> columns = prepared.containsKey(term) ? prepared[term] : encodeTerm(term, codings[term])
+      columns = columns.collect { ColumnInfo column ->
+        if (!column.isSmooth) {
+          return column
+        }
+        String name = column.name
+        int suffix = 2
+        while (!usedNames.add(name)) {
+          name = "${column.name}_${suffix++}"
+        }
+        new ColumnInfo(name, column.values, column.isCategorical, column.factorLevels, true)
+      }
       if (columns.isEmpty()) {
         termInfos << new Terms.TermInfo(
           term,

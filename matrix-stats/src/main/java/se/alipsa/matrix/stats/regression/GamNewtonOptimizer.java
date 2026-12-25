@@ -6,7 +6,7 @@ import org.ejml.simple.SimpleMatrix;
 public final class GamNewtonOptimizer {
   private GamNewtonOptimizer() {}
   /** Numerical optimization state with explicit convergence and hard evaluation accounting. */
-  public record Result(double[] rho, double score, int evaluations, int iterations, boolean converged) {}
+  public record Result(double[] rho, double score, int evaluations, int iterations, boolean converged, String status) {}
 
   /**
    * Select smoothing parameters using safeguarded outer Newton steps.
@@ -27,19 +27,24 @@ public final class GamNewtonOptimizer {
         if (current.valid()) break;
       }
     }
-    if (!current.valid()) return new Result(rho.clone(), Double.POSITIVE_INFINITY, evaluations, iterations, false);
-    if (dimension == 0) return new Result(rho, current.score(), evaluations, 0, true);
+    if (!current.valid()) return new Result(rho.clone(), Double.POSITIVE_INFINITY, evaluations, iterations, false, "no admissible criterion point");
+    if (dimension == 0) return new Result(rho, current.score(), evaluations, 0, true, "converged");
     while (evaluations < maxEvaluations && iterations < 200) {
       double[] gradient = current.gradient().clone();
+      // GCV and its derivatives have response-squared units. Normalize all Newton
+      // quantities together, preserving the step and relative stopping rule.
+      double criterionScale = "GCV.Cp".equals(method) ? Math.max(Double.MIN_NORMAL, Math.abs(current.score())) : 1;
       double maximumGradient = 0;
       for (int j = 0; j < dimension; j++) {
         if ((rho[j] <= -20 && gradient[j] > 0) || (rho[j] >= 30 && gradient[j] < 0)) gradient[j] = 0;
+        gradient[j] /= criterionScale;
         maximumGradient = Math.max(maximumGradient, Math.abs(gradient[j]));
       }
-      if (maximumGradient <= 1e-8 * Math.max(1, Math.abs(current.score()))) {
-        return new Result(rho.clone(), current.score(), evaluations, iterations, true);
+      if (maximumGradient <= 1e-8 * ("GCV.Cp".equals(method) ? 1 : Math.max(1, Math.abs(current.score())))) {
+        return new Result(rho.clone(), current.score(), evaluations, iterations, true, "converged");
       }
       SimpleMatrix hessian = new SimpleMatrix(current.hessian());
+      hessian = hessian.divide(criterionScale);
       var spectrum = hessian.eig();
       double minimum = Double.POSITIVE_INFINITY, maximum = 0;
       for (int j = 0; j < dimension; j++) {
@@ -62,7 +67,7 @@ public final class GamNewtonOptimizer {
         for (int j = 0; j < dimension; j++) trial[j] = Math.max(-20, Math.min(30, rho[j] + fraction * step.get(j)));
         var candidate = kernel.evaluateRho(trial, method, true);
         evaluations++;
-        if (candidate.valid() && candidate.score() <= current.score() + 1e-4 * fraction * descent) {
+        if (candidate.valid() && candidate.score() <= current.score() + 1e-4 * fraction * descent * criterionScale) {
           rho = trial;
           current = candidate;
           accepted = true;
@@ -70,8 +75,10 @@ public final class GamNewtonOptimizer {
         }
       }
       iterations++;
-      if (!accepted) return new Result(rho.clone(), current.score(), evaluations, iterations, false);
+      if (!accepted) return new Result(rho.clone(), current.score(), evaluations, iterations, false,
+          evaluations >= maxEvaluations ? "evaluation budget exhausted" : "line search failed");
     }
-    return new Result(rho.clone(), current.score(), evaluations, iterations, false);
+    return new Result(rho.clone(), current.score(), evaluations, iterations, false,
+        evaluations >= maxEvaluations ? "evaluation budget exhausted" : "iteration limit reached");
   }
 }

@@ -25,7 +25,7 @@ final class GamOptimizer {
     int count = kernel.smoothCount
     if (newton || count == 0) {
       def result = GamNewtonOptimizer.minimize(kernel, method, EVALUATION_BUDGET)
-      return new Result(result.rho(), result.score(), result.evaluations(), result.iterations(), result.converged(), 'Newton')
+      return new Result(result.rho(), result.score(), result.evaluations(), result.iterations(), result.converged(), 'Newton', result.status())
     }
     if (count == 1) {
       DoubleUnaryOperator objective = { double rho -> kernel.evaluateRho([rho] as double[], method, false).score() } as DoubleUnaryOperator
@@ -46,15 +46,18 @@ final class GamOptimizer {
     final int iterations
     final boolean converged
     final String optimizer
+    final String status
 
     @SuppressWarnings('ParameterCount')
-    Result(double[] rho, double score, int evaluations, int iterations, boolean converged, String optimizer) {
+    Result(double[] rho, double score, int evaluations, int iterations, boolean converged, String optimizer,
+           String status = 'search did not converge') {
       this.rho = rho.clone()
       this.score = score
       this.evaluations = evaluations
       this.iterations = iterations
       this.converged = converged
       this.optimizer = optimizer
+      this.status = converged ? 'converged' : status
     }
 
     /** @return defensive log normalized-sp coordinates */

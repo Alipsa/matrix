@@ -55,7 +55,8 @@ public final class PanKernel {
         for (int i = 1; i < 2 * iterations; i += 2) {
           double y = u - v * Math.cos(i * angle);
           double numerator = y - statistic;
-          double product = Math.exp(-0.0 / numerator);
+          // Preserve AS 153 endpoint NaN so callers can fall back to approximation.
+          double product = numerator == 0 ? Double.NaN : 1;
           for (int k = 1; k <= j1; k++) product *= numerator / (y - a[k]);
           for (int k = j3; k <= m; k++) product *= numerator / (y - a[k]);
           subtotal += Math.sqrt(Math.abs(product));

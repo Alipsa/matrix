@@ -4,7 +4,6 @@ import static org.junit.jupiter.api.Assertions.*
 
 import org.junit.jupiter.api.Test
 
-import se.alipsa.matrix.datasets.Dataset
 import se.alipsa.matrix.charm.CharmGeomType
 import se.alipsa.matrix.charm.CharmPositionType
 import se.alipsa.matrix.charm.CharmStatType
@@ -15,6 +14,7 @@ import se.alipsa.matrix.charm.StatSpec
 import se.alipsa.matrix.charm.render.LayerData
 import se.alipsa.matrix.charm.render.stat.StatEngine
 import se.alipsa.matrix.charm.render.stat.StatUtils
+import se.alipsa.matrix.datasets.Dataset
 
 @SuppressWarnings('ExplicitCallToCompareToMethod')
 class P1StatTest {
@@ -281,6 +281,24 @@ class P1StatTest {
         PositionSpec.of(CharmPositionType.IDENTITY),
         params
     )
+  }
+
+  @Test
+  void constantXQuantilesProduceFlatLinesWithinEachGroup() {
+    List<LayerData> data = (1..5).collect { int i -> new LayerData(x: 2, y: i, group: 'constant', rowIndex: i) }
+    data.addAll((1..5).collect { int i -> new LayerData(x: i, y: 2 * i, group: 'varying', rowIndex: i + 5) })
+    def output = StatEngine.apply(makeLayer(CharmStatType.QUANTILE, [quantiles: [0.25, 0.5, 0.75], n: 6]), data)
+    assertEquals(36, output.size())
+    [0.25: 2, 0.5: 3, 0.75: 4].each { Number tau, Number expected ->
+      def flat = output.findAll { it.meta.series == 'constant' && it.meta.quantile == tau }
+      assertEquals(6, flat.size())
+      assertTrue(flat.every { it.y == expected })
+      assertEquals(2, flat.first().x)
+      assertEquals(3, flat.last().x)
+    }
+    output.findAll { it.meta.series == 'varying' }.each { LayerData point ->
+      assertEquals(2 * (point.x as double), point.y as double, 1e-10d)
+    }
   }
 
 }
