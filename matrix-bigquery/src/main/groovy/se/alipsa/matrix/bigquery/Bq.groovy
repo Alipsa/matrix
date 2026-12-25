@@ -328,7 +328,9 @@ class Bq {
   /**
    * Execute an insert, update or delete query. Technically it is possible to
    * also execute a SELECT query, returning its result-row count. Scripts return the sum of
-   * leaf INSERT, UPDATE, DELETE and MERGE counts, ignoring DDL and SELECT results.
+   * leaf INSERT, UPDATE, DELETE and MERGE counts, ignoring failed statements, DDL and SELECT results.
+   * Every synchronous call with a result job ID makes an additional jobs.get request, including
+   * standalone SELECT/DML. A failed metadata lookup throws even if the SQL already completed.
    *
    * @param qry SQL to execute
    * @param useLegacySql whether to use legacy SQL (default false)
@@ -348,6 +350,9 @@ class Bq {
   /**
    * Executes SQL and returns a 64-bit count. Scripts sum leaf DML effects; standalone SELECT
    * returns its result-row count. Ordinary queries retain the constructor's sync/async mode.
+   * Every synchronous call with a result job ID reads job metadata through an additional
+   * jobs.get request, including standalone SELECT/DML. A lookup failure throws even when the
+   * query result already contains a row count. Scripts also read their child-job metadata.
    *
    * @param qry SQL to execute
    * @param useLegacySql whether to use legacy SQL (default false)
@@ -416,7 +421,7 @@ class Bq {
       for (Job listed : bigQuery.listJobs(BigQuery.JobListOption.parentJobId(parent.jobId.job)).iterateAll()) {
         // jobs.list may omit detailed statistics. Get each child's full, location-aware metadata.
         Job child = bigQuery.getJob(listed.jobId)
-        if (child == null || child.status?.state != JobStatus.State.DONE || child.status.error != null) {
+        if (child == null || child.status?.state != JobStatus.State.DONE) {
           throw countUnavailable(parent.jobId)
         }
         children++
@@ -424,7 +429,14 @@ class Bq {
         if (stats == null || (stats.statementType == null && stats.dmlStats == null)) {
           throw countUnavailable(child.jobId)
         }
-        long affected = isScript(child) ? countScript(child, visited) : (isDml(stats) ? countDml(child, stats) : 0L)
+        // The successful root may have caught a child's error. Failed leaf statements affect
+        // zero rows, but a failed nested script can contain earlier successful DML statements.
+        long affected = 0L
+        if (isScript(child)) {
+          affected = countScript(child, visited)
+        } else if (child.status.error == null && isDml(stats)) {
+          affected = countDml(child, stats)
+        }
         count = Math.addExact(count, affected)
       }
     } catch (BigQueryException | ArithmeticException e) {
@@ -1255,6 +1267,8 @@ class Bq {
     builder.build()
   }
 
+  // Deliberately validate in a separate pass: retaining normalized rows would duplicate the
+  // entire payload in memory. Submission keeps only a bounded batch, at the cost of conversion twice.
   private static void validateInsertAllRows(Matrix matrix, TableId tableId, String operationSalt) throws BqException {
     List<String> columnNames = matrix.columnNames()
     int offset = 0

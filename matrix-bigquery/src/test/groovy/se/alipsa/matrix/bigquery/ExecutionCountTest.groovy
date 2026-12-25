@@ -95,17 +95,61 @@ class ExecutionCountTest {
       when(service.listJobs(BigQuery.JobListOption.parentJobId('parent'))).thenReturn(first)
       when(service.listJobs(BigQuery.JobListOption.parentJobId('nested'))).thenReturn(new PageImpl(null, null, leaves))
       ([parent] + firstPage + secondPage + leaves).each { Job j -> when(service.getJob(j.jobId)).thenReturn(j) }
-      stubCreate(service, parent)
-      TableResult result = mock(TableResult)
-      JobId parentId = parent.jobId
-      when(result.jobId).thenReturn(parentId)
-      when(service.query(any(QueryJobConfiguration))).thenReturn(result)
-      Bq bq = new Bq(service, 'test-project', async)
+      Bq bq = scriptClient(service, parent, async)
       assertEquals(4L, bq.executeLarge('script'))
       assertEquals(4, bq.execute('script'))
       verifyCreate(service, async ? 2 : 0)
       verify(service, times(async ? 0 : 2)).query(any(QueryJobConfiguration))
     }
+  }
+
+  @Test
+  void handledStatementErrorsContributeZeroInBothModes() {
+    [false, true].each { boolean async ->
+      BigQuery service = mock(BigQuery)
+      Job parent = job('handled-parent', 'SCRIPT', null)
+      Job failedInsert = job('failed-insert', 'INSERT', null)
+      Job update = job('handler-update', 'UPDATE', 2L)
+      when(failedInsert.status.error).thenReturn(new BigQueryError('invalidQuery', null, 'handled error'))
+      when(service.listJobs(BigQuery.JobListOption.parentJobId('handled-parent')))
+          .thenReturn(new PageImpl(null, null, [failedInsert, update]))
+      [parent, failedInsert, update].each { Job child -> when(service.getJob(child.jobId)).thenReturn(child) }
+      Bq bq = scriptClient(service, parent, async)
+
+      assertEquals(2L, bq.executeLarge('handled script'))
+      assertEquals(2, bq.execute('handled script'))
+      when(failedInsert.status.state).thenReturn(JobStatus.State.RUNNING)
+      assertThrows(BqException) { bq.executeLarge('handled script') }
+      when(failedInsert.status.state).thenReturn(JobStatus.State.DONE)
+      when(failedInsert.statistics).thenReturn(null)
+      assertThrows(BqException) { bq.executeLarge('handled script') }
+      when(service.getJob(failedInsert.jobId)).thenReturn(null)
+      assertThrows(BqException) { bq.executeLarge('handled script') }
+    }
+  }
+
+  @Test
+  void handledNestedScriptFailureRetainsItsEarlierDmlEffects() {
+    BigQuery service = mock(BigQuery)
+    Job parent = job('root', 'SCRIPT', null)
+    Job nested = job('failed-nested', 'SCRIPT', null)
+    Job update = job('earlier-update', 'UPDATE', 1L)
+    Job failedInsert = job('failed-leaf', 'INSERT', null)
+    Job handlerUpdate = job('handler', 'UPDATE', 2L)
+    when(nested.status.error).thenReturn(new BigQueryError('invalidQuery', null, 'caught nested failure'))
+    when(failedInsert.status.error).thenReturn(new BigQueryError('invalidQuery', null, 'caught leaf failure'))
+    when(service.listJobs(BigQuery.JobListOption.parentJobId('root')))
+        .thenReturn(new PageImpl(null, null, [nested, handlerUpdate]))
+    when(service.listJobs(BigQuery.JobListOption.parentJobId('failed-nested')))
+        .thenReturn(new PageImpl(null, null, [update, failedInsert]))
+    [parent, nested, update, failedInsert, handlerUpdate].each { Job child ->
+      when(service.getJob(child.jobId)).thenReturn(child)
+    }
+    stubCreate(service, parent)
+    Bq bq = new Bq(service, 'test-project', true)
+    assertEquals(3L, bq.executeLarge('handled nested script'))
+    when(parent.status.error).thenReturn(new BigQueryError('invalidQuery', null, 'uncaught root failure'))
+    assertThrows(BqException) { bq.executeLarge('unhandled script') }
   }
 
   @Test
@@ -133,6 +177,15 @@ class ExecutionCountTest {
     BqException failure = assertThrows(BqException) { bq.executeLarge('script') }
     assertTrue(failure.message.contains('SQL completed'))
     assertTrue(failure.message.contains('parent'))
+  }
+
+  private static Bq scriptClient(BigQuery service, Job parent, boolean async) {
+    stubCreate(service, parent)
+    TableResult result = mock(TableResult)
+    JobId parentId = parent.jobId
+    when(result.jobId).thenReturn(parentId)
+    when(service.query(any(QueryJobConfiguration))).thenReturn(result)
+    new Bq(service, 'test-project', async)
   }
 
   @CompileStatic

@@ -1,6 +1,11 @@
 # Matrix-bigquery Release History
 
 ## v0.8.0 (unreleased)
+- Count successful DML in scripts that handle statement errors with `EXCEPTION`; failed leaf
+  statements contribute zero, while earlier successful DML in nested execution is retained.
+- Synchronous `execute`/`executeLarge` makes an additional `jobs.get` request whenever the
+  result has a job ID, including standalone SELECT/DML. Metadata lookup failures are reported
+  even when SQL succeeded and its result already contains a count; scripts also read child jobs.
 - Validate all InsertAll rows and batching options before recreating an overwrite target.
   Local size/conversion errors preserve existing data. InsertAll overwrite remains non-atomic
   once validated writes begin; use write-channel loads for atomic replacement.

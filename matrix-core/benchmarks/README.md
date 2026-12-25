@@ -10,7 +10,7 @@ have 20 raw keys, decimal scales 30, and signed zero three; the multi-column sig
 Run from the repository root after `./gradlew :matrix-core:classes`:
 
 ```sh
-MATRIX_GROOVY_JAR=$(rg --files "$HOME/.gradle/caches/modules-2/files-2.1/org.apache.groovy/groovy/6.0.1" | rg "/groovy-6.0.1.jar$")
+MATRIX_GROOVY_JAR=$(rg --files "$HOME/.gradle/caches/modules-2/files-2.1/org.apache.groovy/groovy/6.0.2" | rg "/groovy-6.0.2.jar$")
 java -Xms512m -Xmx512m -cp "$MATRIX_GROOVY_JAR:matrix-core/build/classes/groovy/main:matrix-core/build/resources/main:matrix-groovy-ext/build/classes/groovy/main:matrix-groovy-ext/build/resources/main" groovy.ui.GroovyMain matrix-core/benchmarks/grouping.groovy
 ```
 
@@ -71,7 +71,7 @@ root with Java 21 (baseline output comes first):
 MATRIX_INDEX_BEFORE=$(mktemp -d)
 git archive e63ec1e0 | tar -x -C "$MATRIX_INDEX_BEFORE"
 MATRIX_INDEX_SCRIPT="$PWD/matrix-core/benchmarks/indexing.groovy"
-MATRIX_INDEX_GROOVY_JAR=$(rg --files "$HOME/.gradle/caches/modules-2/files-2.1/org.apache.groovy/groovy/6.0.1" | rg '/groovy-6.0.1.jar$')
+MATRIX_INDEX_GROOVY_JAR=$(rg --files "$HOME/.gradle/caches/modules-2/files-2.1/org.apache.groovy/groovy/6.0.2" | rg '/groovy-6.0.2.jar$')
 for MATRIX_INDEX_ROOT in "$MATRIX_INDEX_BEFORE" "$PWD"; do
   ./gradlew -p "$MATRIX_INDEX_ROOT" :matrix-core:classes
   java -Xms512m -Xmx512m -cp "$MATRIX_INDEX_GROOVY_JAR:$MATRIX_INDEX_ROOT/matrix-core/build/classes/groovy/main:$MATRIX_INDEX_ROOT/matrix-core/build/resources/main:$MATRIX_INDEX_ROOT/matrix-groovy-ext/build/classes/groovy/main:$MATRIX_INDEX_ROOT/matrix-groovy-ext/build/resources/main" groovy.ui.GroovyMain "$MATRIX_INDEX_SCRIPT"

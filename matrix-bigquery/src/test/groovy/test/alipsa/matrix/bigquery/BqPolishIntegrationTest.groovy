@@ -3,6 +3,12 @@ package test.alipsa.matrix.bigquery
 import static org.junit.jupiter.api.Assertions.*
 
 import com.google.auth.oauth2.GoogleCredentials
+import com.google.cloud.bigquery.BigQuery
+import com.google.cloud.bigquery.BigQueryOptions
+import com.google.cloud.bigquery.Job
+import com.google.cloud.bigquery.JobStatistics
+import com.google.cloud.bigquery.QueryJobConfiguration
+import com.google.cloud.bigquery.TableResult
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Tag
@@ -119,6 +125,52 @@ class BqPolishIntegrationTest {
           DELETE FROM procedure_counts WHERE value=2;
         END""")
     assertEquals(4L, fixture.bq.executeLarge("CALL ${procedure}(); SELECT 1;"))
+  }
+
+  @Test
+  void handledStatementErrorsContributeZeroInBothModes() {
+    String script = '''CREATE TEMP TABLE handled_counts AS SELECT value FROM UNNEST([1,2]) AS value;
+        BEGIN
+          INSERT INTO handled_counts SELECT CAST(1 / divisor AS INT64) FROM UNNEST([0]) AS divisor;
+        EXCEPTION WHEN ERROR THEN
+          UPDATE handled_counts SET value=value+1 WHERE TRUE;
+        END;
+        SELECT * FROM handled_counts;'''
+    BigQuery service = BigQueryOptions.newBuilder().setProjectId(fixture.projectId).build().service
+    TableResult result = service.query(QueryJobConfiguration.newBuilder(script).setUseLegacySql(false).build())
+    Job parent = service.getJob(result.jobId)
+    assertNull(parent.status.error)
+    List<Job> failed = service.listJobs(BigQuery.JobListOption.parentJobId(parent.jobId.job))
+        .iterateAll().collect { Job child -> service.getJob(child.jobId) }.findAll { Job child -> child.status.error != null }
+    assertTrue(failed.any { Job child ->
+      child.getStatistics().statementType == JobStatistics.QueryStatistics.StatementType.INSERT
+    }, 'BigQuery must retain the handled INSERT failure in child-job metadata')
+    [false, true].each { boolean async ->
+      Bq bq = new Bq(GoogleCredentials.getApplicationDefault(), fixture.projectId, async)
+      assertEquals(2L, bq.executeLarge(script))
+      assertEquals(2, bq.execute(script))
+    }
+  }
+
+  @Test
+  void handledProcedureErrorsRetainEarlierSuccessfulDml() {
+    String procedure = qualified('polish_handled_procedure')
+    fixture.bq.execute("""CREATE PROCEDURE ${procedure}()
+        BEGIN
+          CREATE TEMP TABLE partial_counts AS SELECT value FROM UNNEST([1,2]) AS value;
+          UPDATE partial_counts SET value=value+1 WHERE TRUE;
+          INSERT INTO partial_counts SELECT CAST(1 / divisor AS INT64) FROM UNNEST([0]) AS divisor;
+        END""")
+    String script = """BEGIN
+        CALL ${procedure}();
+      EXCEPTION WHEN ERROR THEN
+        UPDATE partial_counts SET value=value+1 WHERE TRUE;
+      END;"""
+    [false, true].each { boolean async ->
+      Bq bq = new Bq(GoogleCredentials.getApplicationDefault(), fixture.projectId, async)
+      assertEquals(4L, bq.executeLarge(script))
+      assertEquals(4, bq.execute(script))
+    }
   }
 
   private static Matrix data(String name, List values, Class type) {
