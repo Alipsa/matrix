@@ -11,11 +11,11 @@ import se.alipsa.matrix.stats.util.LeastSquaresKernel;
 public final class GamKernel {
   /** Raw constrained penalty block in expanded-design column order. */
   public record PenaltyBlock(String label, int[] columns, double[][] penalty, int rank, double scale) {}
-  /** Complete numerical evaluation; non-null failure denotes an inadmissible criterion point. */
+  /** Complete numerical evaluation; non-null failure denotes an inadmissible fit or automatic criterion point. */
   public record Evaluation(double[] coefficients, double[] standardErrors, double[] fitted, double[] residuals,
       double[] smoothEdf, double edf, double scale, double remlScale, double score, int penaltyRank,
       int penaltyNullity, double penaltyLogDet, double[] gradient, double[][] hessian, String failure) {
-    /** @return whether the fit and criterion are admissible */
+    /** @return whether the fit is admissible (fixed REML may have an undefined score) */
     public boolean valid() { return failure == null; }
   }
   private final int n, p, count;
@@ -91,13 +91,13 @@ public final class GamKernel {
    * @param rho one coordinate per smooth, within [-20,30]
    * @param method REML or GCV.Cp
    * @param derivatives whether exact derivatives are required
-   * @return finite evaluation or explicit inadmissibility
+   * @return finite criterion evaluation or explicit inadmissibility
    */
   public Evaluation evaluateRho(double[] rho, String method, boolean derivatives) {
     for (double value : rho) if (!Double.isFinite(value) || value < -20 || value > 30) return invalid("Smoothing coordinate outside bounds");
     double[] raw = rawMultipliers(rho);
     for (double value : raw) if (!Double.isFinite(value)) return invalid("Smoothing multiplier outside finite scale");
-    return evaluate(raw, method, derivatives);
+    return evaluate(raw, method, derivatives, true);
   }
 
   /**
@@ -105,9 +105,13 @@ public final class GamKernel {
    * @param lambda finite nonnegative raw multipliers in smooth order
    * @param method REML or GCV.Cp
    * @param derivatives whether gradient and Hessian are needed
-   * @return fitted state and score, or an explicit inadmissibility reason
+   * @return fitted state and score (NaN for undefined fixed REML), or an explicit inadmissibility reason
    */
   public Evaluation evaluate(double[] lambda, String method, boolean derivatives) {
+    return evaluate(lambda, method, derivatives, false);
+  }
+
+  private Evaluation evaluate(double[] lambda, String method, boolean derivatives, boolean selecting) {
     if (lambda.length != count) throw new IllegalArgumentException("Smoothing multiplier count mismatch");
     double[] diagonal = new double[p];
     int rank = 0;
@@ -151,16 +155,17 @@ public final class GamKernel {
     double scale = rss / (n - edf), deviance = rss + penaltyEnergy;
     int nullity = p - rank;
     boolean reml = "REML".equals(method);
-    if (reml && LeastSquaresKernel.perfectFit(response, residuals, false)) {
+    boolean undefinedReml = reml && LeastSquaresKernel.perfectFit(response, residuals, false);
+    if (selecting && undefinedReml) {
       return invalid("GAM REML is undefined for a perfect or near-perfect fit (negligible residual norm)");
     }
-    double remlScale = reml ? deviance / (n - nullity) : Double.NaN;
-    if (reml && (!(n > nullity) || !(remlScale > 0) || !Double.isFinite(remlScale))) {
+    double remlScale = reml && !undefinedReml ? deviance / (n - nullity) : Double.NaN;
+    if (reml && !undefinedReml && (!(n > nullity) || !(remlScale > 0) || !Double.isFinite(remlScale))) {
       return invalid("GAM REML requires finite positive profiled scale and n > penalty nullity");
     }
-    double score = reml ? 0.5 * (deviance / remlScale + (n - nullity) * Math.log(2 * Math.PI * remlScale)
+    double score = undefinedReml ? Double.NaN : reml ? 0.5 * (deviance / remlScale + (n - nullity) * Math.log(2 * Math.PI * remlScale)
         + qr.logDetGram() - logDetPenalty) : n * rss / ((n - edf) * (n - edf));
-    if (!Double.isFinite(score) || !Double.isFinite(scale)) return invalid("GAM criterion or residual scale is not finite");
+    if ((!undefinedReml && !Double.isFinite(score)) || !Double.isFinite(scale)) return invalid("GAM criterion or residual scale is not finite");
     double[] coefficients = multiply(transform, beta), standardErrors = new double[p];
     for (int i = 0; i < p; i++) {
       double variance = 0;
@@ -171,9 +176,26 @@ public final class GamKernel {
     }
     double[] gradient = new double[count];
     double[][] hessian = new double[count][count];
-    if (derivatives && count > 0) differentiate(lambda, method, beta, covariance, diagonal, rss, deviance, edf, nullity, gradient, hessian);
+    if (derivatives && count > 0 && !undefinedReml) differentiate(lambda, method, beta, covariance, diagonal, rss, deviance, edf, nullity, gradient, hessian);
     return new Evaluation(coefficients, standardErrors, fitted, residuals, smoothEdf, edf, scale,
         remlScale, score, rank, nullity, logDetPenalty, gradient, hessian, null);
+  }
+
+  /**
+   * Bound GCV score uncertainty from cancellation in response minus fitted values.
+   * Uses the same response-relative roundoff scale as the shared perfect-fit policy.
+   * @param evaluation admissible GCV fit
+   * @return absolute uncertainty in response-squared score units
+   */
+  public double gcvRoundoff(Evaluation evaluation) {
+    double responseNorm = 0, residualNorm = 0;
+    for (int i = 0; i < n; i++) {
+      responseNorm = Math.hypot(responseNorm, response[i]);
+      residualNorm = Math.hypot(residualNorm, evaluation.residuals()[i]);
+    }
+    double error = 100.0 * n * Math.ulp(1.0) * responseNorm;
+    double degrees = n - evaluation.edf();
+    return n * (2 * residualNorm * error + error * error) / (degrees * degrees);
   }
 
   private Evaluation invalid(String reason) {

@@ -2,7 +2,7 @@ package se.alipsa.matrix.stats.regression
 
 /**
  * Immutable Gaussian GAM diagnostics. Total EDF includes parametric terms; per-smooth EDF excludes them.
- * Scale is RSS/(n-total EDF); remlScale is independently profiled Dp/(n-Mp), and null for GCV.
+ * Scale is RSS/(n-total EDF); remlScale is independently profiled Dp/(n-Mp), and null for GCV or undefined fixed-fit REML.
  * Smoothing parameters multiply raw penalties. normalizedSp multiplies penalties divided by S.scale.
  */
 @SuppressWarnings(['DuplicateNumberLiteral', 'DuplicateStringLiteral'])
@@ -45,8 +45,8 @@ final class GamDiagnostics implements FitDiagnostics {
     this.criterion = criterion
     edf = BigDecimal.valueOf(evaluation.edf())
     scale = BigDecimal.valueOf(evaluation.scale())
-    remlScale = criterion == 'REML' ? BigDecimal.valueOf(evaluation.remlScale()) : null
-    score = BigDecimal.valueOf(evaluation.score())
+    remlScale = criterion == 'REML' && Double.isFinite(evaluation.remlScale()) ? BigDecimal.valueOf(evaluation.remlScale()) : null
+    score = Double.isFinite(evaluation.score()) ? BigDecimal.valueOf(evaluation.score()) : null
     penaltyRank = evaluation.penaltyRank()
     penaltyNullity = evaluation.penaltyNullity()
     List<String> labels = kernel.labels
@@ -84,7 +84,7 @@ final class GamDiagnostics implements FitDiagnostics {
     activeBounds = List.copyOf(bounds)
   }
 
-  /** @return REML score, or null when the selected criterion is GCV.Cp */
+  /** @return REML score, or null for GCV.Cp or undefined fixed-fit REML */
   BigDecimal getReml() { criterion == 'REML' ? score : null }
 
   /** @return GCV score, or null when the selected criterion is REML */

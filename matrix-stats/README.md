@@ -639,6 +639,15 @@ assert fixed.diagnostics.optimizer == 'fixed'
 assert fixed.diagnostics.iterations == 0
 assert new GamOptions().lambda == null
 
+Matrix linearData = Matrix.builder().columns(
+    x: (1..30).toList(), y: (1..30).collect { 2 * it + 1 }).types(Integer, Integer).build()
+def linearFrame = ModelFrame.of('y ~ s(x)', linearData).evaluate()
+def fixedLinear = gam.fit(linearFrame, GamOptions.fixed(1.0))
+assert fixedLinear.predict(linearData).size() == 30
+assert fixedLinear.diagnostics.score == null
+assert fixedLinear.diagnostics.reml == null
+assert fixedLinear.diagnostics.remlScale == null
+
 assert Formula.normalize('accel ~ S(times, 6)').asFormulaString() ==
     'accel ~ 1 + s(times, k=7, bs="tp")'
 double[][] legacy = SplineBasisExpander.naturalCubicSplineBasis(mcycle['times'], 6)
@@ -649,13 +658,21 @@ assert legacy[0].length == 6
 GAM supports Gaussian responses with identity link, one-dimensional tp/cr smooths and ordinary
 parametric/factor terms. The solver uses augmented QR, curvature penalties and safeguarded
 outer Newton selection. Bayesian standard errors use residual scale and total EDF.
-REML rejects exact or near-exact fits with a specific error because the profiled residual
-scale is undefined at zero. The test compares residual and response norms using a relative
-tolerance of `100 * n * ulp(1.0)`, matching Durbin–Watson's perfect-fit policy. To fit such data
-with a chosen penalty, use, for example, `gam.fit(frame, GamOptions.fixed(1.0, 'GCV.Cp'))`.
+Automatic REML selection rejects exact or near-exact fits with a specific error because the
+profiled residual scale is undefined at zero. The test compares residual and response norms
+using a relative tolerance of `100 * n * ulp(1.0)`, matching Durbin–Watson's perfect-fit policy.
+Fixed-penalty fits still return coefficients, predictions, residual scale, standard errors and
+EDF: use `gam.fit(frame, GamOptions.fixed(1.0))` (REML is the default criterion). For negligible
+residuals, its `score`, `reml` and `remlScale` diagnostics are null; no criterion selection is
+needed to obtain the fit.
 Automatic GCV selection normalizes its Newton calculations so changing response units
-preserves the selected EDF. Failed automatic searches distinguish an exhausted evaluation
-budget, an iteration limit, a failed line search, and an inadmissible starting criterion.
+preserves the selected EDF. On exact or near-linear data, a failed line search can converge
+when its predicted improvement is below the larger of `1e-10 * abs(score)` and the score
+uncertainty from response-minus-fitted cancellation. This uncertainty uses the same relative
+roundoff scale as the perfect-fit check. For scores below residual precision or a decreasing
+flat direction, the upper log-smoothing bound (rho=30) is used if its score agrees within that
+uncertainty. Search failures distinguish an exhausted evaluation budget, an iteration limit,
+a failed line search, and an inadmissible starting criterion.
 `remlScale` profiles `(RSS + beta' S_lambda beta)/(n-Mp)` independently; it is not mgcv's
 jointly estimated `reml.scale`. Diagnostics include total `edf`, per-smooth `smoothEdf`, raw
 `smoothingParameters`, `normalizedSp`, `scale`, nullable `remlScale`, `score`, `gcv`/`reml`,

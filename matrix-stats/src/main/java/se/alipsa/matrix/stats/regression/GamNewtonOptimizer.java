@@ -27,7 +27,7 @@ public final class GamNewtonOptimizer {
         if (current.valid()) break;
       }
     }
-    if (!current.valid()) return new Result(rho.clone(), Double.POSITIVE_INFINITY, evaluations, iterations, false, "no admissible criterion point");
+    if (!current.valid()) return new Result(rho.clone(), Double.POSITIVE_INFINITY, evaluations, iterations, false, "no admissible criterion point: " + current.failure());
     if (dimension == 0) return new Result(rho, current.score(), evaluations, 0, true, "converged");
     while (evaluations < maxEvaluations && iterations < 200) {
       double[] gradient = current.gradient().clone();
@@ -75,6 +75,23 @@ public final class GamNewtonOptimizer {
         }
       }
       iterations++;
+      if (!accepted && evaluations < maxEvaluations && "GCV.Cp".equals(method)) {
+        double roundoff = Math.max(1e-10 * Math.abs(current.score()), kernel.gcvRoundoff(current));
+        if (Math.abs(descent) * criterionScale <= roundoff) {
+          // At a negligible residual the gradient sign is also roundoff. Prefer
+          // the smooth limit there, or along flat decreasing directions, only
+          // when its score is indistinguishable at residual precision.
+          double[] boundary = rho.clone();
+          for (int j = 0; j < dimension; j++) if (roundoff >= Math.abs(current.score()) || gradient[j] < 0) boundary[j] = 30;
+          var candidate = kernel.evaluateRho(boundary, method, true);
+          evaluations++;
+          if (candidate.valid() && candidate.score() <= current.score() + roundoff + kernel.gcvRoundoff(candidate)) {
+            rho = boundary;
+            current = candidate;
+          }
+          return new Result(rho.clone(), current.score(), evaluations, iterations, true, "converged at numerical precision");
+        }
+      }
       if (!accepted) return new Result(rho.clone(), current.score(), evaluations, iterations, false,
           evaluations >= maxEvaluations ? "evaluation budget exhausted" : "line search failed");
     }

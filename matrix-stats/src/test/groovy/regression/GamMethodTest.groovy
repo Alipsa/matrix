@@ -211,4 +211,70 @@ class GamMethodTest {
     assertEquals(1, result.evaluations())
   }
 
+  @Test
+  void automaticGcvHandlesLinearResponsesAtResidualPrecision() {
+    ['cr', 'tp'].each { String basis ->
+      [0L, 1L, 7L, 42L].each { long seed ->
+        Random random = new Random(seed)
+        List<Double> perturbation = (0..<100).collect { random.nextGaussian() }
+        [0d, 1e-11d, 1e-10d, 1e-9d, 1e-8d, 1e-7d].each { double noise ->
+          [1d, 1e-4d, 1e4d].each { double scale ->
+            Matrix data = Matrix.builder().columns(
+              x: (0..<100).collect { it * 0.1d },
+              y: (0..<100).collect { scale * (2d * it * 0.1d + 1d + noise * perturbation[it]) }
+            ).types(Double, Double).build()
+            def frame = ModelFrame.of("y ~ s(x, bs=\"${basis}\")", data).evaluate()
+            def result = FitRegistry.instance().get('gam').fit(frame, GamOptions.auto('GCV.Cp'))
+            String context = "${basis}, seed ${seed}, noise ${noise}, scale ${scale}"
+            assertTrue(result.diagnostics.converged, context)
+            assertTrue(result.fittedValues.every { Double.isFinite(it) }, context)
+            assertTrue(result.residuals.every { Double.isFinite(it) }, context)
+            def kernel = se.alipsa.matrix.stats.regression.GamMethod.createKernel(frame)
+            def boundary = kernel.evaluateRho([30d] as double[], 'GCV.Cp', false)
+            double[] rho = [Math.log(result.diagnostics.normalizedSp.values().first().doubleValue())]
+            def selected = kernel.evaluateRho(rho, 'GCV.Cp', false)
+            double uncertainty = kernel.gcvRoundoff(boundary) + kernel.gcvRoundoff(selected)
+            assertTrue(selected.score() <= boundary.score() + uncertainty, context)
+            if (noise == 0d) {
+              assertEquals(2d, result.diagnostics.edf.doubleValue(), 0.01d, context)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  @Test
+  void fixedRemlReturnsExactFitWithoutUndefinedCriterionDiagnostics() {
+    ['cr', 'tp'].each { String basis ->
+      [false, true].each { boolean constant ->
+        Matrix data = Matrix.builder().columns(x: (0..<40).toList(),
+          y: (0..<40).collect { constant ? 3d : 2d * it + 1d }).types(Integer, Double).build()
+        def frame = ModelFrame.of("y ~ s(x, bs=\"${basis}\")", data).evaluate()
+        def gcv = FitRegistry.instance().get('gam').fit(frame, GamOptions.fixed(1, 'GCV.Cp'))
+        [new GamOptions(1), GamOptions.fixed(1)].each { GamOptions options ->
+          def fit = FitRegistry.instance().get('gam').fit(frame, options)
+          def diagnostics = fit.diagnostics
+          assertEquals('fixed', diagnostics.optimizer)
+          assertEquals(0, diagnostics.iterations)
+          assertEquals('REML', diagnostics.criterion)
+          assertTrue(diagnostics.converged)
+          assertNull(diagnostics.score)
+          assertNull(diagnostics.reml)
+          assertNull(diagnostics.remlScale)
+          assertNull(diagnostics.gcv)
+          assertEquals(gcv.diagnostics.edf, diagnostics.edf)
+          assertArrayEquals(gcv.coefficients, fit.coefficients, 1e-12d)
+          assertArrayEquals(gcv.fittedValues, fit.fittedValues, 1e-12d)
+          assertArrayEquals(gcv.residuals, fit.residuals, 1e-12d)
+          assertArrayEquals(gcv.standardErrors, fit.standardErrors, 1e-12d)
+          assertEquals(fit.fittedValues.length, fit.predict(data).size())
+        }
+        def kernel = se.alipsa.matrix.stats.regression.GamMethod.createKernel(frame)
+        assertFalse(kernel.evaluateRho([0d] as double[], 'REML', false).valid())
+        assertTrue(kernel.evaluate([1d] as double[], 'REML', false).valid())
+      }
+    }
+  }
+
 }
