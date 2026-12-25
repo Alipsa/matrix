@@ -64,6 +64,28 @@ final class FitUtils {
   }
 
   /**
+   * Computes the mean-centered variance (sum of squared deviations from the mean,
+   * divided by n − 1), as R's {@code var}.
+   * @param values finite observations, at least two
+   * @return the centered variance
+   */
+  static double centeredVariance(double[] values) {
+    if (values == null || values.length < 2) {
+      throw new IllegalArgumentException('centeredVariance requires at least two observations')
+    }
+    double mean = 0.0d
+    for (double v : values) {
+      mean += v
+    }
+    mean /= values.length
+    double sum = 0.0d
+    for (double v : values) {
+      sum += (v - mean) * (v - mean)
+    }
+    sum / (values.length - 1)
+  }
+
+  /**
    * Builds a design array from a Matrix, optionally prepending an intercept column.
    *
    * @param designMatrix the predictor data matrix

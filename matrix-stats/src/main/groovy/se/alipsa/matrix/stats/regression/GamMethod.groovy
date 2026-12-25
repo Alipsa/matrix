@@ -42,7 +42,25 @@ class GamMethod implements FitMethod {
       throw new IllegalArgumentException('GAM smoothing selection did not converge within its evaluation budget')
     }
     double rSquared = FitUtils.computeRSquared(FitUtils.toDoubleArray(frame.response), evaluation.residuals())
-    GamDiagnostics diagnostics = new GamDiagnostics(kernel, evaluation, lambda, options.method, selection, rSquared, frame.response.size())
+    // mgcv dev.expl: (null deviance - deviance)/null deviance. For intercept models and for
+    // no-intercept REML fits the null deviance is the centered TSS; for no-intercept GCV.Cp
+    // fits mgcv uses the uncentered sum of squares (null model with all coefficients zero).
+    double devianceExplained = rSquared
+    if (!frame.includeIntercept && options.method == 'GCV.Cp') {
+      double[] response = FitUtils.toDoubleArray(frame.response)
+      double ssTotal = 0.0d
+      double rss = ssTotal
+      for (int i = 0; i < response.length; i++) {
+        ssTotal += response[i] * response[i]
+        double residual = evaluation.residuals()[i]
+        rss += residual * residual
+      }
+      devianceExplained = ssTotal == 0 ? 0 : 1 - rss / ssTotal
+    }
+    GamDiagnostics diagnostics = new GamDiagnostics(kernel, evaluation, lambda, options.method, selection,
+      devianceExplained,
+      FitUtils.centeredVariance(evaluation.residuals()),
+      FitUtils.centeredVariance(FitUtils.toDoubleArray(frame.response)), frame.response.size())
     new FitResult(evaluation.coefficients(), evaluation.standardErrors(), evaluation.fitted(), evaluation.residuals(),
       rSquared, FitUtils.buildPredictorNames(frame.includeIntercept, frame.predictorNames),
       new LinearPredictor(frame.fittedDesign, evaluation.coefficients(), frame.includeIntercept), diagnostics, 'gam')
@@ -62,7 +80,13 @@ class GamMethod implements FitMethod {
           throw new IllegalArgumentException('GAM smooth terms require fitted basis metadata from ModelFrame')
         }
         int offset = frame.includeIntercept ? 1 : 0
-        int[] columns = term.columns.collect { String name -> frame.predictorNames.indexOf(name) + offset } as int[]
+        int[] columns = term.columns.collect { String name ->
+          int index = frame.predictorNames.indexOf(name)
+          if (index < 0) {
+            throw new IllegalArgumentException("GAM smooth column '${name}' is not part of the fitted design")
+          }
+          index + offset
+        } as int[]
         blocks.add(new GamKernel.PenaltyBlock(term.label, columns, basis.penalty, basis.rank, basis.scale))
       }
     }

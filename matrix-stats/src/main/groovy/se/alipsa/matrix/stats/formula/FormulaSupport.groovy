@@ -208,6 +208,42 @@ final class FormulaSupport {
     result
   }
 
+  /**
+   * Collects the distinct data variable names referenced by the predictor terms, in
+   * first-appearance order. The response is not included.
+   * @param normalized resolved formula to inspect
+   * @return predictor variable names
+   */
+  static List<String> collectPredictorVariables(NormalizedFormula normalized) {
+    Set<String> names = new LinkedHashSet<>()
+    for (FormulaTerm term : normalized.predictorTerms) {
+      for (FormulaExpression factor : term.factors) {
+        collectVariableNames(factor, names)
+      }
+    }
+    names.toList()
+  }
+
+  private static void collectVariableNames(FormulaExpression expression, Set<String> names) {
+    if (expression instanceof FormulaExpression.Variable) {
+      names << (expression as FormulaExpression.Variable).name
+    } else if (expression instanceof FormulaExpression.Unary) {
+      collectVariableNames((expression as FormulaExpression.Unary).expression, names)
+    } else if (expression instanceof FormulaExpression.Binary) {
+      FormulaExpression.Binary binary = expression as FormulaExpression.Binary
+      collectVariableNames(binary.left, names)
+      collectVariableNames(binary.right, names)
+    } else if (expression instanceof FormulaExpression.Grouping) {
+      collectVariableNames((expression as FormulaExpression.Grouping).expression, names)
+    } else if (expression instanceof FormulaExpression.NamedArgument) {
+      collectVariableNames((expression as FormulaExpression.NamedArgument).expression, names)
+    } else if (expression instanceof FormulaExpression.FunctionCall) {
+      for (FormulaExpression arg : (expression as FormulaExpression.FunctionCall).arguments) {
+        collectVariableNames(arg, names)
+      }
+    }
+  }
+
   private static List<SignedExpression> flattenSignedExpressions(FormulaExpression expression, int sign) {
     if (expression instanceof FormulaExpression.Binary) {
       FormulaExpression.Binary binary = expression as FormulaExpression.Binary

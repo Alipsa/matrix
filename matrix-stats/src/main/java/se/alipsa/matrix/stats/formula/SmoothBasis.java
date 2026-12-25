@@ -2,6 +2,9 @@ package se.alipsa.matrix.stats.formula;
 
 import java.util.Arrays;
 import java.util.Comparator;
+import org.ejml.data.DMatrixRMaj;
+import org.ejml.dense.row.decomposition.eig.SymmetricQRAlgorithmDecomposition_DDRM;
+import org.ejml.interfaces.decomposition.EigenDecomposition_F64;
 import org.ejml.simple.SimpleMatrix;
 import se.alipsa.matrix.stats.util.LeastSquaresKernel;
 
@@ -139,18 +142,7 @@ public final class SmoothBasis {
     for (int i = 0; i < count; i++) for (int j = 0; j < i; j++) e[i][j] = e[j][i] = radial(centered[i] - centered[j]);
     SimpleMatrix u;
     if (count == k) u = SimpleMatrix.identity(k);
-    else {
-      var spectrum = new SimpleMatrix(e).eig();
-      Integer[] order = new Integer[count];
-      for (int i = 0; i < count; i++) order[i] = i;
-      Arrays.sort(order, Comparator.comparingDouble((Integer i) -> -Math.abs(spectrum.getEigenvalue(i).getReal())));
-      u = new SimpleMatrix(count, k);
-      for (int j = 0; j < k; j++) {
-        SimpleMatrix vector = spectrum.getEigenVector(order[j]);
-        if (vector == null) throw new IllegalStateException("Thin-plate eigenproblem did not yield real eigenvectors");
-        for (int i = 0; i < count; i++) u.set(i, j, vector.get(i));
-      }
-    }
+    else u = new SimpleMatrix(topEigenvectors(e, k));
     double[][] t = new double[k][2];
     for (int j = 0; j < k; j++) for (int i = 0; i < count; i++) {
       t[j][0] += u.get(i, j);
@@ -192,6 +184,139 @@ public final class SmoothBasis {
   }
 
   private static double radial(double distance) { double r = Math.abs(distance); return r * r * r / 12; }
+
+  /**
+   * Computes the eigenvectors belonging to the k eigenvalues of largest magnitude of a symmetric
+   * matrix, as the columns of an n x k matrix. Uses a Lanczos iteration with full
+   * reorthogonalization and Rayleigh-Ritz extraction, which costs O(m·n²) for m &lt;&lt; n instead of
+   * the O(n³) of a dense symmetric decomposition; falls back to the full EJML symmetric
+   * decomposition when the Ritz pairs do not converge within the step budget.
+   *
+   * @param e symmetric finite matrix
+   * @param k number of eigenpairs to extract, at least 1 and less than n
+   * @return n x k matrix whose columns are the extracted eigenvectors (arbitrary signs)
+   */
+  static double[][] topEigenvectors(double[][] e, int k) {
+    int n = e.length;
+    if (n <= 2 * k || n < 64) return fullEigenvectors(e, k);
+    int maxSteps = Math.min(n, Math.max(8 * k, 96));
+    double[][] basis = new double[maxSteps][];
+    double[] alpha = new double[maxSteps];
+    double[] beta = new double[maxSteps];
+    double norm = 0;
+    for (int i = 0; i < n; i++) norm += (i + 1.0) * (i + 1.0);
+    norm = Math.sqrt(norm);
+    double[] q = new double[n];
+    for (int i = 0; i < n; i++) q[i] = (i + 1.0) / norm;
+    double[] previous = new double[n];
+    double convergedAt = Double.NaN;
+    int dimension = 0;
+    double lastBeta = 0;
+    for (int step = 0; step < maxSteps; step++) {
+      basis[step] = q;
+      double[] z = multiply(e, q);
+      alpha[step] = dot(q, z);
+      for (int i = 0; i < n; i++) z[i] -= alpha[step] * q[i] + (step == 0 ? 0 : lastBeta * previous[i]);
+      // Full reorthogonalization, applied twice, keeps the basis numerically orthogonal.
+      for (int pass = 0; pass < 2; pass++) {
+        for (int j = 0; j <= step; j++) {
+          double projection = dot(basis[j], z);
+          if (projection != 0) for (int i = 0; i < n; i++) z[i] -= projection * basis[j][i];
+        }
+      }
+      lastBeta = Math.sqrt(dot(z, z));
+      beta[step] = lastBeta;
+      previous = q;
+      dimension = step + 1;
+      if (!(lastBeta > 0)) { convergedAt = 0; break; }
+      if (dimension >= k && (dimension % 5 == 0 || dimension == maxSteps)) {
+        double[][] ritz = tridiagonalEigenpairs(alpha, beta, dimension);
+        // Judge each Ritz pair against its own eigenvalue: the radial spectrum falls off
+        // steeply, so a bound scaled by the largest eigenvalue would leave the last pairs
+        // (at large k) with loose relative residuals.
+        double worstRatio = 0;
+        for (int i = 0; i < k; i++) {
+          double residual = lastBeta * Math.abs(ritz[1][i * dimension + dimension - 1]);
+          worstRatio = Math.max(worstRatio, residual / (1e-10 * Math.max(1, Math.abs(ritz[0][i]))));
+        }
+        if (worstRatio <= 1) { convergedAt = worstRatio; break; }
+      }
+      q = new double[n];
+      for (int i = 0; i < n; i++) q[i] = z[i] / lastBeta;
+    }
+    if (Double.isNaN(convergedAt) || dimension < k) return fullEigenvectors(e, k);
+    double[][] ritz = tridiagonalEigenpairs(alpha, beta, dimension);
+    double[][] result = new double[n][k];
+    for (int col = 0; col < k; col++) {
+      for (int j = 0; j < dimension; j++) {
+        double coefficient = ritz[1][col * dimension + j];
+        if (coefficient == 0) continue;
+        for (int i = 0; i < n; i++) result[i][col] += coefficient * basis[j][i];
+      }
+    }
+    return result;
+  }
+
+  /** Dense fallback: full symmetric decomposition, k largest-magnitude eigenvectors. */
+  private static double[][] fullEigenvectors(double[][] e, int k) {
+    int n = e.length;
+    EigenDecomposition_F64<DMatrixRMaj> spectrum = new SymmetricQRAlgorithmDecomposition_DDRM(true);
+    if (!spectrum.decompose(new DMatrixRMaj(e))) {
+      throw new IllegalStateException("Thin-plate eigenproblem decomposition failed");
+    }
+    Integer[] order = new Integer[n];
+    for (int i = 0; i < n; i++) order[i] = i;
+    Arrays.sort(order, Comparator.comparingDouble((Integer i) -> -Math.abs(spectrum.getEigenvalue(i).real)));
+    double[][] result = new double[n][k];
+    for (int col = 0; col < k; col++) {
+      DMatrixRMaj vector = spectrum.getEigenVector(order[col]);
+      if (vector == null) throw new IllegalStateException("Thin-plate eigenproblem did not yield real eigenvectors");
+      for (int i = 0; i < n; i++) result[i][col] = vector.get(i, 0);
+    }
+    return result;
+  }
+
+  /** @return eigenpairs of the symmetric tridiagonal matrix, sorted by descending absolute value,
+   * as {values, eigenvectors packed value-major}. */
+  private static double[][] tridiagonalEigenpairs(double[] alpha, double[] beta, int dimension) {
+    double[][] dense = new double[dimension][dimension];
+    for (int i = 0; i < dimension; i++) {
+      dense[i][i] = alpha[i];
+      if (i + 1 < dimension) dense[i][i + 1] = dense[i + 1][i] = beta[i];
+    }
+    EigenDecomposition_F64<DMatrixRMaj> decomposition = new SymmetricQRAlgorithmDecomposition_DDRM(true);
+    if (!decomposition.decompose(new DMatrixRMaj(dense))) {
+      throw new IllegalStateException("Lanczos tridiagonal eigenproblem failed");
+    }
+    Integer[] order = new Integer[dimension];
+    for (int i = 0; i < dimension; i++) order[i] = i;
+    Arrays.sort(order, Comparator.comparingDouble((Integer i) -> -Math.abs(decomposition.getEigenvalue(i).real)));
+    double[] values = new double[dimension];
+    double[] vectors = new double[dimension * dimension];
+    for (int sorted = 0; sorted < dimension; sorted++) {
+      values[sorted] = decomposition.getEigenvalue(order[sorted]).real;
+      DMatrixRMaj vector = decomposition.getEigenVector(order[sorted]);
+      if (vector == null) throw new IllegalStateException("Lanczos tridiagonal eigenproblem did not yield real eigenvectors");
+      for (int i = 0; i < dimension; i++) vectors[sorted * dimension + i] = vector.get(i, 0);
+    }
+    return new double[][] {values, vectors};
+  }
+
+  private static double[] multiply(double[][] matrix, double[] vector) {
+    double[] result = new double[vector.length];
+    for (int i = 0; i < matrix.length; i++) {
+      double sum = 0;
+      for (int j = 0; j < vector.length; j++) sum += matrix[i][j] * vector[j];
+      result[i] = sum;
+    }
+    return result;
+  }
+
+  private static double dot(double[] a, double[] b) {
+    double sum = 0;
+    for (int i = 0; i < a.length; i++) sum += a[i] * b[i];
+    return sum;
+  }
 
   private static double[][] nullBasis(double[][] constraints) {
     int k = constraints.length;

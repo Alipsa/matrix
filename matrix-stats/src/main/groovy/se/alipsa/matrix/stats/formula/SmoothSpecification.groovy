@@ -11,6 +11,9 @@ final class SmoothSpecification {
   private static final String SMOOTH_NAME = 's'
   private static final int MIN_K = 3
 
+  /** Predictor plus k and bs: the maximum number of s()/smooth() arguments. */
+  private static final int MAX_SMOOTH_ARGUMENTS = 3
+
   final FormulaExpression predictor
   final int k
   final String basis
@@ -83,6 +86,10 @@ final class SmoothSpecification {
     if (expression instanceof FormulaExpression.Grouping) {
       return new FormulaExpression.Grouping(normalizeTree(expression.expression, adjustments), expression.start, expression.end)
     }
+    if (expression instanceof FormulaExpression.StringLiteral) {
+      throw new IllegalArgumentException(
+        "String literal '${expression.value}' at position ${expression.start} is supported only as an s()/smooth() option value")
+    }
     expression
   }
 
@@ -96,7 +103,7 @@ final class SmoothSpecification {
   }
 
   private static SmoothSpecification parse(FormulaExpression.FunctionCall call, List<String> adjustments) {
-    if (call.arguments.isEmpty() || call.arguments.size() > MIN_K) {
+    if (call.arguments.isEmpty() || call.arguments.size() > MAX_SMOOTH_ARGUMENTS) {
       throw new IllegalArgumentException('s() requires a predictor and optional df or k/bs arguments')
     }
     FormulaExpression predictor = call.arguments[0]

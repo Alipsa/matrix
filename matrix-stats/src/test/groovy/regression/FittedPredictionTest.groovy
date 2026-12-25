@@ -47,6 +47,43 @@ class FittedPredictionTest {
   }
 
   @Test
+  void nonFiniteOrNonNumericPredictionValuesNameColumnAndRow() {
+    Matrix data = Matrix.builder().columns(x: [1, 2, 3, 4, 5, 6], y: [2, 4, 5, 4, 5, 7]).types(Integer, Integer).build()
+    def fit = new LmMethod().fit(ModelFrame.of('y ~ x', data).evaluate())
+
+    def nan = assertThrows(IllegalArgumentException) {
+      fit.predict(Matrix.builder().columns(x: [1.0, Double.NaN]).types(BigDecimal).build())
+    }
+    assertTrue(nan.message.contains("'x'"), nan.message)
+    assertTrue(nan.message.contains('row 1'), nan.message)
+
+    def infinity = assertThrows(IllegalArgumentException) {
+      fit.predict(Matrix.builder().columns(x: [Double.POSITIVE_INFINITY, 2.0]).types(BigDecimal).build())
+    }
+    assertTrue(infinity.message.contains("'x'"), infinity.message)
+
+    def stringNaN = assertThrows(IllegalArgumentException) {
+      fit.predict(Matrix.builder().columns(x: ['NaN', '2.0']).build())
+    }
+    assertTrue(stringNaN.message.contains("'x'"), stringNaN.message)
+    assertTrue(stringNaN.message.contains("value 'NaN'"), stringNaN.message)
+  }
+
+  @Test
+  void predictionIgnoresUnusedExtraAndResponseColumns() {
+    Matrix data = Matrix.builder().columns(x: [1, 2, 3, 4, 5, 6], y: [2, 4, 5, 4, 5, 7]).types(Integer, Integer).build()
+    def fit = new LmMethod().fit(ModelFrame.of('y ~ x', data).evaluate())
+
+    // Full test-set style batch: identifier column, missing/NaN response, unused measurement.
+    Matrix batch = Matrix.builder()
+        .columns(id: ['a', 'b'], x: [7, 8], y: [Double.NaN, Double.NaN], z: [Double.NaN, 1.5])
+        .types(String, Integer, BigDecimal, BigDecimal).build()
+    def predicted = fit.predict(batch)
+    assertEquals(2, predicted.size())
+    assertTrue(predicted.every { it != null })
+  }
+
+  @Test
   void preservesNoInterceptAndNullPreservingDefensivePredictionLists() {
     Matrix data = Matrix.builder().columns(x: [1, 2, 3], y: [2, 4, 6]).types(Integer, Integer).build()
     def fit = new LmMethod().fit(ModelFrame.of('y ~ 0 + x', data).evaluate())

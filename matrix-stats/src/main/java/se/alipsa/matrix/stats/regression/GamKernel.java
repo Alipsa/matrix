@@ -54,6 +54,7 @@ public final class GamKernel {
         if (owner[column] != -1) throw new IllegalArgumentException("GAM smooth penalty blocks overlap");
         owner[column] = block;
         SimpleMatrix vector = spectrum.getEigenVector(order[j]);
+        if (vector == null) throw new IllegalStateException("Smooth penalty eigenproblem did not yield real eigenvectors");
         if (j < source.rank) {
           double eigenvalue = spectrum.getEigenvalue(order[j]).getReal();
           if (!(eigenvalue > 0)) throw new IllegalStateException("Nonpositive structural smooth penalty direction");

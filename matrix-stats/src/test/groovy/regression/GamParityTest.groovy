@@ -271,4 +271,40 @@ class GamParityTest {
     }
   }
 
+  @Test
+  void simpleOptimizerBranchesConvergeThroughSelectBehindTheNewtonDefault() {
+    // GamMethod always selects Newton; the Brent/Nelder-Mead probe branches still must work.
+    def single = GamMethod.createKernel(ModelFrame.of(CASES.P1[0], ReferenceFixtures.numericMatrix('gam-P1.csv')).evaluate())
+    GamOptimizer.Result brent = GamOptimizer.select(single, 'REML', false)
+    GamOptimizer.Result newtonSingle = GamOptimizer.select(single, 'REML', true)
+    assertEquals('Brent', brent.optimizer)
+    assertTrue(brent.converged)
+    assertEquals(newtonSingle.score, brent.score, Math.abs(newtonSingle.score) * 1e-6)
+
+    def multi = GamMethod.createKernel(ModelFrame.of(CASES.P4[0], ReferenceFixtures.numericMatrix('gam-P4.csv')).evaluate())
+    GamOptimizer.Result nelderMead = GamOptimizer.select(multi, 'REML', false)
+    GamOptimizer.Result newtonMulti = GamOptimizer.select(multi, 'REML', true)
+    assertEquals('Nelder-Mead', nelderMead.optimizer)
+    assertTrue(nelderMead.converged)
+    assertEquals(newtonMulti.score, nelderMead.score, Math.abs(newtonMulti.score) * 1e-6)
+  }
+
+  @Test
+  void adjustedRsquaredAndDevianceExplainedMatchMgcvWithAndWithoutIntercept() {
+    Matrix data = ReferenceFixtures.numericMatrix('gam-P1.csv')
+    // mgcv 1.9.5, R 4.6.2, summary(gam(accel ~ s(times), mcycle, method=...)): r.sq, dev.expl
+    Map<String, List<Object>> cases = [
+      'intercept REML'  : ['accel ~ s(times)', 'REML', 0.78314841226728604d, 0.79731718451668554d],
+      'no-intercept REML': ['accel ~ s(times) - 1', 'REML', 0.78218610099814734d, 0.51240564306351333d],
+      'intercept GCV'   : ['accel ~ s(times)', 'GCV.Cp', 0.78329883531614197d, 0.79757043641245529d],
+      'no-intercept GCV': ['accel ~ s(times) - 1', 'GCV.Cp', 0.78361170760187071d, 0.62082503073126594d]
+    ]
+    cases.each { String name, List<Object> spec ->
+      def frame = ModelFrame.of(spec[0] as String, data).evaluate()
+      GamDiagnostics d = new GamMethod().fit(frame, GamOptions.auto(spec[1] as String)).diagnostics as GamDiagnostics
+      assertEquals(spec[2] as double, d.adjustedRSquared.doubleValue(), 1e-4, "$name adjustedRSquared")
+      assertEquals(spec[3] as double, d.devianceExplained.doubleValue(), 1e-4, "$name devianceExplained")
+    }
+  }
+
 }

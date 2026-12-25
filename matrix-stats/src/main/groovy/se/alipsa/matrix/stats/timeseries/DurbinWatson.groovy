@@ -250,12 +250,12 @@ final class DurbinWatson {
         return 'Moderate positive autocorrelation (1.5 ≤ DW < 1.8)'
       }
       if (statistic < 2.2) {
-        return 'No pronounced autocorrelation (1.8 ≤ DW ≤ 2.2)'
+        return 'No pronounced autocorrelation (1.8 ≤ DW < 2.2)'
       }
       if (statistic < 2.5) {
-        return 'Moderate negative autocorrelation (2.2 < DW ≤ 2.5)'
+        return 'Moderate negative autocorrelation (2.2 ≤ DW < 2.5)'
       }
-      'Strong negative autocorrelation (DW > 2.5)'
+      'Strong negative autocorrelation (DW ≥ 2.5)'
     }
 
     /** @return inference description or an explicit unavailable-inference message */

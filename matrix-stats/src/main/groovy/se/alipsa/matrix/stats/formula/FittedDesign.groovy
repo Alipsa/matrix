@@ -43,11 +43,49 @@ final class FittedDesign {
     if (newData == null) {
       throw new IllegalArgumentException('Prediction data cannot be null')
     }
+    validatePredictionValues(newData)
     DesignMatrixBuilder builder = new DesignMatrixBuilder(newData, [:], contrasts, defaultContrast, factorLevels, smooths)
     DesignMatrixBuilder.DesignMatrix encoded = builder.build(formula)
     if (encoded.predictorNames != predictorNames) {
-      throw new IllegalArgumentException('Prediction columns do not match the fitted design')
+      throw new IllegalArgumentException(
+        "Prediction columns do not match the fitted design: expected ${predictorNames} but new data produced ${encoded.predictorNames}")
     }
     encoded.data
+  }
+
+  /**
+   * Rejects non-finite numbers and non-numeric strings in the formula's numeric predictor
+   * columns before encoding, so prediction fails with the offending column and row instead of
+   * an opaque conversion error deep in the design builder. Columns the formula does not use
+   * (identifiers, a response column, unused measurements) are not validated.
+   * @param newData prediction rows
+   */
+  private void validatePredictionValues(Matrix newData) {
+    for (String name : FormulaSupport.collectPredictorVariables(formula)) {
+      if (!newData.columnNames().contains(name)) {
+        continue
+      }
+      List<?> values = newData.column(name)
+      boolean factorColumn = factorLevels.containsKey(name)
+      for (int row = 0; row < values.size(); row++) {
+        Object value = values.get(row)
+        if (value == null) {
+          continue
+        }
+        if (value instanceof Number) {
+          if (!Double.isFinite(((Number) value).doubleValue())) {
+            throw new IllegalArgumentException(
+              "Prediction column '${name}' has non-finite value '${value}' at row ${row}")
+          }
+        } else if (!factorColumn && value instanceof CharSequence) {
+          try {
+            new BigDecimal(value.toString().trim())
+          } catch (NumberFormatException nfe) {
+            throw new IllegalArgumentException(
+              "Prediction column '${name}' has non-numeric value '${value}' at row ${row}; the fitted column is numeric", nfe)
+          }
+        }
+      }
+    }
   }
 }

@@ -52,7 +52,6 @@ import java.math.RoundingMode
  *   <li>Not unique solution when data points lie exactly on quantile line</li>
  *   <li>May produce crossing quantile lines when multiple quantiles are fitted separately</li>
  *   <li>Interpretation is more nuanced than mean regression</li>
- *   <li>Single predictor limitation (this implementation)</li>
  *   <li>Requires more data to estimate extreme quantiles reliably</li>
  * </ul>
  *
@@ -62,7 +61,7 @@ import java.math.RoundingMode
  * def x = [1, 2, 3, 4, 5, 6, 7, 8]
  * def y = [2.1, 3.9, 6.2, 7.8, 10.1, 11.9, 14.2, 50.0]  // Last value is outlier
  * def medianReg = new QuantileRegression(x, y, 0.5)  // τ=0.5 for median
- * println medianReg  // Y = 2.0X + 0.1 (τ=0.5)
+ * println medianReg  // Y = 2.05X - 0.15 (τ=0.50)
  *
  * // Compare with different quantiles
  * def q10 = new QuantileRegression(x, y, 0.10)  // 10th percentile (lower tail)
@@ -159,6 +158,7 @@ import java.math.RoundingMode
 class QuantileRegression {
 
   private static final String DEFAULT_RESPONSE_NAME = 'Y'
+  private static final String DEFAULT_TERM_SEPARATOR = ' '
 
   private final double[] coefficients
   final BigDecimal tau
@@ -361,19 +361,40 @@ class QuantileRegression {
     List.copyOf(predict(xValues)*.setScale(numberOfDecimals, RoundingMode.HALF_EVEN))
   }
 
+  /**
+   * String representation of the regression equation with explicit per-term signs.
+   * Legacy single-predictor fits keep the released format
+   * {@code "Y = {slope}X {sign} {intercept} (τ={tau})"}; multi-predictor fits list every
+   * coefficient with its predictor name, and the intercept (when fitted) comes last.
+   *
+   * @return the fitted equation
+   */
   @Override
   String toString() {
+    String tau = "(τ=${this.tau.setScale(2, RoundingMode.HALF_EVEN)})"
     List<BigDecimal> beta = getCoefficientList()
-    List<String> terms = []
-    if (includeIntercept) {
-      terms << beta[0].setScale(2, RoundingMode.HALF_EVEN).toPlainString()
-    }
     int offset = includeIntercept ? 1 : 0
+    if (predictorNames.size() == 1) {
+      String slope = beta[offset].setScale(2, RoundingMode.HALF_EVEN).toPlainString()
+      String equation = slope + predictorNames[0]
+      if (includeIntercept) {
+        equation += " ${beta[0] >= 0 ? '+' : '-'} ${beta[0].abs().setScale(2, RoundingMode.HALF_EVEN).toPlainString()}"
+      }
+      return "${responseName} = ${equation} ${tau}"
+    }
+    List<String> terms = []
     predictorNames.eachWithIndex { String name, int i ->
-      String term = "${beta[i + offset].setScale(2, RoundingMode.HALF_EVEN)} ${name}"
+      BigDecimal coefficient = beta[i + offset]
+      String scaled = coefficient.abs().setScale(2, RoundingMode.HALF_EVEN).toPlainString()
+      String term = i == 0 ?
+        coefficient.setScale(2, RoundingMode.HALF_EVEN).toPlainString() + DEFAULT_TERM_SEPARATOR + name :
+        "${coefficient >= 0 ? '+' : '-'} ${scaled} ${name}".toString()
       terms << term
     }
-    "${responseName} = ${terms.join(' + ')} (τ=${tau.setScale(2, RoundingMode.HALF_EVEN)})"
+    if (includeIntercept) {
+      terms << "${beta[0] >= 0 ? '+' : '-'} ${beta[0].abs().setScale(2, RoundingMode.HALF_EVEN).toPlainString()}".toString()
+    }
+    "${responseName} = ${terms.join(DEFAULT_TERM_SEPARATOR)} ${tau}"
   }
 
   private void requireSinglePredictor() {

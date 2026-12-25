@@ -2,6 +2,7 @@ package formula
 
 import static org.junit.jupiter.api.Assertions.*
 
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 
 import se.alipsa.matrix.core.Matrix
@@ -73,6 +74,9 @@ class SmoothBasisTest {
       's(x, k=2.5)', 's(x, bs="unknown")', 'log(x, k=5)'].each { String term ->
       assertThrows(IllegalArgumentException) { Formula.normalize("y ~ ${term}") }
     }
+    def stringLiteral = assertThrows(IllegalArgumentException) { Formula.normalize('y ~ log("x")') }
+    assertTrue(stringLiteral.message.contains("'x'"), stringLiteral.message)
+    assertTrue(stringLiteral.message.contains('position'), stringLiteral.message)
   }
 
   @Test
@@ -100,5 +104,79 @@ class SmoothBasisTest {
     } finally {
       logger.removeHandler(handler)
     }
+  }
+
+  @Test
+  void topEigenvectorsMatchFullSymmetricDecomposition() {
+    // Exercises the Lanczos path (n > 64 and n > 2k) against a dense reference decomposition.
+    double[] points = (1..120)*.doubleValue()
+    int n = points.length
+    double[][] e = new double[n][n]
+    for (int i = 0; i < n; i++) {
+      for (int j = 0; j < i; j++) {
+        double r = Math.abs(points[i] - points[j])
+        e[i][j] = e[j][i] = r * r * r / 12
+      }
+    }
+    int k = 8
+    double[][] u = SmoothBasis.topEigenvectors(e, k)
+    def reference = new org.ejml.simple.SimpleMatrix(e).eig()
+    List<Double> referenceMagnitudes = (0..<n).collect { Math.abs(reference.getEigenvalue(it).getReal()) }.sort()
+    List<Double> rayleigh = (0..<k).collect { int col ->
+      double[] vector = u*.getAt(col)
+      double[] product = e.collect { row -> (0..<n).sum { row[it] * vector[it] } as double } as double[]
+      double theta = (0..<n).sum { vector[it] * product[it] } as double
+      double residual = Math.sqrt((0..<n).sum { (product[it] - theta * vector[it])**2 } as double)
+      assertTrue(residual <= 1e-8 * Math.max(1, Math.abs(theta)), "residual $residual theta $theta")
+      Math.abs(theta)
+    }.sort { double a, double b -> b <=> a }
+    (0..<k).each { int i ->
+      assertEquals(referenceMagnitudes[n - 1 - i], rayleigh[i], 1e-8 * Math.max(1, referenceMagnitudes[n - 1 - i]))
+    }
+    (0..<k).each { int a ->
+      (0..<k).each { int b ->
+        double dot = (0..<n).sum { u[it][a] * u[it][b] } as double
+        assertEquals(a == b ? 1 : 0, dot, 1e-8)
+      }
+    }
+  }
+
+  @Test
+  void topEigenvectorsStayPerPairPreciseAtLargeK() {
+    // The radial spectrum falls off steeply; per-pair convergence keeps the last of k=30
+    // eigenpairs precise, where a largest-eigenvalue-scaled bound would leave ~4e-5 residuals.
+    int n = 2000
+    double[] points = (1..n)*.doubleValue()
+    double[][] e = new double[n][n]
+    for (int i = 0; i < n; i++) {
+      for (int j = 0; j < i; j++) {
+        double r = Math.abs(points[i] - points[j])
+        e[i][j] = e[j][i] = r * r * r / 12
+      }
+    }
+    int k = 30
+    double[][] u = SmoothBasis.topEigenvectors(e, k)
+    (0..<k).each { int col ->
+      double[] vector = u*.getAt(col)
+      double[] product = e.collect { row -> (0..<n).sum { row[it] * vector[it] } as double } as double[]
+      double theta = (0..<n).sum { vector[it] * product[it] } as double
+      double residual = Math.sqrt((0..<n).sum { (product[it] - theta * vector[it])**2 } as double)
+      assertTrue(residual <= 1e-8 * Math.max(1, Math.abs(theta)), "col $col theta $theta residual $residual")
+    }
+  }
+
+  @Test
+  @Tag('slow')
+  void thinPlateBasisAtTwoThousandKnotsStaysInteractive() {
+    // The default s(x) basis is tp; construction must stay cheap at the 2000-knot cap.
+    // Records timings without a hard wall-clock assertion (slow-host CI may vary).
+    double[] unique = (1..2000)*.doubleValue()
+    double median = (1..3).collect {
+      long start = System.nanoTime()
+      SmoothBasis.fit(unique, 10, 'tp')
+      (System.nanoTime() - start) / 1e6
+    }.sort()[1]
+    println "Thin-plate tp basis construction at 2000 knots, median of 3: ${median} ms"
+    assertTrue(median < 5000, "Thin-plate basis construction took ${median} ms")
   }
 }

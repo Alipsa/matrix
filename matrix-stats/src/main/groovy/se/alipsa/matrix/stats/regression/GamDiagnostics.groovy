@@ -33,12 +33,15 @@ final class GamDiagnostics implements FitDiagnostics {
    * @param lambda raw smoothing multipliers
    * @param criterion REML or GCV.Cp
    * @param selection null for fixed fits, otherwise successful optimizer result
-   * @param rSquared ordinary centered R-squared
+   * @param devianceExplained mgcv-style deviance explained (see GamMethod)
+   * @param residualVariance centered variance of the residuals (R {@code var(resid)})
+   * @param responseVariance centered variance of the response (R {@code var(y)})
    * @param n number of fitted observations
    */
   @SuppressWarnings('ParameterCount')
   GamDiagnostics(GamKernel kernel, GamKernel.Evaluation evaluation, double[] lambda,
-                 String criterion, GamOptimizer.Result selection, double rSquared, int n) {
+                 String criterion, GamOptimizer.Result selection, double devianceExplained,
+                 double residualVariance, double responseVariance, int n) {
     this.criterion = criterion
     edf = BigDecimal.valueOf(evaluation.edf())
     scale = BigDecimal.valueOf(evaluation.scale())
@@ -60,8 +63,11 @@ final class GamDiagnostics implements FitDiagnostics {
     smoothEdf = Map.copyOf(edfs)
     smoothingParameters = Map.copyOf(raw)
     normalizedSp = Map.copyOf(normalized)
-    devianceExplained = Double.isFinite(rSquared) ? BigDecimal.valueOf(rSquared) : null
-    adjustedRSquared = Double.isFinite(rSquared) ? BigDecimal.valueOf(1 - (1 - rSquared) * (n - 1) / (n - evaluation.edf())) : null
+    this.devianceExplained = Double.isFinite(devianceExplained) ? BigDecimal.valueOf(devianceExplained) : null
+    // mgcv r.sq: 1 - var(residuals)*(n-1)/(var(y)*(n-edf)) with centered variances, so models
+    // without an intercept (whose residuals are not mean-zero) are handled correctly.
+    adjustedRSquared = Double.isFinite(devianceExplained) && responseVariance > 0 ?
+      BigDecimal.valueOf(1 - residualVariance * (n - 1) / (responseVariance * (n - evaluation.edf()))) : null
     evaluations = selection == null ? 1 : selection.evaluations
     iterations = selection == null ? 0 : selection.iterations
     optimizer = selection == null ? 'fixed' : selection.optimizer

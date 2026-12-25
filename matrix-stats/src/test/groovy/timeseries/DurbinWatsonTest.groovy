@@ -115,6 +115,21 @@ class DurbinWatsonTest {
   }
 
   @Test
+  void interpretBoundariesMatchTheHalfOpenComparisons() {
+    def at = { double dw ->
+      new DurbinWatson.DurbinWatsonResult(BigDecimal.valueOf(dw), null, 20, null, null, 'statistic only').interpret()
+    }
+    assertEquals('Strong positive autocorrelation (DW < 1.5)', at(1.49))
+    assertEquals('Moderate positive autocorrelation (1.5 ≤ DW < 1.8)', at(1.5))
+    assertEquals('Moderate positive autocorrelation (1.5 ≤ DW < 1.8)', at(1.79))
+    assertEquals('No pronounced autocorrelation (1.8 ≤ DW < 2.2)', at(1.8))
+    assertEquals('No pronounced autocorrelation (1.8 ≤ DW < 2.2)', at(2.19))
+    assertEquals('Moderate negative autocorrelation (2.2 ≤ DW < 2.5)', at(2.2))
+    assertEquals('Moderate negative autocorrelation (2.2 ≤ DW < 2.5)', at(2.49))
+    assertEquals('Strong negative autocorrelation (DW ≥ 2.5)', at(2.5))
+  }
+
+  @Test
   void testEvaluate() {
     List<Double> residuals = [1.0, 1.1, 1.2, 1.3, 1.4, 1.5]
 
