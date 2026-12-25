@@ -334,4 +334,38 @@ class GamMethodTest {
     }
   }
 
+  @Test
+  void quadraticFitsDoNotExhaustBudgetOnUnchangedLineSearchTrials() {
+    List<Map> cases = [
+      [basis: 'tp', method: 'GCV.Cp', seed: 5L, noise: 1e-3d],
+      [basis: 'cr', method: 'REML', seed: 26L, noise: 1e-6d],
+      [basis: 'cr', method: 'REML', seed: 3L, noise: 1e-10d],
+      [basis: 'cr', method: 'REML', seed: 23L, noise: 1e-12d]
+    ]
+    cases.each { Map spec ->
+      Random random = new Random(spec.seed as long)
+      List<Double> x = (0..<150).collect { 10d * random.nextDouble() }
+      double noise = spec.noise as double
+      List<Double> y = x.collect { double value ->
+        2d * value + 1e-3d * value * value + noise * random.nextGaussian()
+      }
+      Matrix data = Matrix.builder().columns(x: x, y: y).types(Double, Double).build()
+      def frame = ModelFrame.of("y ~ s(x, bs=\"${spec.basis}\")", data).evaluate()
+      def kernel = se.alipsa.matrix.stats.regression.GamMethod.createKernel(frame)
+      def selection = se.alipsa.matrix.stats.regression.GamOptimizer.select(kernel, spec.method as String, true)
+      String context = "${spec.basis}, ${spec.method}, seed ${spec.seed}, noise ${noise}"
+      assertTrue(selection.converged, "${context}: ${selection.status}")
+      assertTrue(selection.evaluations < 1000, "${context}: ${selection.evaluations} evaluations")
+      def selected = kernel.evaluateRho(selection.rho, spec.method as String, false)
+      def initial = kernel.evaluateRho([0d] as double[], spec.method as String, false)
+      assertTrue(selected.score() <= initial.score() + 1e-10d * Math.max(1d, Math.abs(initial.score())), context)
+      GamOptions options = spec.method == 'REML' ? new GamOptions() : GamOptions.auto('GCV.Cp')
+      def result = FitRegistry.instance().get('gam').fit(frame, options)
+      assertTrue(result.diagnostics.converged, context)
+      assertTrue(result.fittedValues.every { Double.isFinite(it) }, context)
+      assertTrue(result.diagnostics.evaluations < 1000, context)
+      assertArrayEquals(selected.fitted(), result.fittedValues, 1e-12d)
+    }
+  }
+
 }

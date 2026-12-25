@@ -64,7 +64,13 @@ public final class GamNewtonOptimizer {
       boolean accepted = false;
       for (double fraction = 1; fraction >= 1e-10 && evaluations < maxEvaluations; fraction *= 0.5) {
         double[] trial = new double[dimension];
-        for (int j = 0; j < dimension; j++) trial[j] = Math.max(-20, Math.min(30, rho[j] + fraction * step.get(j)));
+        boolean moved = false;
+        for (int j = 0; j < dimension; j++) {
+          trial[j] = Math.max(-20, Math.min(30, rho[j] + fraction * step.get(j)));
+          moved |= trial[j] != rho[j];
+        }
+        // A rounded or clipped zero step cannot satisfy a meaningful Armijo test.
+        if (!moved) break;
         var candidate = kernel.evaluateRho(trial, method, true);
         evaluations++;
         if (candidate.valid() && candidate.score() <= current.score() + 1e-4 * fraction * descent * criterionScale) {
