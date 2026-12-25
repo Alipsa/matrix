@@ -4,6 +4,9 @@ import org.ejml.simple.SimpleMatrix;
 
 /** Internal bounded outer Newton iteration using exact Gaussian REML/GCV derivatives. */
 public final class GamNewtonOptimizer {
+  /** Log-smoothing distance used to classify active bounds in optimization and diagnostics. */
+  public static final double BOUND_TOLERANCE = 1e-6;
+
   private GamNewtonOptimizer() {}
   /** Numerical optimization state with explicit convergence and hard evaluation accounting. */
   public record Result(double[] rho, double score, int evaluations, int iterations, boolean converged, String status) {}
@@ -36,7 +39,8 @@ public final class GamNewtonOptimizer {
       double criterionScale = "GCV.Cp".equals(method) ? Math.max(Double.MIN_NORMAL, Math.abs(current.score())) : 1;
       double maximumGradient = 0;
       for (int j = 0; j < dimension; j++) {
-        if ((rho[j] <= -20 && gradient[j] > 0) || (rho[j] >= 30 && gradient[j] < 0)) gradient[j] = 0;
+        if ((rho[j] <= -20 + BOUND_TOLERANCE && gradient[j] > 0)
+            || (rho[j] >= 30 - BOUND_TOLERANCE && gradient[j] < 0)) gradient[j] = 0;
         gradient[j] /= criterionScale;
         maximumGradient = Math.max(maximumGradient, Math.abs(gradient[j]));
       }

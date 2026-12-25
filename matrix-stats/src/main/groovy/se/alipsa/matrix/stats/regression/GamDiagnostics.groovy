@@ -77,7 +77,7 @@ final class GamDiagnostics implements FitDiagnostics {
     if (selection != null) {
       double[] rho = selection.rho
       labels.eachWithIndex { String label, int i ->
-        if (rho[i] <= -20 + 1e-6 || rho[i] >= 30 - 1e-6) {
+        if (rho[i] <= -20 + GamNewtonOptimizer.BOUND_TOLERANCE || rho[i] >= 30 - GamNewtonOptimizer.BOUND_TOLERANCE) {
           bounds.add(label)
         }
       }

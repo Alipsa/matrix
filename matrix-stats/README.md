@@ -682,6 +682,8 @@ jointly estimated `reml.scale`. Diagnostics include total `edf`, per-smooth `smo
 `smoothingParameters`, `normalizedSp`, `scale`, nullable `remlScale`, `score`, `gcv`/`reml`,
 `adjustedRSquared`, `devianceExplained`, structural `penaltyRank`/`penaltyNullity`, evaluation/
 iteration counts, optimizer, convergence and active bounds. Maps/lists are immutable.
+Outward gradients within `1e-6` of either log-smoothing bound (`-20`, `30`) are treated as
+active; diagnostics use the same tolerance.
 The `smoothEdf`, `smoothingParameters` and `normalizedSp` maps iterate in formula/penalty order,
 so their keys and values remain aligned and reproducible across JVM runs.
 `normalizedSp` uses the pre-constraint matrix one/infinity norm normalization of this

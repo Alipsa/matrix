@@ -368,4 +368,32 @@ class GamMethodTest {
     }
   }
 
+  @Test
+  void threeSmoothGcvConvergesWhenACoordinateReachesItsLowerBound() {
+    Random random = new Random(19L)
+    List<Double> x = (0..<120).collect { 10d * random.nextDouble() }
+    List<Double> z = (0..<120).collect { 6d * random.nextDouble() }
+    List<Double> w = (0..<120).collect { 3d * random.nextDouble() }
+    List<Double> y = (0..<120).collect { int i ->
+      2d * x[i] + 1e-3d * x[i] * x[i] + Math.sin(z[i]) + 0.3d * w[i] + 1e-6d * random.nextGaussian()
+    }
+    Matrix data = Matrix.builder().columns(x: x, z: z, w: w, y: y).types(Double, Double, Double, Double).build()
+    def frame = ModelFrame.of('y ~ s(x, bs="tp") + s(z, bs="tp") + s(w, bs="tp")', data).evaluate()
+    def kernel = se.alipsa.matrix.stats.regression.GamMethod.createKernel(frame)
+    def selection = se.alipsa.matrix.stats.regression.GamOptimizer.select(kernel, 'GCV.Cp', true)
+    assertTrue(selection.converged, "${selection.status}: rho=${selection.rho.toList()}")
+    assertTrue(selection.evaluations < 1000, "${selection.evaluations} evaluations")
+    assertTrue(selection.rho.every { it >= -20d && it <= 30d })
+    assertTrue(selection.rho[1] <= -20d + 1e-6d, "z smoothing coordinate ${selection.rho[1]}")
+    def selected = kernel.evaluateRho(selection.rho, 'GCV.Cp', false)
+    def initial = kernel.evaluateRho([0d, 0d, 0d] as double[], 'GCV.Cp', false)
+    assertTrue(selected.score() <= initial.score())
+    def result = FitRegistry.instance().get('gam').fit(frame, GamOptions.auto('GCV.Cp'))
+    assertTrue(result.diagnostics.converged)
+    assertTrue(result.diagnostics.activeBounds.contains(frame.terms.terms[1].label))
+    assertTrue(result.fittedValues.every { Double.isFinite(it) })
+    assertTrue(result.residuals.every { Double.isFinite(it) })
+    assertArrayEquals(selected.fitted(), result.fittedValues, 1e-12d)
+  }
+
 }
