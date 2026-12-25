@@ -1,6 +1,7 @@
 package se.alipsa.matrix.stats.util
 
 /** Scale-relative checks for numerical variation and residual denominators. */
+@SuppressWarnings('DuplicateNumberLiteral')
 final class NumericTolerance {
 
   private static final double RELATIVE_TOLERANCE = 1e-14d
@@ -15,7 +16,22 @@ final class NumericTolerance {
    * @return whether the magnitude is within numerical roundoff
    */
   static boolean isNegligible(Number value, Number scale) {
-    Math.abs(value as double) <= RELATIVE_TOLERANCE * Math.abs(scale as double)
+    isNegligible(value, scale, RELATIVE_TOLERANCE)
+  }
+
+  /**
+   * Tests negligible magnitude using an explicit relative tolerance.
+   * @param value magnitude to test
+   * @param scale reference magnitude in the same units
+   * @param tolerance finite nonnegative relative tolerance
+   * @return whether the magnitude is within the requested tolerance
+   */
+  static boolean isNegligible(Number value, Number scale, Number tolerance) {
+    double relative = NumericConversion.toFiniteDouble(tolerance, 'tolerance')
+    if (relative < 0.0d) {
+      throw new IllegalArgumentException('tolerance must be nonnegative')
+    }
+    Math.abs(value as double) <= relative * Math.abs(scale as double)
   }
 
   /**

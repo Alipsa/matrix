@@ -349,7 +349,7 @@ final class ModelFrame {
     new ModelFrameResult(
       designMatrix.data, responseValues, responseName, normalized.includeIntercept,
       designMatrix.predictorNames, resolvedWeights, resolvedOffset, droppedRows, normalized,
-      designMatrix.terms
+      designMatrix.terms, designMatrix.fittedDesign
     )
   }
 
@@ -488,30 +488,7 @@ final class ModelFrame {
   // --- Stage 4: Variable resolution ---
 
   private static List<String> collectVariableNames(NormalizedFormula normalized) {
-    Set<String> names = [] as LinkedHashSet<String>
-    for (FormulaTerm term : normalized.predictorTerms) {
-      for (FormulaExpression factor : term.factors) {
-        collectVariableNamesFromExpression(factor, names)
-      }
-    }
-    names.toList()
-  }
-
-  private static void collectVariableNamesFromExpression(FormulaExpression expression, Set<String> names) {
-    if (expression instanceof FormulaExpression.Variable) {
-      names << expression.name
-    } else if (expression instanceof FormulaExpression.Unary) {
-      collectVariableNamesFromExpression(expression.expression, names)
-    } else if (expression instanceof FormulaExpression.Binary) {
-      collectVariableNamesFromExpression(expression.left, names)
-      collectVariableNamesFromExpression(expression.right, names)
-    } else if (expression instanceof FormulaExpression.Grouping) {
-      collectVariableNamesFromExpression(expression.expression, names)
-    } else if (expression instanceof FormulaExpression.FunctionCall) {
-      for (FormulaExpression arg : expression.arguments) {
-        collectVariableNamesFromExpression(arg, names)
-      }
-    }
+    FormulaSupport.collectPredictorVariables(normalized)
   }
 
   private static String extractResponseName(FormulaExpression response, String formulaSource) {

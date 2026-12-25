@@ -10,9 +10,11 @@ final class CategoricalEncoder {
   private static final BigDecimal NEGATIVE_WEIGHT = -1.0
 
   private final Matrix data
+  private final Map<String, List<String>> fittedLevels
 
-  CategoricalEncoder(Matrix data) {
+  CategoricalEncoder(Matrix data, Map<String, List<String>> fittedLevels = [:]) {
     this.data = data
+    this.fittedLevels = fittedLevels
   }
 
   /**
@@ -24,7 +26,7 @@ final class CategoricalEncoder {
    */
   Map<String, List<BigDecimal>> encode(String columnName, ContrastType contrastType) {
     List<Object> values = (0..<data.rowCount()).collect { int i -> data[i, columnName] }
-    List<String> uniqueValues = orderedLevels(values)
+    List<String> uniqueValues = levels(columnName)
 
     if (uniqueValues.size() <= 1) {
       return [:]
@@ -102,6 +104,15 @@ final class CategoricalEncoder {
       return []
     }
     List<Object> values = (0..<data.rowCount()).collect { int i -> data[i, columnName] }
+    if (fittedLevels.containsKey(columnName)) {
+      List<String> levels = fittedLevels[columnName]
+      values.each { Object value ->
+        if (!levels.contains(String.valueOf(value))) {
+          throw new IllegalArgumentException("Unknown factor level '${value}' for '${columnName}'")
+        }
+      }
+      return levels
+    }
     orderedLevels(values)
   }
 
@@ -143,6 +154,9 @@ final class CategoricalEncoder {
     int colIdx = data.columnIndex(columnName)
     if (colIdx < 0) {
       return false
+    }
+    if (fittedLevels.containsKey(columnName)) {
+      return true
     }
     Class colType = data.type(columnName)
     !Number.isAssignableFrom(colType)

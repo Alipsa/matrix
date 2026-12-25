@@ -57,7 +57,9 @@ class QuantileStat {
     List<BigDecimal> y = numeric.collect { ValueConverter.asBigDecimal(it.y) }
     BigDecimal xMin = x.min()
     BigDecimal xMax = x.max()
-    if (xMin == xMax) {
+    boolean constantX = xMin == xMax
+    List<BigDecimal> sortedY = constantX ? y.sort(false) : []
+    if (constantX) {
       xMax = xMax + 1
     }
 
@@ -68,10 +70,11 @@ class QuantileStat {
       if (tau == null || tau <= 0 || tau >= 1) {
         return
       }
-      QuantileRegression regression = new QuantileRegression(x, y, tau)
+      QuantileRegression regression = constantX ? null : new QuantileRegression(x, y, tau)
+      BigDecimal constantY = constantX ? StatUtils.quantileType7(sortedY, tau) : null
       for (int i = 0; i < n; i++) {
         BigDecimal xv = n == 1 ? (xMin + xMax) / 2 : xMin + (xMax - xMin) * i / (n - 1)
-        BigDecimal yv = regression.predict(xv)
+        BigDecimal yv = constantX ? constantY : regression.predict(xv)
         Object groupKey = seriesKey == ALL_SERIES ? groupIndex : "${seriesKey}::${groupIndex}".toString()
         LayerData datum = new LayerData(
             x: xv,

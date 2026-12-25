@@ -231,6 +231,24 @@ class QuantileRegressionTest {
   }
 
   @Test
+  void testToStringUsesExplicitPerTermSigns() {
+    // A unique optimum keeps this formatting assertion independent of simplex tie-breaking.
+    def decreasing = new QuantileRegression([1, 2, 3, 4, 5], [14, 12, 10, 8, 7], 0.5)
+    assertEquals('Y = -2.00X + 16.00 (τ=0.50)', decreasing.toString())
+
+    def singleNoIntercept = QuantileRegression.fit([[1], [2], [3], [4], [5]], [2, 4, 6, 8, 11], 0.5, false)
+    assertEquals('Y = 2.00x1 (τ=0.50)', singleNoIntercept.toString())
+
+    List<List<Integer>> rows = [[1, 2], [2, 1], [3, 4], [4, 3], [5, 6]]
+    List<Integer> response = [10, 11, 6, 7, 2]
+    def multi = QuantileRegression.fit(rows, response, 0.5)
+    assertEquals('Y = -0.50 x1 - 1.50 x2 + 13.50 (τ=0.50)', multi.toString())
+
+    def multiNoIntercept = QuantileRegression.fit(rows, response, 0.5, false)
+    assertEquals('Y = 1.43 x1 + 0.43 x2 (τ=0.50)', multiNoIntercept.toString())
+  }
+
+  @Test
   void testGetSlopeWithDecimals() {
     def x = [1, 2, 3, 4, 5]
     def y = [2.123, 4.456, 6.789, 8.111, 10.222]

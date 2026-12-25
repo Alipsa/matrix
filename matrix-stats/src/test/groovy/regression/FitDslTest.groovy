@@ -81,9 +81,9 @@ class FitDslTest {
       .build()
 
     GamOptions options = new GamOptions(0.5d)
-    FitResult expected = FitRegistry.instance().get('gam').fit(ModelFrame.of('y ~ s(time, 6) + group', data).evaluate(), options)
+    FitResult expected = FitRegistry.instance().get('gam').fit(ModelFrame.of('y ~ s(time, k=7, bs="cr") + group', data).evaluate(), options)
     FitResult actual = gam(data, options) {
-      y | smooth(time, 6) + group
+      y | smooth(time, k: 7, bs: 'cr') + group
     }
 
     assertFitResultEquals(expected, actual)
@@ -124,7 +124,7 @@ class FitDslTest {
       y | x
     }
     FitResult gamResult = gam(gamData) {
-      y | smooth(time, 6) + group
+      y | smooth(time, k: 7, bs: 'cr') + group
     }
 
     assertEquals(2, lmResult.coefficients.length)

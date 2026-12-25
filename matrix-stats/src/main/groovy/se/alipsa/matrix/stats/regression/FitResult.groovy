@@ -1,5 +1,6 @@
 package se.alipsa.matrix.stats.regression
 
+import se.alipsa.matrix.core.Matrix
 import se.alipsa.matrix.stats.util.NumericConversion
 
 /**
@@ -19,6 +20,9 @@ final class FitResult {
   private final double[] residuals
   final double rSquared
   final List<String> predictorNames
+  private final FittedPredictor predictor
+  final FitDiagnostics diagnostics
+  final String method
 
   /**
    * Creates a fit result.
@@ -29,14 +33,21 @@ final class FitResult {
    * @param residuals observed minus fitted for each observation
    * @param rSquared coefficient of determination
    * @param predictorNames names corresponding to each coefficient
+   * @param predictor fitted prediction strategy, default null for legacy results
+   * @param diagnostics immutable method-specific diagnostics, default null
+   * @param method fit method identifier, default null for legacy results
    */
+  @SuppressWarnings('ParameterCount')
   FitResult(
     double[] coefficients,
     double[] standardErrors,
     double[] fittedValues,
     double[] residuals,
     double rSquared,
-    List<String> predictorNames
+    List<String> predictorNames,
+    FittedPredictor predictor = null,
+    FitDiagnostics diagnostics = null,
+    String method = null
   ) {
     this.coefficients = coefficients.clone()
     this.standardErrors = standardErrors.clone()
@@ -44,6 +55,22 @@ final class FitResult {
     this.residuals = residuals.clone()
     this.rSquared = rSquared
     this.predictorNames = List.copyOf(predictorNames)
+    this.predictor = predictor
+    this.diagnostics = diagnostics
+    this.method = method
+  }
+
+  /**
+   * Predicts new rows from frozen training state without fitting again.
+   * @param newData predictor rows; the response column is not required
+   * @return immutable predictions, with nullable entries only for documented loess domain limits
+   * @throws IllegalStateException when fitted prediction state is unavailable or coefficients are aliased
+   */
+  List<BigDecimal> predict(Matrix newData) {
+    if (predictor == null) {
+      throw new IllegalStateException('Prediction requires fitted state; legacy manually constructed results cannot predict')
+    }
+    Collections.unmodifiableList(new ArrayList<BigDecimal>(predictor.predict(newData)))
   }
 
   /** @return a defensive snapshot of coefficients; cache once before traversing */
@@ -113,6 +140,9 @@ final class FitResult {
    * @return the R-squared value
    */
   BigDecimal getRSquaredValue() {
+    if (method == 'rq') {
+      throw new IllegalStateException('R-squared is undefined for quantile regression')
+    }
     NumericConversion.toBigDecimal(rSquared, 'rSquared')
   }
 }

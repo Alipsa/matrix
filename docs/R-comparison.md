@@ -218,6 +218,12 @@ table.rolling(window: 30).apply { it.max() - it.min() }  // Custom rolling
 - **Integrated statistics** - matrix-stats module provides comprehensive statistical functions
 - **Smile ML integration** - Full-featured ML library via matrix-smile module
 - **BigDecimal precision** - Better for financial/scientific accuracy than R's double precision
+- **3.0 regression parity** - Barrodale–Roberts quantile regression (`rq`, multi-predictor via
+  `QuantileRegression.fit`), design-aware Durbin–Watson with Pan exact p-values and lmtest-compatible
+  alternatives, Gaussian GAMs with cr/tp curvature-penalized splines and REML/GCV smoothing selection
+  (`s(x)` matches mgcv's k=10 thin-plate default), and loess with R's interpolated kd-tree surface by
+  default. Built-in lm/rq/GAM/loess fits predict from frozen training state via `FitResult.predict(Matrix)`.
+  Unlike lmtest, saturated/perfect fits and the n−k=1 case return a null p-value by design.
 
 ### Smile Integration (matrix-smile)
 

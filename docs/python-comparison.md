@@ -150,7 +150,9 @@ Matrix.rolling(window: 30).apply { it.max() - it.min() }  // Custom rolling
 ### Matrix Strengths
 
 - **Integrated statistics** - No need for separate library imports
-- **Regression models** are first-class citizens with prediction methods
+- **Regression models** are first-class citizens with prediction methods; 3.0 adds multi-predictor
+  quantile regression (`rq`), penalized-spline GAMs with automatic REML/GCV smoothing selection,
+  loess with an interpolated surface by default, and design-aware Durbin–Watson p-values
 - **BigDecimal precision** - Better for financial/scientific accuracy
 - **Smile ML integration** - Full-featured ML library via matrix-smile module
 

@@ -19,6 +19,29 @@ public final class LeastSquaresKernel {
   }
 
   /**
+   * Detect a residual norm indistinguishable from zero relative to the response.
+   * @param response finite response vector
+   * @param residuals aligned fitted residuals
+   * @param intercept whether the model contains an intercept
+   * @return true for exact or numerically negligible residuals
+   */
+  public static boolean perfectFit(double[] response, double[] residuals, boolean intercept) {
+    double magnitude = 0;
+    boolean constant = intercept;
+    for (int i = 0; i < response.length; i++) {
+      constant &= response[i] == response[0];
+      magnitude = Math.max(magnitude, Math.max(Math.abs(response[i]), Math.abs(residuals[i])));
+    }
+    if (constant || magnitude == 0) return true;
+    double responseNorm = 0, residualNorm = 0;
+    for (int i = 0; i < response.length; i++) {
+      responseNorm = Math.hypot(responseNorm, response[i] / magnitude);
+      residualNorm = Math.hypot(residualNorm, residuals[i] / magnitude);
+    }
+    return residualNorm <= 100.0 * response.length * Math.ulp(1.0) * responseNorm;
+  }
+
+  /**
    * Fit an ordinary least squares regression model and return the full computation result.
    *
    * @param response the response vector
@@ -169,39 +192,17 @@ public final class LeastSquaresKernel {
     int n = response.length;
     int p = predictors[0].length;
     int rank = factorization.rank;
-    double[][] qr = factorization.qr;
     int[] retained = factorization.retained;
     boolean[] aliased = factorization.aliased;
     double[] qty = factorization.transform(response);
     double[] coefficients = factorization.solveTransformed(qty);
     double[] standardErrors = new double[p];
     java.util.Arrays.fill(standardErrors, Double.NaN);
-    double[][] inverseR = new double[rank][rank];
-    for (int i = rank - 1; i >= 0; i--) {
-      for (int column = i; column < rank; column++) {
-        double rhs = i == column ? 1.0d : 0.0d;
-        for (int j = i + 1; j < rank; j++) {
-          rhs -= qr[i][retained[j]] * inverseR[j][column];
-        }
-        inverseR[i][column] = rhs / qr[i][retained[i]];
-      }
-    }
+    double[][] covariance = factorization.getUnscaledCovariance();
     double rss = calculateResidualSumOfSquaresUnchecked(response, predictors, coefficients);
     double variance = n > rank ? rss / (n - rank) : Double.NaN;
     for (int i = 0; i < rank; i++) {
-      double diagonal = 0.0d;
-      for (int j = i; j < rank; j++) {
-        diagonal += inverseR[i][j] * inverseR[i][j];
-      }
-      standardErrors[retained[i]] = Math.sqrt(variance * diagonal);
-    }
-    double[][] covariance = new double[p][p];
-    for (int i = 0; i < rank; i++) {
-      for (int j = 0; j < rank; j++) {
-        for (int k = Math.max(i, j); k < rank; k++) {
-          covariance[retained[i]][retained[j]] += inverseR[i][k] * inverseR[j][k];
-        }
-      }
+      standardErrors[retained[i]] = Math.sqrt(variance * covariance[retained[i]][retained[i]]);
     }
     return new OlsComputation(coefficients, standardErrors, rss, variance, rank, aliased, covariance);
   }
@@ -286,28 +287,96 @@ public final class LeastSquaresKernel {
       this.rank = rank;
     }
 
+    /** @return the number of independent columns retained in input order */
+    public int getRank() {
+      return rank;
+    }
+
+    /** @return a defensive snapshot of retained input-column indices */
+    public int[] getRetainedColumns() {
+      return java.util.Arrays.copyOf(retained, rank);
+    }
+
+    /**
+     * Apply the complete orthogonal transform, including the residual-space complement.
+     * @param vector finite vector with one element per design row
+     * @return Q times the vector, without modifying the input
+     */
+    public double[] applyQ(double[] vector) {
+      return applyReflectors(vector, true);
+    }
+
+    /**
+     * Apply the transpose of the complete orthogonal transform.
+     * @param vector finite vector with one element per design row
+     * @return Q transpose times the vector, without modifying the input
+     */
+    public double[] applyQt(double[] vector) {
+      return applyReflectors(vector, false);
+    }
+
     private double[] transform(double[] response) {
-      if (response == null || response.length != qr.length) {
-        throw new IllegalArgumentException("Response length must match design rows");
+      return applyQt(response);
+    }
+
+    private double[] applyReflectors(double[] vector, boolean reverse) {
+      if (vector == null || vector.length != qr.length) {
+        throw new IllegalArgumentException("Vector length must match design rows");
       }
-      double[] qty = response.clone();
-      for (double value : qty) {
+      double[] result = vector.clone();
+      for (double value : result) {
         if (!Double.isFinite(value)) {
-          throw new IllegalArgumentException("Response values must be finite");
+          throw new IllegalArgumentException("Vector values must be finite");
         }
       }
-      for (int k = 0; k < rank; k++) {
+      for (int step = 0; step < rank; step++) {
+        int k = reverse ? rank - 1 - step : step;
         double[] v = reflectors[k];
         double dot = 0;
-        for (int i = k; i < qty.length; i++) {
-          dot += v[i - k] * qty[i];
+        for (int i = k; i < result.length; i++) {
+          dot += v[i - k] * result[i];
         }
         double scale = 2 * dot / reflectorNorms[k];
-        for (int i = k; i < qty.length; i++) {
-          qty[i] -= scale * v[i - k];
+        for (int i = k; i < result.length; i++) {
+          result[i] -= scale * v[i - k];
         }
       }
-      return qty;
+      return result;
+    }
+
+    /**
+     * Calculate unscaled coefficient covariance from the triangular factors, without normal equations.
+     * @return defensive covariance array in original column order; aliased rows/columns remain zero
+     */
+    public double[][] getUnscaledCovariance() {
+      double[][] inverseR = new double[rank][rank];
+      for (int i = rank - 1; i >= 0; i--) {
+        for (int column = i; column < rank; column++) {
+          double rhs = i == column ? 1 : 0;
+          for (int j = i + 1; j < rank; j++) rhs -= qr[i][retained[j]] * inverseR[j][column];
+          inverseR[i][column] = rhs / qr[i][retained[i]];
+        }
+      }
+      double[][] covariance = new double[qr[0].length][qr[0].length];
+      for (int i = 0; i < rank; i++) {
+        for (int j = 0; j < rank; j++) {
+          for (int k = Math.max(i, j); k < rank; k++) {
+            covariance[retained[i]][retained[j]] += inverseR[i][k] * inverseR[j][k];
+          }
+        }
+      }
+      return covariance;
+    }
+
+    /**
+     * Calculate log determinant of the design Gram matrix from its full-rank QR factors.
+     * @return log determinant without forming the Gram matrix
+     */
+    public double logDetGram() {
+      if (rank != qr[0].length) throw new IllegalStateException("Log determinant requires full column rank");
+      double result = 0;
+      for (int i = 0; i < rank; i++) result += 2 * Math.log(Math.abs(qr[i][retained[i]]));
+      return result;
     }
 
     /**

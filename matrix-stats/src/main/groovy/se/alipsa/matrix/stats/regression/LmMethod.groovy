@@ -17,8 +17,11 @@ import se.alipsa.matrix.stats.util.LeastSquaresKernel
  */
 class LmMethod implements FitMethod {
 
+  private static final String METHOD = 'lm'
+
   @Override
   FitResult fit(ModelFrameResult frame) {
+    FitUtils.rejectSmooths(frame, METHOD)
     if (frame.weights != null) {
       throw new UnsupportedOperationException('lm does not yet support weights')
     }
@@ -41,7 +44,8 @@ class LmMethod implements FitMethod {
     double[] residuals = FitUtils.computeResiduals(response, fittedValues)
     double rSquared = FitUtils.computeRSquared(response, residuals)
 
-    new FitResult(coefficients, standardErrors, fittedValues, residuals, rSquared, names)
+    new FitResult(coefficients, standardErrors, fittedValues, residuals, rSquared, names,
+      new LinearPredictor(frame.fittedDesign, coefficients, addIntercept), null, METHOD)
   }
 
   @Override

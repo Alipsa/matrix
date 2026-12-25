@@ -62,7 +62,7 @@ class FormulaTest {
 
     assertEquals('`response value`', parsed.response.asFormulaString())
     assertEquals('s(`predictor value`) + s(x, 6)', parsed.predictors.asFormulaString())
-    assertEquals('`response value` ~ 1 + s(`predictor value`) + s(x, 6)', parsed.normalize().asFormulaString())
+    assertEquals('`response value` ~ 1 + s(`predictor value`, k=10, bs="tp") + s(x, k=7, bs="tp")', parsed.normalize().asFormulaString())
   }
 
   @Test

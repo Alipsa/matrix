@@ -1341,12 +1341,12 @@ class FormulaModelFrameTest {
       .types([BigDecimal, BigDecimal])
       .build()
 
-    ModelFrameResult expected = ModelFrame.of('y ~ s(time, 6)', data).evaluate()
+    ModelFrameResult expected = ModelFrame.of('y ~ s(time, k=7, bs="cr")', data).evaluate()
     ModelFrameResult smoothActual = ModelFrame.of(data) {
-      y | smooth(time, 6)
+      y | smooth(time, k: 7, bs: 'cr')
     }.evaluate()
     ModelFrameResult aliasActual = ModelFrame.of(data) {
-      y | s(time, 6)
+      y | s(time, k: 7, bs: 'cr')
     }.evaluate()
 
     assertModelFrameParity(expected, smoothActual)
@@ -1567,12 +1567,12 @@ class FormulaModelFrameTest {
 
     IllegalArgumentException exception = assertThrows(IllegalArgumentException) {
       ModelFrame.of(data) {
-        y | smooth(x) % z
+        y | smooth(x, k: 5, bs: 'cr') % z
       }.evaluate()
     }
 
     assertTrue(exception.message.contains('Smooth terms cannot be used in interactions'))
-    assertTrue(exception.message.contains('s(x):z'))
+    assertTrue(exception.message.contains('s(x, k=5, bs="cr"):z'))
   }
 
   @Test
@@ -1592,12 +1592,12 @@ class FormulaModelFrameTest {
 
     IllegalArgumentException exception = assertThrows(IllegalArgumentException) {
       ModelFrame.of(data) {
-        y | (smooth(x) + z) ** 2
+        y | (smooth(x, k: 5, bs: 'cr') + z) ** 2
       }.evaluate()
     }
 
     assertTrue(exception.message.contains('Smooth terms cannot be used in interactions'))
-    assertTrue(exception.message.contains('s(x):z'))
+    assertTrue(exception.message.contains('s(x, k=5, bs="cr"):z'))
   }
 
   private static void assertModelFrameParity(ModelFrameResult expected, ModelFrameResult actual) {

@@ -1,7 +1,7 @@
 package se.alipsa.matrix.stats.regression
 
 import se.alipsa.matrix.core.Matrix
-import se.alipsa.matrix.stats.solver.LinearProgramSolver
+import se.alipsa.matrix.stats.util.NumericConversion
 
 import java.math.RoundingMode
 
@@ -52,7 +52,6 @@ import java.math.RoundingMode
  *   <li>Not unique solution when data points lie exactly on quantile line</li>
  *   <li>May produce crossing quantile lines when multiple quantiles are fitted separately</li>
  *   <li>Interpretation is more nuanced than mean regression</li>
- *   <li>Single predictor limitation (this implementation)</li>
  *   <li>Requires more data to estimate extreme quantiles reliably</li>
  * </ul>
  *
@@ -62,7 +61,7 @@ import java.math.RoundingMode
  * def x = [1, 2, 3, 4, 5, 6, 7, 8]
  * def y = [2.1, 3.9, 6.2, 7.8, 10.1, 11.9, 14.2, 50.0]  // Last value is outlier
  * def medianReg = new QuantileRegression(x, y, 0.5)  // τ=0.5 for median
- * println medianReg  // Y = 2.0X + 0.1 (τ=0.5)
+ * println medianReg  // Y = 2.05X - 0.15 (τ=0.50)
  *
  * // Compare with different quantiles
  * def q10 = new QuantileRegression(x, y, 0.10)  // 10th percentile (lower tail)
@@ -107,11 +106,11 @@ import java.math.RoundingMode
  *   <li>τ (tau) is the target quantile, τ ∈ (0, 1)</li>
  *   <li>I(u < 0) is an indicator function: 1 if u < 0, otherwise 0</li>
  *   <li>For median regression (τ=0.5), this reduces to minimizing absolute deviations (LAD)</li>
- *   <li>For τ > 0.5, over-predictions are penalized more (pushes line upward)</li>
- *   <li>For τ < 0.5, under-predictions are penalized more (pushes line downward)</li>
+ *   <li>For τ > 0.5, under-predictions are penalized more (pushes line upward)</li>
+ *   <li>For τ < 0.5, over-predictions are penalized more (pushes line downward)</li>
  * </ul>
  *
- * <p>The optimization problem is reformulated as a linear program and solved using the simplex method:</p>
+ * <p>The linear program is solved by an O(n*p)-storage Barrodale–Roberts two-stage algorithm:</p>
  * <pre>
  * minimize: τ * Σ(ui+) + (1-τ) * Σ(ui-)
  * subject to: yi = β0 + β1*xi + ui+ - ui-
@@ -150,244 +149,264 @@ import java.math.RoundingMode
  *   <li>Cade, B. S., & Noon, B. R. (2003). "A gentle introduction to quantile regression for ecologists". Frontiers in Ecology and the Environment, 1(8), 412-420.</li>
  * </ul>
  *
- * <p><b>Note:</b> This implementation supports single-predictor (univariate) quantile regression only.
- * For multivariate quantile regression, consider using R's quantreg package or Python's statsmodels.
+ * <p><b>Multiple predictors:</b> use the row-oriented {@code fit(predictors, y, tau)} factory
+ * and {@code predictRow}/{@code predictRows}. The existing constructors and scalar/batch prediction
+ * APIs remain single-predictor conveniences. Fitted values and names are immutable; setters were removed.
  * The quantile parameter τ must be in the open interval (0, 1).</p>
  */
 @SuppressWarnings('DuplicateNumberLiteral')
 class QuantileRegression {
 
-  /** The slope coefficient */
-  BigDecimal slope
+  private static final String DEFAULT_RESPONSE_NAME = 'Y'
+  private static final String DEFAULT_TERM_SEPARATOR = ' '
 
-  /** The intercept coefficient */
-  BigDecimal intercept
-
-  /** The quantile (tau) - must be in (0, 1) */
-  BigDecimal tau
-
-  /** Name of the independent variable (for display purposes) */
-  String x = 'X'
-
-  /** Name of the dependent variable (for display purposes) */
-  String y = 'Y'
+  private final double[] coefficients
+  final BigDecimal tau
+  final boolean includeIntercept
+  final List<String> predictorNames
+  private final String responseName
 
   /**
-   * Construct quantile regression from a Matrix
-   *
-   * @param table The data matrix
-   * @param x Column name for independent variable
-   * @param y Column name for dependent variable
-   * @param tau The quantile to estimate (must be in (0, 1))
+   * Fits a single predictor selected from Matrix columns.
+   * @param table training data
+   * @param x predictor column name
+   * @param y response column name
+   * @param tau required quantile in (0,1)
    */
   QuantileRegression(Matrix table, String x, String y, Number tau) {
-    this(table[x] as List<? extends Number>, table[y] as List<? extends Number>, tau)
-    this.x = x
-    this.y = y
+    this(scalarRows(table[x] as List<? extends Number>), table[y] as List<? extends Number>, tau, true, [x], y)
   }
 
   /**
-   * Construct quantile regression from lists of x and y values
-   *
-   * @param xValues Independent variable values
-   * @param yValues Dependent variable values
-   * @param tau The quantile to estimate (must be in (0, 1))
+   * Fits a single predictor with the legacy X/Y display labels and an intercept.
+   * @param xValues finite predictor observations
+   * @param yValues finite aligned response observations
+   * @param tau required quantile in (0,1)
    */
   QuantileRegression(List<? extends Number> xValues, List<? extends Number> yValues, Number tau) {
-    // Validation
-    if (xValues.size() != yValues.size()) {
-      throw new IllegalArgumentException(
-        'Must have equal number of X and Y data points for quantile regression. ' +
-        "Got ${xValues.size()} X values and ${yValues.size()} Y values."
-      )
+    this(scalarRows(xValues), yValues, tau, true, ['X'], DEFAULT_RESPONSE_NAME)
+  }
+
+  private QuantileRegression(List<? extends List<? extends Number>> predictors, List<? extends Number> response,
+                             Number tau, boolean includeIntercept, List<String> names, String responseName) {
+    BigDecimal quantile = NumericConversion.toBigDecimal(tau, 'tau')
+    if (quantile <= 0 || quantile >= 1) {
+      throw new IllegalArgumentException('Quantile tau must be in the open interval (0, 1)')
     }
-
-    if (xValues.size() < 2) {
-      throw new IllegalArgumentException(
-        "Need at least 2 data points for quantile regression. Got ${xValues.size()}."
-      )
+    double[][] rows = NumericConversion.toDoubleMatrix(predictors, 'predictors')
+    double[] y = NumericConversion.toDoubleArray(response, 'response')
+    if (rows.length != y.length) {
+      throw new IllegalArgumentException('Must have equal number of X and Y data points')
     }
-
-    BigDecimal tauBD = tau as BigDecimal
-    if (tauBD <= 0 || tauBD >= 1) {
-      throw new IllegalArgumentException(
-        "Quantile (tau) must be in the open interval (0, 1). Got tau=${tau}."
-      )
+    if (y.length < 2) {
+      throw new IllegalArgumentException('Need at least 2 data points')
     }
-
-    this.tau = tauBD
-
-    // Solve quantile regression using linear programming
-    solveQuantileRegression(xValues, yValues, tauBD)
+    int columns = rows[0].length
+    double[][] design = new double[rows.length][columns + (includeIntercept ? 1 : 0)]
+    for (int i = 0; i < rows.length; i++) {
+      int offset = includeIntercept ? 1 : 0
+      if (includeIntercept) {
+        design[i][0] = 1.0d
+      }
+      System.arraycopy(rows[i], 0, design[i], offset, columns)
+    }
+    this.coefficients = BarrodaleRoberts.fit(y, design, quantile.doubleValue())
+    this.tau = quantile
+    this.includeIntercept = includeIntercept
+    this.predictorNames = List.copyOf(names)
+    this.responseName = responseName
   }
 
   /**
-   * Solve the quantile regression problem using the Barrodale-Roberts simplex method.
-   *
-   * The quantile regression problem is formulated as a linear program:
-   *
-   * minimize: τ * Σ(u+) + (1-τ) * Σ(u-)
-   * subject to: y = β0 + β1*x + u+ - u-
-   *             u+, u- >= 0
-   *
-   * where u+ are positive residuals and u- are negative residuals (in absolute value).
-   *
-   * We reformulate this as:
-   * minimize: c^T * [β0, β1, u1+, u1-, u2+, u2-, ..., un+, un-]
-   * subject to: A * variables = y
-   *             variables >= 0 (handled by bounds)
+   * Fits row-oriented numeric predictors using the specialized BR simplex.
+   * Solutions can be non-unique; no inferential standard errors or R-squared are supplied.
+   * @param predictors finite rectangular rows, with at least one predictor; intercept omitted
+   * @param y aligned response vector
+   * @param tau required quantile in (0,1)
+   * @param includeIntercept whether to add a constant, default true
+   * @return immutable fitted model; predictor names default to x1..xp and response name to Y
    */
-  private void solveQuantileRegression(List<? extends Number> xValues, List<? extends Number> yValues, BigDecimal tauValue) {
-    int n = xValues.size()
-    double tauDouble = tauValue as double
-
-    double[] x = xValues.collect { it as double } as double[]
-    double[] y = yValues.collect { it as double } as double[]
-
-    // Intercept and slope are decomposed into positive and negative parts so that the
-    // linear program remains in non-negative-variable form.
-    int numVarsReformulated = 4 + 2 * n
-    double[] objectiveReformulated = new double[numVarsReformulated]
-    objectiveReformulated[0] = 0.0  // β0+
-    objectiveReformulated[1] = 0.0  // β0-
-    objectiveReformulated[2] = 0.0  // β1+
-    objectiveReformulated[3] = 0.0  // β1-
-    for (int i = 0; i < n; i++) {
-      objectiveReformulated[4 + 2*i] = tauDouble           // u+
-      objectiveReformulated[4 + 2*i + 1] = 1.0 - tauDouble  // u-
+  static QuantileRegression fit(List<? extends List<? extends Number>> predictors,
+                                List<? extends Number> y, Number tau, boolean includeIntercept = true) {
+    if (predictors == null || predictors.isEmpty() || predictors[0] == null) {
+      throw new IllegalArgumentException('predictors must contain rectangular numeric rows')
     }
-    double[][] constraintsReformulated = new double[n][numVarsReformulated]
-    for (int i = 0; i < n; i++) {
-      double[] coeffs = new double[numVarsReformulated]
-      coeffs[0] = 1.0       // β0+
-      coeffs[1] = -1.0      // -β0-
-      coeffs[2] = x[i]      // β1+ * x[i]
-      coeffs[3] = -x[i]     // -β1- * x[i]
-      coeffs[4 + 2*i] = 1.0       // u+[i]
-      coeffs[4 + 2*i + 1] = -1.0  // -u-[i]
+    List<String> names = (0..<predictors[0].size()).collect { int column -> "x${column + 1}".toString() }
+    new QuantileRegression(predictors, y, tau, includeIntercept, names, DEFAULT_RESPONSE_NAME)
+  }
 
-      constraintsReformulated[i] = coeffs
-    }
+  /** @return defensive primitive coefficients in intercept-then-predictor order */
+  double[] getCoefficients() {
+    coefficients.clone()
+  }
 
-    try {
-      LinearProgramSolver.Solution solution = LinearProgramSolver.minimize(
-          objectiveReformulated,
-          constraintsReformulated,
-          y,
-          10_000
-      )
-      double[] point = solution.point
+  /** @return immutable decimal coefficients in intercept-then-predictor order */
+  List<BigDecimal> getCoefficientList() {
+    List.copyOf(coefficients.collect { double value -> BigDecimal.valueOf(value) })
+  }
 
-      // Extract coefficients: intercept = β0+ - β0-, slope = β1+ - β1-
-      BigDecimal interceptValue = (point[0] - point[1]) as BigDecimal
-      BigDecimal slopeValue = (point[2] - point[3]) as BigDecimal
+  /** @return read-only predictor display label, derived from the ordered names */
+  String getX() {
+    predictorNames.join(', ')
+  }
 
-      this.intercept = interceptValue
-      this.slope = slopeValue
+  /** @return read-only response display label */
+  String getY() {
+    responseName
+  }
 
-    } catch (Exception e) {
-      throw new IllegalStateException(
-        "Failed to solve quantile regression for tau=${tau}. " +
-        'This may be due to numerical instability or degenerate data. ' +
-        "Error: ${e.message}", e
-      )
-    }
+  /** @return single-predictor slope; unavailable for multi-predictor fits */
+  BigDecimal getSlope() {
+    requireSinglePredictor()
+    BigDecimal.valueOf(coefficients[includeIntercept ? 1 : 0])
   }
 
   /**
-   * Predict the response variable for a given value of the independent variable
-   *
-   * @param x Value of the independent variable
-   * @return Predicted value of the dependent variable
+   * Returns the single-predictor slope with optional rounding.
+   * @param precision decimal places, negative to retain the unrounded value
+   * @return slope
+   */
+  BigDecimal getSlope(int precision) {
+    BigDecimal value = getSlope()
+    precision < 0 ? value : value.setScale(precision, RoundingMode.HALF_EVEN)
+  }
+
+  /** @return fitted constant; unavailable when includeIntercept=false */
+  BigDecimal getIntercept() {
+    if (!includeIntercept) {
+      throw new IllegalStateException('This fit has no intercept')
+    }
+    BigDecimal.valueOf(coefficients[0])
+  }
+
+  /**
+   * Returns the fitted constant with optional rounding.
+   * @param precision decimal places, negative to retain the unrounded value
+   * @return constant
+   */
+  BigDecimal getIntercept(int precision) {
+    BigDecimal value = getIntercept()
+    precision < 0 ? value : value.setScale(precision, RoundingMode.HALF_EVEN)
+  }
+
+  /**
+   * Predicts one general predictor row.
+   * @param predictors finite predictor values in fitting order, without an intercept
+   * @return predicted response
+   */
+  BigDecimal predictRow(List<? extends Number> predictors) {
+    if (predictors == null || predictors.size() != predictorNames.size()) {
+      throw new IllegalArgumentException("Prediction row must contain ${predictorNames.size()} predictors")
+    }
+    BigDecimal result = includeIntercept ? BigDecimal.valueOf(coefficients[0]) : BigDecimal.ZERO
+    int offset = includeIntercept ? 1 : 0
+    predictors.eachWithIndex { Number value, int i ->
+      result += BigDecimal.valueOf(coefficients[i + offset]) * NumericConversion.toBigDecimal(value, "predictor ${i}")
+    }
+    result
+  }
+
+  /**
+   * Predicts a batch of general predictor rows.
+   * @param rows predictor rows without intercept columns
+   * @return immutable prediction list
+   */
+  List<BigDecimal> predictRows(List<? extends List<? extends Number>> rows) {
+    if (rows == null) {
+      throw new IllegalArgumentException('Prediction rows cannot be null')
+    }
+    List.copyOf(rows.collect { List<? extends Number> row -> predictRow(row) })
+  }
+
+  /**
+   * Predicts a scalar x for a single-predictor fit.
+   * @param x finite predictor value
+   * @return predicted response
    */
   BigDecimal predict(Number x) {
-    slope * x + intercept
+    requireSinglePredictor()
+    predictRow([x])
   }
 
   /**
-   * Predict the response variable for a given value, rounded to specified decimals
-   *
-   * @param x Value of the independent variable
-   * @param numberOfDecimals Number of decimal places to round to
-   * @return Predicted value rounded to specified decimals
+   * Predicts a scalar x with rounding.
+   * @param x finite predictor value
+   * @param numberOfDecimals decimal places
+   * @return rounded prediction
    */
   BigDecimal predict(Number x, int numberOfDecimals) {
     predict(x).setScale(numberOfDecimals, RoundingMode.HALF_EVEN)
   }
 
   /**
-   * Predict response values for a list of independent variable values
-   *
-   * @param xValues List of independent variable values
-   * @return List of predicted values
+   * Preserves the legacy batch-of-scalars API; this does not represent a predictor row.
+   * @param xValues scalar predictor batch
+   * @return predictions
    */
   List<BigDecimal> predict(List<Number> xValues) {
-    xValues.collect { predict(it) }
+    requireSinglePredictor()
+    if (xValues == null) {
+      throw new IllegalArgumentException('Prediction values cannot be null')
+    }
+    List.copyOf(xValues.collect { Number value -> predict(value) })
   }
 
   /**
-   * Predict response values for a list of independent variable values, rounded
-   *
-   * @param xValues List of independent variable values
-   * @param numberOfDecimals Number of decimal places to round to
-   * @return List of predicted values rounded to specified decimals
+   * Predicts a legacy scalar batch with rounding.
+   * @param xValues scalar predictor batch
+   * @param numberOfDecimals decimal places
+   * @return rounded predictions
    */
   List<BigDecimal> predict(List<Number> xValues, int numberOfDecimals) {
-    xValues.collect { predict(it, numberOfDecimals) }
+    List.copyOf(predict(xValues)*.setScale(numberOfDecimals, RoundingMode.HALF_EVEN))
   }
 
   /**
-   * Get the slope coefficient
+   * String representation of the regression equation with explicit per-term signs.
+   * Legacy single-predictor fits keep the released format
+   * {@code "Y = {slope}X {sign} {intercept} (τ={tau})"}; multi-predictor fits list every
+   * coefficient with its predictor name, and the intercept (when fitted) comes last.
    *
-   * @return The slope
-   */
-  BigDecimal getSlope() {
-    slope
-  }
-
-  /**
-   * Get the slope coefficient rounded to specified decimals
-   *
-   * @param numberOfDecimals Number of decimal places (-1 for no rounding)
-   * @return The slope rounded to specified decimals
-   */
-  BigDecimal getSlope(int numberOfDecimals) {
-    if (numberOfDecimals < 0) {
-      return slope
-    }
-    slope.setScale(numberOfDecimals, RoundingMode.HALF_EVEN)
-  }
-
-  /**
-   * Get the intercept coefficient
-   *
-   * @return The intercept
-   */
-  BigDecimal getIntercept() {
-    intercept
-  }
-
-  /**
-   * Get the intercept coefficient rounded to specified decimals
-   *
-   * @param numberOfDecimals Number of decimal places (-1 for no rounding)
-   * @return The intercept rounded to specified decimals
-   */
-  BigDecimal getIntercept(int numberOfDecimals) {
-    if (numberOfDecimals < 0) {
-      return intercept
-    }
-    intercept.setScale(numberOfDecimals, RoundingMode.HALF_EVEN)
-  }
-
-  /**
-   * String representation of the regression equation
-   *
-   * @return String in format "Y = {slope}X + {intercept} (τ={tau})"
+   * @return the fitted equation
    */
   @Override
   String toString() {
-    String sign = intercept >= 0 ? '+' : '-'
-    "${y} = ${getSlope(2)}${x} ${sign} ${getIntercept(2).abs()} (τ=${tau.setScale(2, RoundingMode.HALF_EVEN)})"
+    String tau = "(τ=${this.tau.setScale(2, RoundingMode.HALF_EVEN)})"
+    List<BigDecimal> beta = getCoefficientList()
+    int offset = includeIntercept ? 1 : 0
+    if (predictorNames.size() == 1) {
+      String slope = beta[offset].setScale(2, RoundingMode.HALF_EVEN).toPlainString()
+      String equation = slope + predictorNames[0]
+      if (includeIntercept) {
+        equation += " ${beta[0] >= 0 ? '+' : '-'} ${beta[0].abs().setScale(2, RoundingMode.HALF_EVEN).toPlainString()}"
+      }
+      return "${responseName} = ${equation} ${tau}"
+    }
+    List<String> terms = []
+    predictorNames.eachWithIndex { String name, int i ->
+      BigDecimal coefficient = beta[i + offset]
+      String scaled = coefficient.abs().setScale(2, RoundingMode.HALF_EVEN).toPlainString()
+      String term = i == 0 ?
+        coefficient.setScale(2, RoundingMode.HALF_EVEN).toPlainString() + DEFAULT_TERM_SEPARATOR + name :
+        "${coefficient >= 0 ? '+' : '-'} ${scaled} ${name}".toString()
+      terms << term
+    }
+    if (includeIntercept) {
+      terms << "${beta[0] >= 0 ? '+' : '-'} ${beta[0].abs().setScale(2, RoundingMode.HALF_EVEN).toPlainString()}".toString()
+    }
+    "${responseName} = ${terms.join(DEFAULT_TERM_SEPARATOR)} ${tau}"
+  }
+
+  private void requireSinglePredictor() {
+    if (predictorNames.size() != 1) {
+      throw new IllegalStateException('Single-predictor API is unavailable; use predictRow/predictRows for multiple predictors')
+    }
+  }
+
+  private static List<List<Number>> scalarRows(List<? extends Number> values) {
+    if (values == null) {
+      throw new IllegalArgumentException('Predictor values cannot be null')
+    }
+    values.collect { Number value -> Collections.singletonList(value) }
   }
 }

@@ -190,7 +190,7 @@ Supported formula features include:
 - quoted identifiers: `` `gross margin` ~ `unit price` ``
 - transformed numeric terms: `log(x)`, `sqrt(x)`, `exp(x)`, `I(x + 1)`
 - polynomial terms: `poly(x, 3)`
-- smooth terms for GAMs: `s(x)` and `s(x, 6)`
+- GAM smooths: `s(x)` (k=10, tp), `s(x,k=7,bs="cr")`, or positional `s(x,6)` (k=7, tp)
 
 The Groovy-native closure DSL, `Formula.build { y | x + group }`, relies on dynamic
 `propertyMissing` lookup for bare column names and is not supported inside `@CompileStatic`
@@ -225,7 +225,8 @@ assert lm.fittedValues.length == data.rowCount()
 Built-in fit methods through `FitRegistry`:
 
 - `lm` for ordinary least squares
-- `loess` for univariate local regression
+- `rq` for quantile regression (tau=0.5)
+- `loess` for univariate local regression (degree 2, interpolate)
 - `gam` for additive models using `s(...)` smooth terms
 
 Current limitations:

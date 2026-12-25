@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 import se.alipsa.matrix.stats.timeseries.DurbinWatson
+import se.alipsa.matrix.stats.timeseries.DurbinWatsonOptions
 
 /**
  * Tests for the Durbin-Watson test.
@@ -75,21 +76,18 @@ class DurbinWatsonTest {
 
   @Test
   void testAlternativeHypothesis() {
-    List<Double> residuals = [1.0, 1.1, 1.2, 1.3, 1.4, 1.5]
-
-    // Test with different alternatives
-    def resultTwoSided = DurbinWatson.test(residuals, 'two.sided')
-    def resultGreater = DurbinWatson.test(residuals, 'greater')
-    def resultLess = DurbinWatson.test(residuals, 'less')
-
-    assertEquals('two.sided', resultTwoSided.alternative, 'Two-sided alternative')
-    assertEquals('greater', resultGreater.alternative, 'Greater alternative')
-    assertEquals('less', resultLess.alternative, 'Less alternative')
-
-    // Invalid alternative
-    assertThrows(IllegalArgumentException) {
-      DurbinWatson.test(residuals, 'invalid')
-    }
+    List<Number> y = [2, 3, 5, 4, 8, 7]
+    def design = (1..6).collect { [it] }
+    def greater = DurbinWatson.test(y, design)
+    def less = DurbinWatson.test(y, design, new DurbinWatsonOptions('less'))
+    def twoSided = DurbinWatson.test(y, design, new DurbinWatsonOptions('two.sided'))
+    assertEquals('greater', greater.alternative)
+    assertEquals('less', less.alternative)
+    assertEquals('two.sided', twoSided.alternative)
+    assertEquals(1d, (greater.pValue + less.pValue).doubleValue(), 1e-12d)
+    assertEquals(2d * Math.min(greater.pValue.doubleValue(), less.pValue.doubleValue()), twoSided.pValue.doubleValue(), 1e-12d)
+    assertThrows(IllegalArgumentException) { new DurbinWatsonOptions('invalid') }
+    assertFalse(DurbinWatson.declaredMethods.any { it.parameterTypes.toList() == [List, String] })
   }
 
   @Test
@@ -117,6 +115,21 @@ class DurbinWatsonTest {
   }
 
   @Test
+  void interpretBoundariesMatchTheHalfOpenComparisons() {
+    def at = { double dw ->
+      new DurbinWatson.DurbinWatsonResult(BigDecimal.valueOf(dw), null, 20, null, null, 'statistic only').interpret()
+    }
+    assertEquals('Strong positive autocorrelation (DW < 1.5)', at(1.49))
+    assertEquals('Moderate positive autocorrelation (1.5 ≤ DW < 1.8)', at(1.5))
+    assertEquals('Moderate positive autocorrelation (1.5 ≤ DW < 1.8)', at(1.79))
+    assertEquals('No pronounced autocorrelation (1.8 ≤ DW < 2.2)', at(1.8))
+    assertEquals('No pronounced autocorrelation (1.8 ≤ DW < 2.2)', at(2.19))
+    assertEquals('Moderate negative autocorrelation (2.2 ≤ DW < 2.5)', at(2.2))
+    assertEquals('Moderate negative autocorrelation (2.2 ≤ DW < 2.5)', at(2.49))
+    assertEquals('Strong negative autocorrelation (DW ≥ 2.5)', at(2.5))
+  }
+
+  @Test
   void testEvaluate() {
     List<Double> residuals = [1.0, 1.1, 1.2, 1.3, 1.4, 1.5]
 
@@ -124,8 +137,7 @@ class DurbinWatsonTest {
 
     String evaluation = result.evaluate()
     assertNotNull(evaluation, 'Evaluation should not be null')
-    assertTrue(evaluation.contains('Durbin-Watson statistic'), 'Should contain statistic info')
-    assertTrue(evaluation.contains('autocorrelation'), 'Should contain autocorrelation info')
+    assertEquals('Inference not computed', evaluation)
   }
 
   @Test
@@ -158,10 +170,14 @@ class DurbinWatsonTest {
   void testZeroResiduals() {
     List<Double> residuals = [0.0, 0.0, 0.0, 0.0]
 
-    IllegalArgumentException exception = assertThrows(IllegalArgumentException) {
-      DurbinWatson.test(residuals)
-    }
-
-    assertEquals('Durbin-Watson test requires at least one non-zero residual', exception.message)
+    def result = DurbinWatson.test(residuals)
+    assertNull(result.statistic)
+    assertNull(result.autocorrelation)
+    assertNull(result.pValue)
+    assertNull(result.alternative)
+    assertEquals('not computed (perfect fit)', result.method)
+    assertEquals('Statistic not computed', result.interpret())
+    assertEquals('Inference not computed', result.evaluate())
+    assertTrue(result.toString().contains('not computed'))
   }
 }

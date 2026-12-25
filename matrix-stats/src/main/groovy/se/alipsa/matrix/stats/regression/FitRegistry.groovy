@@ -6,6 +6,7 @@ package se.alipsa.matrix.stats.regression
  * <p>Built-in methods:
  * <ul>
  *   <li>{@code lm} - ordinary least squares</li>
+ *   <li>{@code rq} - quantile regression (tau=0.5 by default)</li>
  *   <li>{@code loess} - univariate local regression</li>
  *   <li>{@code gam} - additive model using spline-expanded smooth terms</li>
  * </ul>
@@ -22,6 +23,7 @@ final class FitRegistry {
 
   private FitRegistry() {
     register('lm', new LmMethod())
+    register('rq', new QuantileMethod())
     register('loess', new LoessMethod())
     register('gam', new GamMethod())
   }

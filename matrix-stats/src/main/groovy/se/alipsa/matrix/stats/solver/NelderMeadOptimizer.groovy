@@ -1,5 +1,6 @@
 package se.alipsa.matrix.stats.solver
 
+import se.alipsa.matrix.stats.util.LeastSquaresKernel
 import se.alipsa.matrix.stats.util.NumericConversion
 
 /**
@@ -49,21 +50,26 @@ final class NelderMeadOptimizer {
     double[][] simplex = new double[dimension + 1][dimension]
     double[] values = new double[dimension + 1]
 
-    simplex[0] = copyOf(initialGuess)
-    values[0] = objective.value(simplex[0])
-    int evaluations = 1
-
-    for (int i = 0; i < dimension; i++) {
-      simplex[i + 1] = copyOf(initialGuess)
-      simplex[i + 1][i] += stepSizes[i]
-      values[i + 1] = objective.value(simplex[i + 1])
-      evaluations++
-    }
+    initializeSimplex(objective, simplex, values, initialGuess, stepSizes)
+    int evaluations = dimension + 1
 
     int iterations = 0
+    int recoveryAttempts = 0
+    boolean converged = false
     while (evaluations < maxEvaluations) {
       sortSimplex(simplex, values)
+      if (values.any { double value -> !Double.isFinite(value) }) {
+        double[] candidate = recoveryPoint(simplex, values, initialGuess, stepSizes, recoveryAttempts++)
+        double candidateValue = objective.value(candidate)
+        evaluations++
+        if (Double.isFinite(candidateValue) && independentRecoveryPoint(simplex, values, candidate)) {
+          simplex[dimension] = candidate
+          values[dimension] = candidateValue
+        }
+        continue
+      }
       if (hasConverged(simplex, values, relativeThreshold, absoluteThreshold)) {
+        converged = true
         break
       }
       double[] centroid = centroid(simplex, dimension)
@@ -123,7 +129,9 @@ final class NelderMeadOptimizer {
     }
 
     sortSimplex(simplex, values)
-    new OptimizationResult(point: simplex[0], value: values[0], evaluations: evaluations, iterations: iterations)
+    new OptimizationResult(point: simplex[0], value: values[0], evaluations: evaluations, iterations: iterations,
+      converged: converged, status: converged ? 'converged' :
+        (Double.isFinite(values[0]) ? 'evaluation budget exhausted' : 'no admissible point'))
   }
 
   /**
@@ -170,9 +178,53 @@ final class NelderMeadOptimizer {
     if (stepSizes == null || stepSizes.length != initialGuess.length) {
       throw new IllegalArgumentException('Step sizes must match the initial guess length')
     }
+    if (initialGuess.any { double value -> !Double.isFinite(value) } ||
+        stepSizes.any { double value -> !Double.isFinite(value) || value <= 0.0d }) {
+      throw new IllegalArgumentException('Initial coordinates must be finite and step sizes finite and positive')
+    }
     if (maxEvaluations < initialGuess.length + 1) {
       throw new IllegalArgumentException('maxEvaluations is too small for the simplex dimension')
     }
+  }
+
+  private static void initializeSimplex(MultivariateObjective objective, double[][] simplex, double[] values,
+                                        double[] initialGuess, double[] stepSizes) {
+    for (int vertex = 0; vertex < simplex.length; vertex++) {
+      simplex[vertex] = copyOf(initialGuess)
+      if (vertex > 0) {
+        simplex[vertex][vertex - 1] += stepSizes[vertex - 1]
+      }
+      values[vertex] = objective.value(simplex[vertex])
+    }
+  }
+
+  private static boolean independentRecoveryPoint(double[][] simplex, double[] values, double[] candidate) {
+    int finiteCount = values.count { double value -> Double.isFinite(value) }.intValue()
+    if (finiteCount == 0) {
+      return true
+    }
+    int dimension = candidate.length
+    double[][] differences = new double[dimension][finiteCount]
+    for (int coordinate = 0; coordinate < dimension; coordinate++) {
+      for (int vertex = 1; vertex < finiteCount; vertex++) {
+        differences[coordinate][vertex - 1] = simplex[vertex][coordinate] - simplex[0][coordinate]
+      }
+      differences[coordinate][finiteCount - 1] = candidate[coordinate] - simplex[0][coordinate]
+    }
+    LeastSquaresKernel.factorize(differences).rank == finiteCount
+  }
+
+  private static double[] recoveryPoint(double[][] simplex, double[] values, double[] initial,
+                                        double[] steps, int attempt) {
+    int dimension = initial.length
+    int axis = attempt % dimension
+    int cycle = attempt.intdiv(dimension)
+    double[] point = Double.isFinite(values[0]) ? copyOf(simplex[0]) : copyOf(initial)
+    int magnitude = cycle.intdiv(2)
+    double scale = Double.isFinite(values[0]) ? Math.scalb(1.0d, -Math.min(magnitude, 50)) :
+      Math.scalb(1.0d, Math.min(magnitude, 50))
+    point[axis] += (cycle % 2 == 0 ? 1.0d : -1.0d) * scale * steps[axis]
+    point
   }
 
   private static double[] centroid(double[][] simplex, int dimension) {
@@ -213,6 +265,9 @@ final class NelderMeadOptimizer {
   }
 
   private static boolean hasConverged(double[][] simplex, double[] values, double relativeThreshold, double absoluteThreshold) {
+    if (values.any { double value -> !Double.isFinite(value) }) {
+      return false
+    }
     double bestValue = values[0]
     double maxValueSpread = 0.0d
     for (int i = 1; i < values.length; i++) {
@@ -238,7 +293,7 @@ final class NelderMeadOptimizer {
     for (int i = 0; i < values.length - 1; i++) {
       int minIndex = i
       for (int j = i + 1; j < values.length; j++) {
-        if (values[j] < values[minIndex]) {
+        if (Double.isFinite(values[j]) && (!Double.isFinite(values[minIndex]) || values[j] < values[minIndex])) {
           minIndex = j
         }
       }
@@ -266,15 +321,19 @@ final class NelderMeadOptimizer {
     double value
     /** Number of objective evaluations performed. */
     int evaluations
+    /** Whether all convergence checks passed at finite vertices. */
+    boolean converged
+    /** Converged, budget exhausted, or no admissible point. */
+    String status
     /** Number of simplex iterations performed. */
     int iterations
 
     List<BigDecimal> getPointValues() {
-      NumericConversion.toBigDecimalList(point, 'point')
+      Double.isFinite(value) ? NumericConversion.toBigDecimalList(point, 'point') : null
     }
 
     BigDecimal getObjectiveValue() {
-      BigDecimal.valueOf(value)
+      Double.isFinite(value) ? BigDecimal.valueOf(value) : null
     }
   }
 }

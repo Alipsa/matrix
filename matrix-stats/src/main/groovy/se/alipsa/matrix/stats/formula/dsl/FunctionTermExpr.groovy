@@ -2,6 +2,8 @@ package se.alipsa.matrix.stats.formula.dsl
 
 import groovy.transform.PackageScope
 
+import se.alipsa.matrix.stats.formula.FormulaExpression
+
 /**
  * Internal function-style term such as {@code log(x)} or {@code s(x, 6)}.
  *
@@ -40,6 +42,9 @@ final class FunctionTermExpr extends TermExpr {
     }
     if (argument instanceof ExpressionExpr) {
       return (argument as ExpressionExpr).render()
+    }
+    if (argument instanceof FormulaExpression.NamedArgument) {
+      return argument.asFormulaString()
     }
     if (argument instanceof Number) {
       return ExpressionExpr.renderNumber(argument as Number)

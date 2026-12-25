@@ -1734,4 +1734,15 @@ class CharmApiDesignTest {
 
   }
 
+  @Test
+  void testQuantileBuilderRendersConstantXGroup() {
+    Matrix data = Matrix.builder().columnNames('x', 'y', 'group')
+        .rows([[2, 1, 'a'], [2, 3, 'a'], [2, 5, 'a'], [1, 2, 'b'], [2, 4, 'b'], [3, 6, 'b']]).build()
+    Chart chart = plot(data) {
+      mapping { x = 'x'; y = 'y'; group = 'group' }
+      layers { geomQuantile().quantiles([0.25, 0.5, 0.75]) }
+    }.build()
+    assertNotNull(chart.render())
+  }
+
 }

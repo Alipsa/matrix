@@ -3,7 +3,8 @@ package se.alipsa.matrix.stats.formula
 import se.alipsa.matrix.stats.util.NumericConversion
 
 /**
- * Generates natural cubic spline basis functions for use in GAM smooth terms.
+ * Standalone legacy natural cubic spline utility, retained with its released df semantics.
+ * Formula GAM smooths use fitted cr/tp bases instead.
  * Uses equally-spaced interior knots and the truncated-power basis with the
  * natural constraint (linear beyond boundary knots).
  *

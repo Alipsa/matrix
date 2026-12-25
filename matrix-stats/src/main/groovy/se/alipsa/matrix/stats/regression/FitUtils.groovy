@@ -1,7 +1,8 @@
 package se.alipsa.matrix.stats.regression
 
 import se.alipsa.matrix.core.Matrix
-
+import se.alipsa.matrix.stats.formula.ModelFrameResult
+import se.alipsa.matrix.stats.formula.SmoothSpecification
 import se.alipsa.matrix.stats.util.NumericConversion
 
 /**
@@ -11,6 +12,20 @@ import se.alipsa.matrix.stats.util.NumericConversion
 final class FitUtils {
 
   private FitUtils() {}
+
+  /**
+   * Rejects unpenalized fitting of formula smooths, including manually supplied frame metadata.
+   * @param frame model frame to validate
+   * @param method fit or diagnostic method name for the error
+   */
+  static void rejectSmooths(ModelFrameResult frame, String method) {
+    boolean smooth = frame.terms.terms.any { it.isSmooth } || frame.formula.predictorTerms.any { term ->
+      term.factors.any { SmoothSpecification.containsSmooth(it) }
+    }
+    if (smooth) {
+      throw new IllegalArgumentException("${method} does not support smooth terms; use gam for penalized smooth fitting")
+    }
+  }
 
   /**
    * Converts a list of numbers to a primitive double array.
@@ -46,6 +61,28 @@ final class FitUtils {
       ssResidual += residuals[i] * residuals[i]
     }
     ssTotal == 0.0d ? 0.0d : 1.0d - ssResidual / ssTotal
+  }
+
+  /**
+   * Computes the mean-centered variance (sum of squared deviations from the mean,
+   * divided by n − 1), as R's {@code var}.
+   * @param values finite observations, at least two
+   * @return the centered variance
+   */
+  static double centeredVariance(double[] values) {
+    if (values == null || values.length < 2) {
+      throw new IllegalArgumentException('centeredVariance requires at least two observations')
+    }
+    double mean = 0.0d
+    for (double v : values) {
+      mean += v
+    }
+    mean /= values.length
+    double sum = 0.0d
+    for (double v : values) {
+      sum += (v - mean) * (v - mean)
+    }
+    sum / (values.length - 1)
   }
 
   /**
