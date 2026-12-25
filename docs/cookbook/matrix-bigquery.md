@@ -151,6 +151,40 @@ bq.execute("create table `my-project-id.analytics.temp_people` (id int64, name s
 bq.execute("insert into `my-project-id.analytics.temp_people` (id, name) values (1, 'Alice')")
 ```
 
+
+`execute(String sql, boolean useLegacySql=false)` returns an `int`; use
+`executeLarge(String sql, boolean useLegacySql=false)` for 64-bit counts. Both use standard SQL
+by default. A standalone SELECT returns its result-row count. A script sums completed leaf
+INSERT/UPDATE/DELETE/MERGE counts, including nested execution, and ignores DDL/SELECT results.
+Script counting requires access to the parent/child job metadata in the execution project.
+Neither API submits the SQL again to obtain counts.
+
+```groovy
+import se.alipsa.matrix.bigquery.Bq
+
+Bq bq = new Bq(System.getenv('GOOGLE_CLOUD_PROJECT'), true)
+long affected = bq.executeLarge('''
+  CREATE TEMP TABLE counts AS SELECT value FROM UNNEST([1, 2, 3]) AS value;
+  UPDATE counts SET value = value + 1 WHERE TRUE;
+  DELETE FROM counts WHERE value = 2;
+''')
+assert affected == 4L
+```
+
+`execute` throws `BqException` for counts outside the int range, directing callers to
+`executeLarge`. Count overflow or unavailable job metadata can be reported **after SQL has
+completed**. Do not retry mutating SQL blindly; reconcile the completed job first. Migrate to
+`executeLarge` before submitting work expected to affect more than Integer.MAX_VALUE rows.
+
+
+Before an InsertAll overwrite recreates a table, all rows are normalized and checked against
+request-size limits. Invalid local payloads preserve the target, but InsertAll replacement is
+still non-atomic after writing begins. Prefer the default write-channel path for atomic loads.
+Both paths accept Float/Double NaN and infinities using quoted FLOAT64 representations. BigQuery
+stores Instant/Timestamp values at microsecond precision, truncating extra fractional digits.
+A confirmed failed load raises `LoadJobFailedException` with server details; an unknown outcome
+raises `BqException`. Reconcile unknown outcomes instead of blindly resubmitting writes.
+
 ## Use the BigQuery emulator
 
 ```groovy

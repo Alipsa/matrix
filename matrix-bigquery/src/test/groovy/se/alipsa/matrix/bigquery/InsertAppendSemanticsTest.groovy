@@ -62,6 +62,81 @@ import java.lang.reflect.Method
 class InsertAppendSemanticsTest {
 
   @Test
+  void overwritePreflightRejectsEveryBadRowBeforeAnyMutation() {
+    List<Object> badValues = ['x' * 12_000_000, new BrokenScalar()]
+    badValues.each { Object bad ->
+      [false, true].each { boolean later ->
+        InsertAllTestState state = new InsertAllTestState(tableId('events'))
+        Bq bq = new Bq(fakeBigQueryFor(state), 'matrix-project')
+        bq.insertAllMaxRows = 1
+        List<List> rows = []
+        if (later) {
+          rows.add(['ok'])
+        }
+        rows.add([bad])
+        Matrix matrix = Matrix.builder().columnNames(['value']).types([Object]).rows(rows).build()
+        withWriteApiDisabled {
+          assertThrows(BqException) { bq.insertRows(matrix, state.tableId, false) }
+        }
+        assertEquals(0, state.deleteCalls)
+        assertEquals(0, state.createCalls)
+        assertEquals(0, state.insertAllCalls)
+      }
+    }
+    InsertAllTestState state = new InsertAllTestState(tableId('events'))
+    Bq bq = new Bq(fakeBigQueryFor(state), 'matrix-project')
+    bq.insertAllMaxRows = 0
+    withWriteApiDisabled {
+      assertThrows(BqException) { bq.insertRows(sampleMatrix(), state.tableId, false) }
+    }
+    assertEquals(0, state.deleteCalls)
+    assertEquals(0, state.createCalls)
+    assertEquals(0, state.insertAllCalls)
+  }
+
+  @Test
+  void fallbackPreflightPreservesOverwriteTarget() {
+    InsertAllTestState state = new InsertAllTestState(tableId('events'))
+    Bq bq = new RecordingInsertClient(fakeBigQueryFor(state), 'matrix-project', true)
+    Matrix matrix = Matrix.builder().columnNames(['value']).types([String])
+        .rows([['ok'], ['x' * 12_000_000]]).build()
+    assertThrows(BqException) { bq.insertRows(matrix, state.tableId, false) }
+    assertEquals(0, state.deleteCalls)
+    assertEquals(0, state.createCalls)
+    assertEquals(0, state.insertAllCalls)
+  }
+
+  @Test
+  void specialFloatsUseQuotedJsonAndInsertAllStrings() {
+    List<Number> values = [Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY,
+        Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY]
+    List<String> expected = ['NaN', 'Infinity', '-Infinity', 'NaN', 'Infinity', '-Infinity']
+    values.eachWithIndex { Number value, int index ->
+      StringWriter output = new StringWriter()
+      def json = new JsonFactory().createGenerator(output)
+      Bq.writeJsonValue(json, value)
+      json.close()
+      def parser = new JsonFactory().createParser(output.toString())
+      assertEquals(com.fasterxml.jackson.core.JsonToken.VALUE_STRING, parser.nextToken())
+      assertEquals(expected[index], parser.text)
+      parser.close()
+      Matrix matrix = Matrix.builder().columnNames(['value']).types([Number]).rows([[value]]).build()
+      Map<String, Object> row = Bq.convertRowForInsertAll(matrix.row(0), matrix.columnNames())
+      assertEquals(expected[index], row.value)
+      assertTrue(Bq.estimateInsertAllRowBytes(row, 'id') > expected[index].length() + 2)
+    }
+    assertEquals(1.25d, Bq.normalizeValue(1.25d))
+    assertEquals(null, Bq.normalizeValue(null))
+  }
+
+  private static class BrokenScalar {
+    @Override
+    String toString() {
+      throw new IllegalArgumentException('Cannot normalize scalar')
+    }
+  }
+
+  @Test
   void writeChannelReceivesAppendFalseWhenEnabled() {
     InsertAllTestState state = new InsertAllTestState(tableId('events'))
     RecordingInsertClient bq = new RecordingInsertClient(fakeBigQueryFor(state), 'matrix-project')

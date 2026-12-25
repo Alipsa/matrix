@@ -17,11 +17,7 @@ if [ ! "$javaVersion" = 21 ]; then
   exit 1
 fi
 
-if (command -v gcloud >/dev/null 2>&1); then
-  ./testIntegration.sh
-else
-  echo "gcloud not found, skipping external tests"
-fi
+./testIntegration.sh
 
 ./gradlew :matrix-bigquery:clean :matrix-bigquery:build :matrix-bigquery:release || exit 1
 PROJECT=$(basename "$PWD")

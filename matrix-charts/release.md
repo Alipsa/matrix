@@ -3,7 +3,7 @@
 ## v0.7.0 (unreleased)
 - Disambiguate GeomSpec Map constructor dispatch under Groovy 6.0.1.
 
-- Built with Groovy 6.0.0. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.
+- Built with Groovy 6.0.2. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.
 - Upgrade dependencies:
   - com.github.weisj:jsvg 2.1.0 -> 2.2.0
 - Ellipse statistics use the shared ggplot2-compatible robust/classical covariance, finite-sample radius, and corrected orientation. Groups with fewer than four observations are skipped.

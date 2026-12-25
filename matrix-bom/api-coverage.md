@@ -8,7 +8,7 @@ list rather than a claim that one integration test replaces a module's unit-test
 ## Cross-cutting checks
 
 - [x] `BomResolutionIT.resolvesTheBomVersionForEveryModule` resolves one representative class per
-  module, checks its code-source version, rejects unexpected snapshots, and asserts Groovy 6.0.1.
+  module, checks its code-source version, rejects unexpected snapshots, and asserts Groovy 6.0.2.
 - [x] `CrossModuleWorkflowIT.importsTransformsModelsChartsAndExports` covers the documented
   import → core transform → statistics → chart → CSV export workflow.
 - [x] `JavaConsumerIT.javaMapApiRemainsSourceCompatible` compiles and runs the Java map-builder,

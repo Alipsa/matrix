@@ -3442,7 +3442,7 @@ class Matrix implements Iterable<Row>, Cloneable {
     if (newValue instanceof List) {
       upsertColumn(propertyName, newValue)
     } else {
-      GroovyObject.super.setProperty(propertyName, newValue)
+      getMetaClass().setProperty(this, propertyName, newValue)
     }
   }
 

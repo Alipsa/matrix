@@ -4,12 +4,17 @@
 
 This module makes it simple to query data from Google BigQuery and get the result back as a Matrix, and to export a Matrix to BigQuery.
 
-To use it, add the following to your Gradle build script:
+For the published v0.7.1 release, add the following to your Gradle build script:
+
 ```groovy
-implementation 'org.apache.groovy:groovy:6.0.1'
+implementation 'org.apache.groovy:groovy:5.1.2'
 implementation 'se.alipsa.matrix:matrix-core:3.9.0'
 implementation 'se.alipsa.matrix:matrix-bigquery:0.7.1'
 ```
+
+The upcoming v0.8.0 release requires matrix-core 4.0.0 or later and a Groovy 6 runtime.
+Declare both explicitly: matrix-core is a compile-only dependency, and Groovy 6.0.2 arrives only
+transitively at runtime (via groovy-json), so declare your Groovy 6 version to compile against it.
 
 To export and import data:
 ```groovy
@@ -66,6 +71,41 @@ Unknown scalar values are stored as STRING text; enums use their names and `List
 `groovy.json.JsonOutput` JSON text. Nested values use JsonOutput's native formatting rather than the
 module's top-level BigQuery temporal and decimal formatting.
 
+
+Before an InsertAll overwrite recreates a table, all rows are normalized and checked against
+request-size limits. Invalid local payloads preserve the target, but InsertAll replacement is
+still non-atomic after writing begins. Prefer the default write-channel path for atomic loads.
+Both paths accept Float/Double NaN and infinities using quoted FLOAT64 representations. BigQuery
+stores Instant/Timestamp values at microsecond precision, truncating extra fractional digits.
+A confirmed failed load raises `LoadJobFailedException` with server details; an unknown outcome
+raises `BqException`. Reconcile unknown outcomes instead of blindly resubmitting writes.
+
+## Executing SQL
+
+`execute(String sql, boolean useLegacySql=false)` returns an `int`; use
+`executeLarge(String sql, boolean useLegacySql=false)` for 64-bit counts. Both use standard SQL
+by default. A standalone SELECT returns its result-row count. A script sums completed leaf
+INSERT/UPDATE/DELETE/MERGE counts, including nested execution, and ignores DDL/SELECT results.
+Script counting requires access to the parent/child job metadata in the execution project.
+Neither API submits the SQL again to obtain counts.
+
+```groovy
+import se.alipsa.matrix.bigquery.Bq
+
+Bq bq = new Bq(System.getenv('GOOGLE_CLOUD_PROJECT'), true)
+long affected = bq.executeLarge('''
+  CREATE TEMP TABLE counts AS SELECT value FROM UNNEST([1, 2, 3]) AS value;
+  UPDATE counts SET value = value + 1 WHERE TRUE;
+  DELETE FROM counts WHERE value = 2;
+''')
+assert affected == 4L
+```
+
+`execute` throws `BqException` for counts outside the int range, directing callers to
+`executeLarge`. Count overflow or unavailable job metadata can be reported **after SQL has
+completed**. Do not retry mutating SQL blindly; reconcile the completed job first. Migrate to
+`executeLarge` before submitting work expected to affect more than Integer.MAX_VALUE rows.
+
 ## Working with explicit configuration
 
 ```groovy
@@ -96,6 +136,34 @@ Bq bq = new Bq(true)  // Enable async queries
 
 The async mode is superior for production use as it has no response size limitations. The sync mode (default) is maintained for compatibility with BigQuery emulators used in testing.
 See the [BqTest](src/test/groovy/test/alipsa/matrix/bigquery/BqTest.groovy) for more usage examples.
+
+## Integration and release validation
+
+Use Java 21, the Google Cloud CLI, and an approved billing-enabled integration project with
+permission to create/delete temporary datasets and tables and to submit/read query and load jobs.
+Configure ADC once, then export the project explicitly:
+
+```bash
+gcloud auth application-default login
+export GOOGLE_CLOUD_PROJECT='YOUR_APPROVED_TEST_PROJECT'
+./gradlew :matrix-bigquery:releaseExternalTest --rerun-tasks
+```
+
+The release gate requires a nonblank project and usable ADC and excludes `flaky` emulator tests.
+`./matrix-bigquery/testIntegration.sh` runs this gate, honoring an explicit environment project;
+an unset variable falls back to the active gcloud project. An explicitly blank project is an
+error. `release.sh` requires this gate to pass before publishing.
+
+To intentionally run the full real-cloud and emulator suite, start Docker and run:
+
+```bash
+./gradlew :matrix-bigquery:externalTest --rerun-tasks
+```
+
+Optional external runs report JUnit skips if real-cloud configuration is absent. Emulator tests
+use their own credentials. Real-cloud tests allocate unique owned datasets with one-hour default
+table lifetimes and verify deletion during cleanup, including test failures. They use small
+synthetic fixtures rather than scanning public data. Normal `:matrix-bigquery:test` stays offline.
 
 ## More documentation
 

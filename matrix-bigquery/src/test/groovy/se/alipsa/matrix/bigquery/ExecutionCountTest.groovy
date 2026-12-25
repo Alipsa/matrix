@@ -1,0 +1,171 @@
+package se.alipsa.matrix.bigquery
+
+import static org.junit.jupiter.api.Assertions.*
+import static org.mockito.Mockito.*
+
+import groovy.transform.CompileStatic
+
+import com.google.cloud.PageImpl
+import com.google.cloud.bigquery.*
+import org.junit.jupiter.api.Test
+
+/** Counts use SDK metadata, including paginated script children, without resubmitting SQL. */
+class ExecutionCountTest {
+
+  @Test
+  void synchronousCountsDoNotWrap() {
+    BigQuery staticService = mock(BigQuery)
+    TableResult staticResult = mock(TableResult)
+    when(staticResult.totalRows).thenReturn(1L)
+    when(staticService.query(any(QueryJobConfiguration))).thenReturn(staticResult)
+    staticOverloads(new Bq(staticService, 'test-project'))
+    [0L, Integer.MAX_VALUE as long, 2_147_483_648L, 3_000_000_000L].each { long count ->
+      BigQuery service = mock(BigQuery)
+      TableResult result = mock(TableResult)
+      when(result.totalRows).thenReturn(count)
+      when(service.query(any(QueryJobConfiguration))).thenReturn(result)
+      Bq bq = new Bq(service, 'test-project')
+      assertEquals(count, bq.executeLarge('SELECT value'))
+      if (count <= Integer.MAX_VALUE) {
+        assertEquals(count, bq.execute('SELECT value', false))
+      } else {
+        BqException failure = assertThrows(BqException) { bq.execute('UPDATE values', false) }
+        assertTrue(failure.message.contains('executeLarge'))
+        assertTrue(failure.message.contains('completed'))
+      }
+    }
+  }
+
+  @Test
+  void asyncSelectCountsAndMissingMetadataAreExplicit() {
+    BigQuery service = mock(BigQuery)
+    Job select = job('select', 'SELECT', null)
+    TableResult result = mock(TableResult)
+    when(select.getQueryResults()).thenReturn(result)
+    stubCreate(service, select)
+    Bq bq = new Bq(service, 'test-project', true)
+    [0L, Integer.MAX_VALUE as long, 2_147_483_648L, 3_000_000_000L].each { long count ->
+      when(result.totalRows).thenReturn(count)
+      assertEquals(count, bq.executeLarge('SELECT value'))
+      if (count <= Integer.MAX_VALUE) {
+        assertEquals(count, bq.execute('SELECT value'))
+      } else {
+        assertThrows(BqException) { bq.execute('SELECT value') }
+      }
+    }
+    when(service.query(any(QueryJobConfiguration))).thenReturn(result)
+    JobId id = JobId.of('test-project', 'finished-query')
+    when(result.jobId).thenReturn(id)
+    when(service.getJob(id)).thenThrow(new BigQueryException(403, 'denied'))
+    BqException failure = assertThrows(BqException) {
+      new Bq(service, 'test-project').executeLarge('SELECT value')
+    }
+    assertTrue(failure.message.contains('finished-query'))
+    assertTrue(failure.message.contains('SQL completed'))
+  }
+
+  @Test
+  void asyncDmlSumsAllEffectsAndChecksLongOverflow() {
+    BigQuery service = mock(BigQuery)
+    Job job = job('dml', 'MERGE', null)
+    DmlStats dml = DmlStats.newBuilder().setInsertedRowCount(1_000_000_000L)
+        .setUpdatedRowCount(1_000_000_000L).setDeletedRowCount(1_000_000_000L).build()
+    when(job.statistics.dmlStats).thenReturn(dml)
+    stubCreate(service, job)
+    Bq bq = new Bq(service, 'test-project', true)
+    assertEquals(3_000_000_000L, bq.executeLarge('MERGE values'))
+    assertThrows(BqException) { bq.execute('MERGE values') }
+    when(job.statistics.dmlStats).thenReturn(DmlStats.newBuilder().setInsertedRowCount(Long.MAX_VALUE)
+        .setUpdatedRowCount(1L).build())
+    assertThrows(BqException) { bq.executeLarge('MERGE values') }
+  }
+
+  @Test
+  void scriptsCountOnlyLeafDmlAcrossPagesAndNestedJobs() {
+    [false, true].each { boolean async ->
+      BigQuery service = mock(BigQuery)
+      Job parent = job('parent', 'SCRIPT', null)
+      Job nested = job('nested', 'SCRIPT', null)
+      List<Job> firstPage = [job('update', 'UPDATE', 3L), job('ddl', 'CREATE_TABLE_AS_SELECT', null)]
+      List<Job> secondPage = [nested, job('select', 'SELECT', null)]
+      List<Job> leaves = [job('delete', 'DELETE', 1L), job('zero', 'INSERT', 0L)]
+      // iterateAll deliberately crosses a real PageImpl page boundary.
+      def last = new PageImpl(null, null, secondPage)
+      def first = new PageImpl({ last } as PageImpl.NextPageFetcher, 'next', firstPage)
+      when(service.listJobs(BigQuery.JobListOption.parentJobId('parent'))).thenReturn(first)
+      when(service.listJobs(BigQuery.JobListOption.parentJobId('nested'))).thenReturn(new PageImpl(null, null, leaves))
+      ([parent] + firstPage + secondPage + leaves).each { Job j -> when(service.getJob(j.jobId)).thenReturn(j) }
+      stubCreate(service, parent)
+      TableResult result = mock(TableResult)
+      JobId parentId = parent.jobId
+      when(result.jobId).thenReturn(parentId)
+      when(service.query(any(QueryJobConfiguration))).thenReturn(result)
+      Bq bq = new Bq(service, 'test-project', async)
+      assertEquals(4L, bq.executeLarge('script'))
+      assertEquals(4, bq.execute('script'))
+      verifyCreate(service, async ? 2 : 0)
+      verify(service, times(async ? 0 : 2)).query(any(QueryJobConfiguration))
+    }
+  }
+
+  @Test
+  void unavailableOrOverflowingScriptCountsFailExplicitly() {
+    BigQuery service = mock(BigQuery)
+    Job parent = job('parent', 'SCRIPT', null)
+    stubCreate(service, parent)
+    Bq bq = new Bq(service, 'test-project', true)
+    when(service.listJobs(BigQuery.JobListOption.parentJobId('parent'))).thenReturn(new PageImpl(null, null, []))
+    assertTrue(assertThrows(BqException) { bq.executeLarge('script') }.message.contains('parent'))
+    Job missing = job('missing', 'UPDATE', null)
+    when(service.listJobs(BigQuery.JobListOption.parentJobId('parent'))).thenReturn(new PageImpl(null, null, [missing]))
+    when(service.getJob(missing.jobId)).thenReturn(missing)
+    assertThrows(BqException) { bq.executeLarge('script') }
+    Job metadataMissing = job('metadata-missing', 'SELECT', null)
+    when(metadataMissing.statistics).thenReturn(null)
+    when(service.getJob(metadataMissing.jobId)).thenReturn(metadataMissing)
+    when(service.listJobs(BigQuery.JobListOption.parentJobId('parent'))).thenReturn(new PageImpl(null, null, [metadataMissing]))
+    assertTrue(assertThrows(BqException) { bq.executeLarge('script') }.message.contains('metadata-missing'))
+    List<Job> large = [job('a', 'UPDATE', Long.MAX_VALUE), job('b', 'DELETE', 1L)]
+    large.each { Job j -> when(service.getJob(j.jobId)).thenReturn(j) }
+    when(service.listJobs(BigQuery.JobListOption.parentJobId('parent'))).thenReturn(new PageImpl(null, null, large))
+    assertThrows(BqException) { bq.executeLarge('script') }
+    when(service.listJobs(BigQuery.JobListOption.parentJobId('parent'))).thenThrow(new BigQueryException(403, 'denied'))
+    BqException failure = assertThrows(BqException) { bq.executeLarge('script') }
+    assertTrue(failure.message.contains('SQL completed'))
+    assertTrue(failure.message.contains('parent'))
+  }
+
+  @CompileStatic
+  private static void stubCreate(BigQuery service, Job job) {
+    when(service.create(any(JobInfo))).thenReturn(job)
+  }
+
+  @CompileStatic
+  private static void verifyCreate(BigQuery service, int count) {
+    verify(service, times(count)).create(any(JobInfo))
+  }
+
+  @CompileStatic
+  private static void staticOverloads(Bq bq) {
+    long first = bq.executeLarge('SELECT 1')
+    long second = bq.executeLarge('SELECT 1', false)
+    int third = bq.execute('SELECT 1')
+    int fourth = bq.execute('SELECT 1', false)
+    assert first + second + third + fourth >= 0
+  }
+
+  private static Job job(String id, String type, Long affected) {
+    Job job = mock(Job)
+    JobStatistics.QueryStatistics stats = mock(JobStatistics.QueryStatistics)
+    JobStatus status = mock(JobStatus)
+    when(job.jobId).thenReturn(JobId.newBuilder().setProject('test-project').setLocation('US').setJob(id).build())
+    when(job.statistics).thenReturn(stats)
+    when(stats.statementType).thenReturn(JobStatistics.QueryStatistics.StatementType.valueOf(type))
+    when(stats.numDmlAffectedRows).thenReturn(affected)
+    when(stats.numChildJobs).thenReturn(null)
+    when(status.state).thenReturn(JobStatus.State.DONE)
+    when(job.status).thenReturn(status)
+    when(job.waitFor()).thenReturn(job)
+    job
+  }
+}
