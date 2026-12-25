@@ -277,4 +277,61 @@ class GamMethodTest {
     }
   }
 
+  @Test
+  void automaticRemlHandlesNearLinearResponsesAcrossSeeds() {
+    ['cr', 'tp'].each { String basis ->
+      (0L..<100L).each { long seed ->
+        Random random = new Random(seed)
+        List<Double> perturbation = (0..<150).collect { random.nextGaussian() }
+        [1e-10d, 1e-9d, 1e-8d, 1e-7d, 1e-6d].each { double noise ->
+          List<Double> x = (0..<150).collect { 10d * it / 149d }
+          Matrix data = Matrix.builder().columns(x: x,
+            y: (0..<150).collect { 2d * x[it] + 1d + noise * perturbation[it] }
+          ).types(Double, Double).build()
+          def frame = ModelFrame.of("y ~ s(x, bs=\"${basis}\")", data).evaluate()
+          String context = "${basis}, seed ${seed}, noise ${noise}"
+          def result = FitRegistry.instance().get('gam').fit(frame)
+          assertTrue(result.diagnostics.converged, context)
+          assertTrue(result.fittedValues.every { Double.isFinite(it) }, context)
+          assertTrue(result.residuals.every { Double.isFinite(it) }, context)
+          assertNotNull(result.diagnostics.remlScale, context)
+          def kernel = se.alipsa.matrix.stats.regression.GamMethod.createKernel(frame)
+          double[] rho = [Math.log(result.diagnostics.normalizedSp.values().first().doubleValue())]
+          def selected = kernel.evaluateRho(rho, 'REML', false)
+          def initial = kernel.evaluateRho([0d] as double[], 'REML', false)
+          def boundary = kernel.evaluateRho([30d] as double[], 'REML', false)
+          double tolerance = 1e-7d * Math.max(1d, Math.abs(selected.score()))
+          assertTrue(selected.score() <= initial.score() + tolerance, context)
+          assertTrue(selected.score() <= boundary.score() + tolerance, context)
+        }
+      }
+    }
+  }
+
+  @Test
+  void diagnosticMapsRetainFormulaOrderAndAreUnmodifiable() {
+    Matrix data = Matrix.builder().columns(
+      x: (0..<60).collect { it * 0.1d },
+      z: (0..<60).collect { ((it * 17) % 61) * 0.1d },
+      w: (0..<60).collect { ((it * 31) % 61) * 0.1d },
+      y: (0..<60).collect {
+        Math.sin(it * 0.1d) + Math.cos(((it * 17) % 61) * 0.1d) +
+          0.3d * Math.sin(((it * 31) % 61) * 0.1d) + 0.05d * Math.sin(it * 7d)
+      }
+    ).types(Double, Double, Double, Double).build()
+    [['z', 'x', 'w'], ['w', 'z', 'x'], ['x', 'w', 'z']].each { List<String> order ->
+      List<String> labels = order.collect { "s(${it}, k=5, bs=\"cr\")".toString() }
+      def frame = ModelFrame.of("y ~ ${labels.join(' + ')}", data).evaluate()
+      [GamOptions.fixed(1), GamOptions.auto(), GamOptions.auto('GCV.Cp')].each { GamOptions options ->
+        def diagnostics = FitRegistry.instance().get('gam').fit(frame, options).diagnostics
+        [diagnostics.smoothEdf, diagnostics.smoothingParameters, diagnostics.normalizedSp].each { Map values ->
+          assertEquals(labels, values.keySet().toList())
+          assertEquals(labels.collect { values[it] }, values.values().toList())
+          assertThrows(UnsupportedOperationException) { values.put(labels.first(), 0G) }
+          assertThrows(UnsupportedOperationException) { values.clear() }
+        }
+      }
+    }
+  }
+
 }

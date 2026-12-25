@@ -671,13 +671,19 @@ when its predicted improvement is below the larger of `1e-10 * abs(score)` and t
 uncertainty from response-minus-fitted cancellation. This uncertainty uses the same relative
 roundoff scale as the perfect-fit check. For scores below residual precision or a decreasing
 flat direction, the upper log-smoothing bound (rho=30) is used if its score agrees within that
-uncertainty. Search failures distinguish an exhausted evaluation budget, an iteration limit,
-a failed line search, and an inadmissible starting criterion.
+uncertainty. For REML, a failed line search converges at the current point when the predicted
+decrease is below the larger of `1e-10 * max(1, abs(score))` and the residual-cancellation
+uncertainty propagated through its profiled log-variance score. An interior minimum is retained.
+Both criteria report this as convergence at numerical precision. Search failures distinguish an
+exhausted evaluation budget, an iteration limit, a failed line search, and an inadmissible starting
+criterion.
 `remlScale` profiles `(RSS + beta' S_lambda beta)/(n-Mp)` independently; it is not mgcv's
 jointly estimated `reml.scale`. Diagnostics include total `edf`, per-smooth `smoothEdf`, raw
 `smoothingParameters`, `normalizedSp`, `scale`, nullable `remlScale`, `score`, `gcv`/`reml`,
 `adjustedRSquared`, `devianceExplained`, structural `penaltyRank`/`penaltyNullity`, evaluation/
 iteration counts, optimizer, convergence and active bounds. Maps/lists are immutable.
+The `smoothEdf`, `smoothingParameters` and `normalizedSp` maps iterate in formula/penalty order,
+so their keys and values remain aligned and reproducible across JVM runs.
 `normalizedSp` uses the pre-constraint matrix one/infinity norm normalization of this
 implementation's unconstrained basis; tp eigenvector conventions can make its values differ
 from mgcv sp while preserving fits and scores. Above 2000 unique tp values, deterministic

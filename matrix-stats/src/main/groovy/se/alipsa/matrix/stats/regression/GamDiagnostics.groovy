@@ -3,6 +3,7 @@ package se.alipsa.matrix.stats.regression
 /**
  * Immutable Gaussian GAM diagnostics. Total EDF includes parametric terms; per-smooth EDF excludes them.
  * Scale is RSS/(n-total EDF); remlScale is independently profiled Dp/(n-Mp), and null for GCV or undefined fixed-fit REML.
+ * Diagnostic maps retain formula/penalty order and are unmodifiable.
  * Smoothing parameters multiply raw penalties. normalizedSp multiplies penalties divided by S.scale.
  */
 @SuppressWarnings(['DuplicateNumberLiteral', 'DuplicateStringLiteral'])
@@ -60,9 +61,9 @@ final class GamDiagnostics implements FitDiagnostics {
       raw[label] = BigDecimal.valueOf(lambda[i])
       normalized[label] = BigDecimal.valueOf(lambda[i] * factors[i])
     }
-    smoothEdf = Map.copyOf(edfs)
-    smoothingParameters = Map.copyOf(raw)
-    normalizedSp = Map.copyOf(normalized)
+    smoothEdf = Collections.unmodifiableMap(edfs)
+    smoothingParameters = Collections.unmodifiableMap(raw)
+    normalizedSp = Collections.unmodifiableMap(normalized)
     this.devianceExplained = Double.isFinite(devianceExplained) ? BigDecimal.valueOf(devianceExplained) : null
     // mgcv r.sq: 1 - var(residuals)*(n-1)/(var(y)*(n-edf)) with centered variances, so models
     // without an intercept (whose residuals are not mean-zero) are handled correctly.

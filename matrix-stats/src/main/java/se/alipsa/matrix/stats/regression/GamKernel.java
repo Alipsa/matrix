@@ -188,14 +188,29 @@ public final class GamKernel {
    * @return absolute uncertainty in response-squared score units
    */
   public double gcvRoundoff(Evaluation evaluation) {
+    double degrees = n - evaluation.edf();
+    return n * rssRoundoff(evaluation) / (degrees * degrees);
+  }
+
+  /**
+   * Estimate REML score uncertainty from cancellation in the profiled residual scale.
+   * @param evaluation admissible automatic REML fit
+   * @return absolute uncertainty in profiled log-variance score units
+   */
+  public double remlRoundoff(Evaluation evaluation) {
+    double degrees = n - evaluation.penaltyNullity();
+    double deviance = evaluation.remlScale() * degrees;
+    return 0.5 * degrees * Math.log1p(rssRoundoff(evaluation) / deviance);
+  }
+
+  private double rssRoundoff(Evaluation evaluation) {
     double responseNorm = 0, residualNorm = 0;
     for (int i = 0; i < n; i++) {
       responseNorm = Math.hypot(responseNorm, response[i]);
       residualNorm = Math.hypot(residualNorm, evaluation.residuals()[i]);
     }
     double error = 100.0 * n * Math.ulp(1.0) * responseNorm;
-    double degrees = n - evaluation.edf();
-    return n * (2 * residualNorm * error + error * error) / (degrees * degrees);
+    return 2 * residualNorm * error + error * error;
   }
 
   private Evaluation invalid(String reason) {

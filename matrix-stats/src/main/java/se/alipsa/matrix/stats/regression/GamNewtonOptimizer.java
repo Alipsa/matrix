@@ -75,19 +75,23 @@ public final class GamNewtonOptimizer {
         }
       }
       iterations++;
-      if (!accepted && evaluations < maxEvaluations && "GCV.Cp".equals(method)) {
-        double roundoff = Math.max(1e-10 * Math.abs(current.score()), kernel.gcvRoundoff(current));
+      if (!accepted && evaluations < maxEvaluations) {
+        boolean gcv = "GCV.Cp".equals(method);
+        double roundoff = gcv ? Math.max(1e-10 * Math.abs(current.score()), kernel.gcvRoundoff(current))
+            : Math.max(1e-10 * Math.max(1, Math.abs(current.score())), kernel.remlRoundoff(current));
         if (Math.abs(descent) * criterionScale <= roundoff) {
-          // At a negligible residual the gradient sign is also roundoff. Prefer
-          // the smooth limit there, or along flat decreasing directions, only
-          // when its score is indistinguishable at residual precision.
-          double[] boundary = rho.clone();
-          for (int j = 0; j < dimension; j++) if (roundoff >= Math.abs(current.score()) || gradient[j] < 0) boundary[j] = 30;
-          var candidate = kernel.evaluateRho(boundary, method, true);
-          evaluations++;
-          if (candidate.valid() && candidate.score() <= current.score() + roundoff + kernel.gcvRoundoff(candidate)) {
-            rho = boundary;
-            current = candidate;
+          if (gcv) {
+            // At a negligible residual the gradient sign is also roundoff. Prefer
+            // the smooth limit there, or along flat decreasing directions, only
+            // when its score is indistinguishable at residual precision.
+            double[] boundary = rho.clone();
+            for (int j = 0; j < dimension; j++) if (roundoff >= Math.abs(current.score()) || gradient[j] < 0) boundary[j] = 30;
+            var candidate = kernel.evaluateRho(boundary, method, true);
+            evaluations++;
+            if (candidate.valid() && candidate.score() <= current.score() + roundoff + kernel.gcvRoundoff(candidate)) {
+              rho = boundary;
+              current = candidate;
+            }
           }
           return new Result(rho.clone(), current.score(), evaluations, iterations, true, "converged at numerical precision");
         }
