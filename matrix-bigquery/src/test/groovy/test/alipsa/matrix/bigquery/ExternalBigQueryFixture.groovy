@@ -22,7 +22,8 @@ class ExternalBigQueryFixture implements AutoCloseable {
   private final BigQuery service
   private boolean owned
 
-  ExternalBigQueryFixture() {
+  /** Creates an owned fixture dataset in the given location (default US). */
+  ExternalBigQueryFixture(String location = 'US') {
     projectId = requireProject(System.getenv('GOOGLE_CLOUD_PROJECT'))
     GoogleCredentials credentials
     try {
@@ -33,9 +34,9 @@ class ExternalBigQueryFixture implements AutoCloseable {
       requireConfiguration(false, "Usable Application Default Credentials are required: ${e.message}")
       throw e
     }
-    service = BigQueryOptions.newBuilder().setProjectId(projectId).setCredentials(credentials).build().service
+    service = BigQueryOptions.newBuilder().setProjectId(projectId).setCredentials(credentials).setLocation(location).build().service
     bq = new Bq(credentials, projectId, true)
-    service.create(DatasetInfo.newBuilder(datasetName).setLocation('US')
+    service.create(DatasetInfo.newBuilder(datasetName).setLocation(location)
         .setDefaultTableLifetime(3_600_000L).build())
     owned = true
   }

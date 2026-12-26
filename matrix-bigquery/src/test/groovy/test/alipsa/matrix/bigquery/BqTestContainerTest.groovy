@@ -69,6 +69,9 @@ class BqTestContainerTest {
      Matrix m = bq.query("select * from `${projectId}.${dsName}.${airq.matrixName}`")
           .withMatrixName(airq.matrixName)
       MatrixAssertions.assertContentMatches(airq, m, airq.diff(m))
+      // Cover explicit job submission/status in addition to the default read fast path.
+      assertEquals(airq.rowCount() as long,
+          bq.executeLarge("select * from `${projectId}.${dsName}.${airq.matrixName}`"))
       for (String columnName in airq.columnNames()) {
         Class expected = airq.type(columnName)
         Class actual = m.type(columnName)

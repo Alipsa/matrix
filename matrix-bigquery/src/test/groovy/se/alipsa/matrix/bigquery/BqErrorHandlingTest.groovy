@@ -237,25 +237,13 @@ class BqErrorHandlingTest {
   }
 
   @Test
-  void synchronousQueryAndExecuteRestoreTheInterruptFlag() {
+  void synchronousQueryRestoresTheInterruptFlagWithoutWriteWarnings() {
     Bq bq = new Bq(fakeBigQueryThatInterrupts(), 'matrix-project')
-
     try {
-      BqException executeFailure = assertThrows(BqException) {
-        bq.execute('delete from analytics.events')
-      }
-      assertTrue(executeFailure.cause instanceof InterruptedException)
-      assertTrue(executeFailure.message.contains('SQL may still complete'))
-      assertTrue(executeFailure.message.contains('do not retry statements with side effects blindly'))
-      assertTrue(Thread.currentThread().isInterrupted())
-      Thread.interrupted()
-
-      BqException queryFailure = assertThrows(BqException) {
-        bq.query('select * from analytics.events')
-      }
-      assertTrue(queryFailure.cause instanceof InterruptedException)
-      assertTrue(queryFailure.message.contains('SQL may still complete'))
-      assertTrue(queryFailure.message.contains('do not retry statements with side effects blindly'))
+      BqException failure = assertThrows(BqException) { bq.query('select * from analytics.events') }
+      assertTrue(failure.cause instanceof InterruptedException)
+      assertTrue(failure.message.contains('Query request interrupted'))
+      assertFalse(failure.message.contains('do not retry'))
       assertTrue(Thread.currentThread().isInterrupted())
     } finally {
       Thread.interrupted()

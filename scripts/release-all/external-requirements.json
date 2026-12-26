@@ -197,6 +197,12 @@
             "bigquery"
         ]
     },
+    "test.alipsa.matrix.bigquery.BqPolishIntegrationTest#deniedSubmissionIsDefiniteInBothApisAndModes": {
+        "module": ":matrix-bigquery",
+        "requirements": [
+            "bigquery"
+        ]
+    },
     "test.alipsa.matrix.bigquery.BqPolishIntegrationTest#handledProcedureErrorsRetainEarlierSuccessfulDml": {
         "module": ":matrix-bigquery",
         "requirements": [
@@ -216,6 +222,12 @@
         ]
     },
     "test.alipsa.matrix.bigquery.BqPolishIntegrationTest#invalidJsonLoadReportsConfirmedFailure": {
+        "module": ":matrix-bigquery",
+        "requirements": [
+            "bigquery"
+        ]
+    },
+    "test.alipsa.matrix.bigquery.BqPolishIntegrationTest#regionalFailuresUseTheServerReturnedLocation": {
         "module": ":matrix-bigquery",
         "requirements": [
             "bigquery"

@@ -46,13 +46,49 @@ class BqPolishIntegrationTest {
     [false, true].each { boolean async ->
       Bq bq = new Bq(GoogleCredentials.getApplicationDefault(), fixture.projectId, async)
       queries.each { String sql ->
-        [ { bq.executeLarge(sql) }, { bq.query(sql) } ].each { Closure action ->
+        [ { bq.executeLarge(sql) }, { bq.query(sql) } ].eachWithIndex { Closure action, int index ->
           BqException failure = assertThrows(BqException, action)
-          assertTrue(failure.message.startsWith('Query execution failed'), failure.message)
+          String expected = index == 1 && !async ? 'Query request failed' : 'Query execution failed'
+          assertTrue(failure.message.startsWith(expected), failure.message)
           assertFalse(failure.message.contains('SQL may still complete'), failure.message)
           assertFalse(failure.message.contains('do not retry'), failure.message)
           assertNotNull(failure.cause)
         }
+      }
+    }
+  }
+
+  @Test
+  void regionalFailuresUseTheServerReturnedLocation() {
+    new ExternalBigQueryFixture('europe-north1').withCloseable { ExternalBigQueryFixture regional ->
+      String table = "`${regional.projectId}.${regional.datasetName}.regional_values`"
+      regional.bq.execute("CREATE TABLE ${table} AS SELECT 1 AS value")
+      [false, true].each { boolean async ->
+        // Leave the client location unset; BigQuery infers it from the table.
+        Bq bq = new Bq(GoogleCredentials.getApplicationDefault(), regional.projectId, async)
+        BqException failure = assertThrows(BqException) {
+          bq.executeLarge("SELECT ERROR('regional-boom') FROM ${table}")
+        }
+        assertTrue(failure.message.startsWith('Query execution failed'), failure.message)
+        assertTrue(failure.message.contains('europe-north1'), failure.message)
+        assertFalse(failure.message.contains('outcome is unknown'), failure.message)
+        assertEquals(1L, bq.executeLarge("SELECT value FROM ${table}"))
+        assertEquals(1L, bq.query("SELECT value FROM ${table}")[0, 0])
+      }
+    }
+  }
+
+  @Test
+  void deniedSubmissionIsDefiniteInBothApisAndModes() {
+    [false, true].each { boolean async ->
+      Bq bq = new Bq(GoogleCredentials.getApplicationDefault(), 'bigquery-public-data', async)
+      [ { bq.executeLarge('SELECT 1') }, { bq.query('SELECT 1') } ].eachWithIndex { Closure action, int index ->
+        BqException failure = assertThrows(BqException, action)
+        String expected = index == 1 && !async ? 'Query request failed' : 'Query submission failed'
+        assertTrue(failure.message.startsWith(expected), failure.message)
+        assertFalse(failure.message.contains('SQL may still complete'), failure.message)
+        assertFalse(failure.message.contains('do not retry'), failure.message)
+        assertEquals(403, (failure.cause as com.google.cloud.bigquery.BigQueryException).code)
       }
     }
   }

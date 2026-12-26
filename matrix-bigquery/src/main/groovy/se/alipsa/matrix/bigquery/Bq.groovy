@@ -50,7 +50,7 @@ import java.time.temporal.ChronoUnit
  * <h2>Query Execution Modes</h2>
  * <p>The class supports two query execution modes controlled by the {@code useAsyncQueries} parameter:</p>
  * <ul>
- *   <li><b>Synchronous (default)</b>: Uses the SDK query call with an explicit job ID.</li>
+ *   <li><b>Synchronous (default)</b>: Uses the SDK query call for reads, preserving its eligible fast path.</li>
  *   <li><b>Asynchronous</b>: Separately submits a job, waits, and retrieves its results.
  *       Enable with {@code new Bq(true)} or {@code new Bq(projectId, true)}.</li>
  * </ul>
@@ -198,7 +198,7 @@ class Bq {
    *
    * @param options pre-configured BigQueryOptions
    * @param useAsyncQueries if true, submits and waits for jobs separately;
-   *        if false (default), uses the SDK query call with an explicit job ID. Both wait for completion.
+   *        if false (default), uses the SDK query call for reads. Both wait for completion.
    */
   Bq(BigQueryOptions options, boolean useAsyncQueries = false) {
     bigQuery = options.getService()
@@ -224,7 +224,7 @@ class Bq {
    * @param credentials Google Cloud credentials for authentication
    * @param projectId the Google Cloud project ID
    * @param useAsyncQueries if true, submits and waits for jobs separately;
-   *        if false (default), uses the SDK query call with an explicit job ID. Both wait for completion.
+   *        if false (default), uses the SDK query call for reads. Both wait for completion.
    */
   Bq(GoogleCredentials credentials, String projectId, boolean useAsyncQueries = false) {
     this.projectId = projectId
@@ -246,7 +246,7 @@ class Bq {
    *
    * @param projectId the Google Cloud project ID (must not be null)
    * @param useAsyncQueries if true, submits and waits for jobs separately;
-   *        if false (default), uses the SDK query call with an explicit job ID. Both wait for completion.
+   *        if false (default), uses the SDK query call for reads. Both wait for completion.
    * @throws IllegalArgumentException if projectId is null
    */
   Bq(String projectId, boolean useAsyncQueries = false) {
@@ -270,7 +270,7 @@ class Bq {
    * with gcloud configured).</p>
    *
    * @param useAsyncQueries if true, submits and waits for jobs separately;
-   *        if false (default), uses the SDK query call with an explicit job ID. Both wait for completion.
+   *        if false (default), uses the SDK query call for reads. Both wait for completion.
    * @throws IllegalStateException if GOOGLE_CLOUD_PROJECT environment variable is not set
    */
   Bq(boolean useAsyncQueries = false) {
@@ -326,8 +326,8 @@ class Bq {
    * Execute an insert, update or delete query. Technically it is possible to
    * also execute a SELECT query, returning its result-row count. Scripts return the sum of
    * leaf INSERT, UPDATE, DELETE and MERGE counts, ignoring failed statements, DDL and SELECT results.
-   * Every synchronous call with a result job ID makes an additional jobs.get request, including
-   * standalone SELECT/DML. A failed metadata lookup throws even if the SQL already completed.
+   * Both modes submit an explicit job and use its returned ID, including location, for recovery.
+   * A failed metadata lookup throws even if the SQL already completed.
    *
    * @param qry SQL to execute
    * @param useLegacySql whether to use legacy SQL (default false)
@@ -346,10 +346,9 @@ class Bq {
 
   /**
    * Executes SQL and returns a 64-bit count. Scripts sum leaf DML effects; standalone SELECT
-   * returns its result-row count. Ordinary queries retain the constructor's sync/async mode.
-   * Every synchronous call with a result job ID reads job metadata through an additional
-   * jobs.get request, including standalone SELECT/DML. A lookup failure throws even when the
-   * query result already contains a row count. Scripts also read their child-job metadata.
+   * returns its result-row count. Execution uses explicit jobs in either mode.
+   * Both modes submit an explicit job and use its returned ID, including location, for recovery.
+   * Scripts also read their child-job metadata. Use query for the default SDK read fast path.
    *
    * @param qry SQL to execute
    * @param useLegacySql whether to use legacy SQL (default false)
@@ -358,34 +357,14 @@ class Bq {
    */
   long executeLarge(String qry, boolean useLegacySql = false) throws BqException {
     QueryJobConfiguration config = QueryJobConfiguration.newBuilder(qry).setUseLegacySql(useLegacySql).build()
-    QueryExecution execution = executeQuery(config)
-    Job job = execution.job
-    TableResult result = execution.result
+    Job job = runQuery(config)
     try {
-      if (job != null) {
-        return countQueryJob(job)
-      }
-      // Query results describe the final statement, not the script parent. Inspect its job
-      // metadata when available, without issuing the SQL a second time.
-      if (result.jobId != null) {
-        job = bigQuery.getJob(result.jobId)
-        if (job == null) {
-          throw countUnavailable(result.jobId)
-        }
-        if (isScript(job)) {
-          return countScript(job, [] as Set<String>)
-        }
-        JobStatistics.QueryStatistics stats = queryStatistics(job)
-        if (isDml(stats)) {
-          return countDml(job, stats)
-        }
-      }
-      result.totalRows
+      countQueryJob(job)
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt()
-      throw countUnavailable(job?.jobId ?: result?.jobId, e)
+      throw countUnavailable(job.jobId, e)
     } catch (BigQueryException e) {
-      throw countUnavailable(job?.jobId ?: result?.jobId, e)
+      throw countUnavailable(job.jobId, e)
     }
   }
 
@@ -516,31 +495,8 @@ class Bq {
   }
 
   private JobId newQueryJobId() {
-    JobId.newBuilder().setProject(projectId).setJob(UUID.randomUUID().toString()).build()
-  }
-
-  private QueryExecution executeQuery(QueryJobConfiguration config) throws BqException {
-    if (useAsyncQueries) {
-      Job job = runQuery(config)
-      return new QueryExecution(job: job, jobId: job.jobId)
-    }
-    JobId jobId = newQueryJobId()
-    try {
-      new QueryExecution(result: bigQuery.query(config, jobId), jobId: jobId)
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt()
-      throw queryOutcomeUnknown(jobId, e)
-    } catch (BigQueryException e) {
-      Job job = recoverQueryJob(jobId, e)
-      new QueryExecution(job: job, jobId: job.jobId)
-    }
-  }
-
-  /** A synchronous result or a confirmed completed job, without resubmitting SQL. */
-  private static class QueryExecution {
-    TableResult result
-    Job job
-    JobId jobId
+    JobId.newBuilder().setProject(projectId).setJob(UUID.randomUUID().toString())
+        .setLocation(bigQuery.options?.location).build()
   }
 
   private static BqException countUnavailable(JobId jobId, Throwable cause = null) {
@@ -586,12 +542,14 @@ class Bq {
    *
    * <p>Query execution mode is controlled by the useAsyncQueries flag:</p>
    * <ul>
-   * <li>Synchronous (default, useAsyncQueries=false): SDK query call with an explicit job ID</li>
+   * <li>Synchronous (default, useAsyncQueries=false): SDK query call for reads, preserving its eligible fast path</li>
    * <li>Asynchronous (useAsyncQueries=true): Separate job submission, wait and result retrieval</li>
    * </ul>
    *
-   * @param qry the query to execute
-   * @param useLegacySql Sets whether to use BigQuery's legacy SQL dialect for this query.
+   * Use execute/executeLarge for statements with side effects and explicit job-outcome recovery.
+   *
+   * @param qry the read query to execute
+   * @param useLegacySql Sets whether to use BigQuery's legacy SQL dialect for this query (default false).
    * @return Matrix containing the query results
    * @throws BqException if the query fails
    */
@@ -603,15 +561,31 @@ class Bq {
   }
 
   private Matrix query(QueryJobConfiguration queryConfig) throws BqException {
-    QueryExecution execution = executeQuery(queryConfig)
+    Job job
+    TableResult result
+    if (useAsyncQueries) {
+      job = runQuery(queryConfig)
+    } else {
+      // Leave the job ID to the SDK so eligible read queries retain its fast path.
+      try {
+        result = bigQuery.query(queryConfig)
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt()
+        throw new BqException("Query request interrupted: ${e.message}", e)
+      } catch (BigQueryException e) {
+        throw new BqException("Query request failed: ${e.message}", e)
+      }
+    }
     try {
-      TableResult result = execution.result ?: execution.job.getQueryResults()
+      if (job != null) {
+        result = job.getQueryResults()
+      }
       convertToMatrix(result)
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt()
-      throw new BqException("Query completed but result retrieval failed for job ${execution.jobId}: ${e.message}", e)
-    } catch (BigQueryException e) {
-      throw new BqException("Query completed but result retrieval failed for job ${execution.jobId}: ${e.message}", e)
+    } catch (InterruptedException | BigQueryException e) {
+      if (e instanceof InterruptedException) {
+        Thread.currentThread().interrupt()
+      }
+      throw new BqException("Query completed but result retrieval failed for job ${job?.jobId ?: result?.jobId}: ${e.message}", e)
     }
   }
 

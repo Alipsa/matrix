@@ -82,12 +82,13 @@ GoogleCredentials credentials = GoogleCredentials.fromStream(new FileInputStream
 Bq credentialBased = new Bq(credentials, 'my-project-id', true)
 ```
 
-Sync mode (`useAsyncQueries=false`, the default) uses the SDK query call with an explicit job ID.
-Async mode (`useAsyncQueries=true`) submits a job, waits, and retrieves its results separately.
-Both modes wait for completion before returning. Explicit IDs let the library reconcile SDK
-errors against job status, and select the SDK's job-based submission path for sync queries.
+Sync mode (`useAsyncQueries=false`, the default) uses the SDK read query call without an explicit
+job ID, preserving its eligible fast path. Async reads (`useAsyncQueries=true`) submit jobs, wait,
+and retrieve results separately. Both modes wait before returning. `execute`/`executeLarge` always
+submit explicit jobs and recover using the server-returned ID, including regional location.
+Use those methods for statements with side effects; use `query()` for reads.
 
-A confirmed DONE job with an error reports a definite execution failure. A successful DONE job
+For explicit jobs, confirmed DONE status with an error reports a definite execution failure. A successful DONE job
 resumes counting or result retrieval without submitting SQL again. Unknown status and interrupted
 waits report uncertainty and the job ID; reconcile these outcomes before retrying statements
 with side effects. Read-only queries can be retried.
@@ -247,11 +248,11 @@ bq.execute("update `my-project-id.analytics.temp_people` set name = 'Bob' where 
 `executeLarge(String sql, boolean useLegacySql=false)` for 64-bit counts. Both use standard SQL
 by default. A standalone SELECT returns its result-row count. A script sums completed leaf
 INSERT/UPDATE/DELETE/MERGE counts, including nested execution, and ignores DDL/SELECT results.
-Every synchronous `execute`/`executeLarge` call whose result contains a job ID makes an extra
-`jobs.get` request to inspect that job, including standalone SELECT and DML. This adds an API
-round trip and requires access to the job metadata. A failed lookup raises `BqException` even
-when `result.totalRows` already contains a count; falling back could silently miscount a script.
-Scripts additionally read child-job metadata. Neither API submits the SQL again to obtain counts.
+Both APIs submit explicit jobs in either mode and recover using the server-returned ID,
+including its location. Configured client location is retained for lost submission responses.
+Unavailable metadata raises `BqException`; falling back could silently miscount a script.
+Scripts additionally read child-job metadata. Neither API resubmits SQL to obtain counts.
+Default `query()` reads preserve the SDK's eligible fast path without added metadata lookups.
 For a successful script that handles an error with `EXCEPTION`, failed leaf statements contribute
 zero; successful DML before the error and in the handler still contributes to the total.
 

@@ -3,9 +3,9 @@
 ## v0.8.0 (unreleased)
 - Count successful DML in scripts that handle statement errors with `EXCEPTION`; failed leaf
   statements contribute zero, while earlier successful DML in nested execution is retained.
-- Synchronous `execute`/`executeLarge` makes an additional `jobs.get` request whenever the
-  result has a job ID, including standalone SELECT/DML. Metadata lookup failures are reported
-  even when SQL succeeded and its result already contains a count; scripts also read child jobs.
+- Both modes use explicit jobs for `execute`/`executeLarge`, counting from completed metadata
+  and recovering with the server-returned ID and location. Configured client location is retained
+  for submission-failure lookups. Failed metadata lookups remain explicit; scripts read child jobs.
 - Locally validate InsertAll row conversion, size and batching options before recreating an
   overwrite target. Local size/conversion errors preserve existing data. Server-side schema or
   REQUIRED-field errors can still leave an overwrite empty or partially filled; use write-channel
@@ -17,12 +17,15 @@
 - Return zero for scripts explicitly reporting zero children and use the same affected-row
   statistics for standalone DML in sync and async modes; count lookup failures identify the
   completed job.
-- Assign explicit query job IDs in both modes and reconcile SDK errors with `jobs.get`. Confirmed
+- Reconcile explicit-job SDK errors with `jobs.get`. Confirmed
   DONE errors report definite execution failure; successful DONE jobs resume counting/result
   retrieval without resubmission. Missing, pending or inaccessible status and interrupts report
   uncertainty. Result-fetch errors after confirmed completion report completed execution.
-  Synchronous queries use the SDK's job-based submission path, which can add latency. Unknown
-  outcomes require reconciliation before retrying statements with side effects.
+  Rejected submissions report definite failure in both modes. Unknown outcomes require
+  reconciliation before retrying statements with side effects.
+- Restore default `query()` reads to the SDK call without an explicit job ID or added metadata
+  lookups, preserving its eligible fast path. Use execute/executeLarge for side effects and
+  explicit outcome recovery. Add Docker-backed emulator verification in CI.
 - Serialize Float/Double NaN and infinities as quoted BigQuery FLOAT64 values on both write paths.
 - Report confirmed failed loads as `LoadJobFailedException`, retaining SDK causes and server
   error details; uncertain outcomes remain `BqException` and are never resubmitted automatically.

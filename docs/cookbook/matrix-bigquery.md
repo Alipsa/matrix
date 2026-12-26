@@ -11,7 +11,8 @@ Bq bq = new Bq('my-project-id')
 ```
 
 Use `new Bq('my-project-id', true)` for separate job submission, waiting and result retrieval.
-The default (`false`) uses the SDK query call with an explicit job ID. Both modes wait for completion.
+The default (`false`) preserves the SDK read fast path. Both modes wait for completion.
+Use execute/executeLarge for statements with side effects and explicit job-outcome recovery.
 
 ## Connect with explicit credentials and options
 
@@ -157,11 +158,11 @@ bq.execute("insert into `my-project-id.analytics.temp_people` (id, name) values 
 `executeLarge(String sql, boolean useLegacySql=false)` for 64-bit counts. Both use standard SQL
 by default. A standalone SELECT returns its result-row count. A script sums completed leaf
 INSERT/UPDATE/DELETE/MERGE counts, including nested execution, and ignores DDL/SELECT results.
-Every synchronous `execute`/`executeLarge` call whose result contains a job ID makes an extra
-`jobs.get` request to inspect that job, including standalone SELECT and DML. This adds an API
-round trip and requires access to the job metadata. A failed lookup raises `BqException` even
-when `result.totalRows` already contains a count; falling back could silently miscount a script.
-Scripts additionally read child-job metadata. Neither API submits the SQL again to obtain counts.
+Both APIs submit explicit jobs in either mode and recover using the server-returned ID,
+including its location. Configured client location is retained for lost submission responses.
+Unavailable metadata raises `BqException`; falling back could silently miscount a script.
+Scripts additionally read child-job metadata. Neither API resubmits SQL to obtain counts.
+Default `query()` reads preserve the SDK's eligible fast path without added metadata lookups.
 For a successful script that handles an error with `EXCEPTION`, failed leaf statements contribute
 zero; successful DML before the error and in the handler still contributes to the total.
 

@@ -87,10 +87,9 @@ raises `BqException`. Reconcile unknown outcomes instead of blindly resubmitting
 `executeLarge(String sql, boolean useLegacySql=false)` for 64-bit counts. Both use standard SQL
 by default. A standalone SELECT returns its result-row count. A script sums completed leaf
 INSERT/UPDATE/DELETE/MERGE counts, including nested execution, and ignores DDL/SELECT results.
-Every synchronous `execute`/`executeLarge` call whose result contains a job ID makes an extra
-`jobs.get` request to inspect that job, including standalone SELECT and DML. This adds an API
-round trip and requires access to the job metadata. A failed lookup raises `BqException` even
-when `result.totalRows` already contains a count; falling back could silently miscount a script.
+Both modes submit explicit jobs for `execute`/`executeLarge`, wait for completion and count from
+job statistics. Recovery uses the server-returned job ID, including its location. Failed metadata
+lookups raise `BqException`; falling back could silently miscount a script.
 Scripts additionally list child jobs, reusing listed statistics when complete and fetching each
 child's details only when needed. Listing the caller's own jobs requires no additional IAM
 permission; `bigquery.jobs.list` grants visibility into other users' jobs (see the
@@ -99,15 +98,36 @@ Unavailable or incomplete metadata still raises `BqException`; a parent count ca
 statements' effects and is not a safe fallback. Neither API submits the SQL again to obtain counts.
 Standalone DML uses the same affected-row statistics in synchronous and asynchronous mode.
 A script explicitly reporting zero child jobs returns zero.
-Both modes assign a unique job ID. Synchronous queries use the SDK's job-based submission path
-so failures can be reconciled by ID; this can add latency. After an SDK submission/wait error,
-the library looks up the job once: a DONE job with a server error reports `Query execution failed`,
-while a successful DONE job resumes counting or result retrieval without submitting SQL again.
-Missing, pending or inaccessible job status reports an unknown outcome and includes the job ID.
-Interrupted waits also report uncertainty, preserving the interrupt flag and original cause.
-A result-fetch error after confirmed completion reports that the query completed. Read-only
-queries can be retried; reconcile unknown outcomes before retrying statements with side effects.
-A confirmed failed script can still retain changes from earlier statements.
+Explicit-job submission rejections report `Query submission failed`; a confirmed DONE job with
+a server error reports `Query execution failed`. A successful DONE job resumes counting without
+submitting SQL again. Missing, pending or inaccessible status reports an unknown outcome and
+includes the job ID. Interrupted waits preserve the interrupt flag and original cause.
+Reconcile unknown outcomes before retrying statements with side effects. A confirmed failed
+script can still retain changes from earlier statements.
+
+`query()` is intended for reads. In default mode it calls `bigQuery.query(config)` without an
+explicit ID, preserving the SDK's eligible fast path and avoiding extra metadata lookups.
+Request failures do not carry write-retry warnings. Use `execute`/`executeLarge` for statements
+with side effects and explicit outcome recovery. Async reads submit jobs explicitly and use the
+same status recovery as execution; result-fetch failures after completion report completed SQL.
+
+For regional jobs, the returned ID supplies the location after submission. To reconcile a lost
+submission response too, configure the location before submitting:
+
+```groovy
+import com.google.cloud.bigquery.BigQueryOptions
+import se.alipsa.matrix.bigquery.Bq
+
+BigQueryOptions options = BigQueryOptions.newBuilder()
+    .setProjectId('my-project-id')
+    .setLocation('europe-north1')
+    .build() // Uses Application Default Credentials
+Bq regional = new Bq(options) // useAsyncQueries defaults to false
+long affected = regional.executeLarge('UPDATE `my-project-id.analytics.events` SET active = TRUE WHERE NOT active')
+```
+
+Without a configured location, a lost submission response can leave the regional outcome unknown.
+
 For a successful script that handles an error with `EXCEPTION`, failed leaf statements contribute
 zero; successful DML before the error and in the handler still contributes to the total.
 
@@ -145,7 +165,7 @@ Matrix BigQuery supports two query execution modes:
 **Synchronous (default):**
 ```groovy
 Bq bq = new Bq()  // or new Bq(false)
-// SDK query call with an explicit job ID
+// SDK read query call, preserving its eligible fast path
 ```
 
 **Asynchronous:**
@@ -154,8 +174,10 @@ Bq bq = new Bq(true)  // Enable async queries
 // Separate job submission, wait and result retrieval
 ```
 
-Both modes wait for completion before returning and use explicit job IDs and paginated results.
-The synchronous mode selects the SDK's job-based submission path so failed calls can be reconciled.
+Both modes wait for completion before returning. The mode controls `query()` reads;
+`execute`/`executeLarge` always submit explicit jobs for reliable counts and outcome recovery.
+Emulator compatibility is checked by the dedicated BigQuery emulator CI workflow; local execution
+requires Docker and `./gradlew :matrix-bigquery:externalTest --tests 'test.alipsa.matrix.bigquery.BqTestContainerTest'`.
 See the [BqTest](src/test/groovy/test/alipsa/matrix/bigquery/BqTest.groovy) for more usage examples.
 
 ## Integration and release validation
