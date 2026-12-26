@@ -7,17 +7,20 @@ if ! command -v gcloud >/dev/null; then
   exit 1
 fi
 
-if ! gcloud auth application-default print-access-token >/dev/null 2>&1; then
-  echo 'Application Default Credentials are unavailable; starting the gcloud login flow.'
-  gcloud auth application-default login
+if [[ "${GOOGLE_CLOUD_PROJECT+x}" == x ]]; then
+  project_id="$GOOGLE_CLOUD_PROJECT"
+else
+  project_id="$(gcloud config get-value project 2>/dev/null || true)"
 fi
-
-project_id="$(gcloud config get-value project 2>/dev/null || true)"
-if [[ -z "${project_id}" || "${project_id}" == '(unset)' ]]; then
-  echo 'No active Google Cloud project is configured. Run: gcloud config set project PROJECT_ID' >&2
+if [[ -z "${project_id//[[:space:]]/}" || "$project_id" == '(unset)' ]]; then
+  echo 'Set a nonblank GOOGLE_CLOUD_PROJECT or configure an active gcloud project.' >&2
   exit 1
 fi
 
-echo "Google application default credentials are valid and project is set to $project_id"
-echo 'Running all matrix-bigquery integration tests...'
-GOOGLE_CLOUD_PROJECT="${project_id}" ./gradlew :matrix-bigquery:externalTest --rerun-tasks
+if ! gcloud auth application-default print-access-token >/dev/null 2>&1; then
+  echo 'Usable Application Default Credentials are required. Run: gcloud auth application-default login' >&2
+  exit 1
+fi
+
+echo 'Running non-flaky matrix-bigquery release integration tests...'
+GOOGLE_CLOUD_PROJECT="$project_id" ./gradlew :matrix-bigquery:releaseExternalTest --rerun-tasks

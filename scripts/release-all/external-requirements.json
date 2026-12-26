@@ -197,6 +197,72 @@
             "bigquery"
         ]
     },
+    "test.alipsa.matrix.bigquery.BqPolishIntegrationTest#deniedSubmissionIsDefiniteInBothApisAndModes": {
+        "module": ":matrix-bigquery",
+        "requirements": [
+            "bigquery"
+        ]
+    },
+    "test.alipsa.matrix.bigquery.BqPolishIntegrationTest#handledProcedureErrorsRetainEarlierSuccessfulDml": {
+        "module": ":matrix-bigquery",
+        "requirements": [
+            "bigquery"
+        ]
+    },
+    "test.alipsa.matrix.bigquery.BqPolishIntegrationTest#handledStatementErrorsContributeZeroInBothModes": {
+        "module": ":matrix-bigquery",
+        "requirements": [
+            "bigquery"
+        ]
+    },
+    "test.alipsa.matrix.bigquery.BqPolishIntegrationTest#invalidInsertAllOverwritePreservesSentinel": {
+        "module": ":matrix-bigquery",
+        "requirements": [
+            "bigquery"
+        ]
+    },
+    "test.alipsa.matrix.bigquery.BqPolishIntegrationTest#invalidJsonLoadReportsConfirmedFailure": {
+        "module": ":matrix-bigquery",
+        "requirements": [
+            "bigquery"
+        ]
+    },
+    "test.alipsa.matrix.bigquery.BqPolishIntegrationTest#regionalFailuresUseTheServerReturnedLocation": {
+        "module": ":matrix-bigquery",
+        "requirements": [
+            "bigquery"
+        ]
+    },
+    "test.alipsa.matrix.bigquery.BqPolishIntegrationTest#scriptsAggregateDmlInBothModes": {
+        "module": ":matrix-bigquery",
+        "requirements": [
+            "bigquery"
+        ]
+    },
+    "test.alipsa.matrix.bigquery.BqPolishIntegrationTest#specialFloatsRoundTripThroughBothMechanisms": {
+        "module": ":matrix-bigquery",
+        "requirements": [
+            "bigquery"
+        ]
+    },
+    "test.alipsa.matrix.bigquery.BqPolishIntegrationTest#storedProcedureEffectsAreCountedOnce": {
+        "module": ":matrix-bigquery",
+        "requirements": [
+            "bigquery"
+        ]
+    },
+    "test.alipsa.matrix.bigquery.BqPolishIntegrationTest#syntaxAndMissingDatasetFailuresAreDefiniteInBothApisAndModes": {
+        "module": ":matrix-bigquery",
+        "requirements": [
+            "bigquery"
+        ]
+    },
+    "test.alipsa.matrix.bigquery.BqPolishIntegrationTest#timestampsRetainBigQueryMicrosecondTruncation": {
+        "module": ":matrix-bigquery",
+        "requirements": [
+            "bigquery"
+        ]
+    },
     "test.alipsa.matrix.bigquery.BqTest#testCreateAndRetrieve": {
         "module": ":matrix-bigquery",
         "requirements": [

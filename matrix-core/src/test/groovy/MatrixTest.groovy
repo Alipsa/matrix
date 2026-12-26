@@ -24,6 +24,18 @@ import java.time.temporal.TemporalAccessor
 class MatrixTest {
 
   @Test
+  void propertyAssignmentPreservesColumnsAndRegularProperties() {
+    Matrix matrix = Matrix.builder().data(a: [1, 2]).build()
+    matrix.a = [3, 4]
+    matrix.b = [5, 6]
+    matrix.matrixName = 'renamed'
+    assertEquals([3, 4], matrix.a)
+    assertEquals([5, 6], matrix.b)
+    assertEquals('renamed', matrix.matrixName)
+    assertThrows(MissingPropertyException) { matrix.unknownScalar = 42 }
+  }
+
+  @Test
   void testMatrixConstructors() {
     def empData = Matrix.builder()
         .matrixName('empData')

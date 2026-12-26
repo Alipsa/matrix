@@ -3,7 +3,7 @@
 ## v0.7.0 (unreleased)
 - Make geom factory closure typing explicit for Groovy 6.0.1 constructor inference.
 
-- Built with Groovy 6.0.0. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.
+- Built with Groovy 6.0.2. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.
 - `stat_ellipse` inherits the shared ggplot2-compatible ellipse geometry, robust default `t` covariance, and minimum of four observations.
 
 ## 0.6.0, 2026-09-22

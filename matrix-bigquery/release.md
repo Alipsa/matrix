@@ -1,13 +1,55 @@
 # Matrix-bigquery Release History
 
 ## v0.8.0 (unreleased)
+- Count successful DML in scripts that handle statement errors with `EXCEPTION`; failed leaf
+  statements contribute zero, while earlier successful DML in nested execution is retained.
+- Both modes use explicit jobs for `execute`/`executeLarge`, counting from completed metadata
+  and recovering with the server-returned ID and location. Configured client location is retained
+  for submission-failure lookups. Failed metadata lookups remain explicit; scripts read child jobs.
+- Locally validate InsertAll row conversion, size and batching options before recreating an
+  overwrite target. Local size/conversion errors preserve existing data. Server-side schema or
+  REQUIRED-field errors can still leave an overwrite empty or partially filled; use write-channel
+  loads for atomic replacement.
+- Reuse complete listed child-job statistics and fetch details only when needed. Listing the
+  caller's own jobs requires no additional `bigquery.jobs.list` permission; see the
+  [API IAM documentation](https://docs.cloud.google.com/bigquery/docs/reference/rest/v2/jobs/list).
+  Unavailable counts still fail explicitly. Non-query child statistics report `BqException`.
+- Return zero for scripts explicitly reporting zero children and use the same affected-row
+  statistics for standalone DML in sync and async modes; count lookup failures identify the
+  completed job.
+- Reconcile explicit-job SDK errors with `jobs.get`. Confirmed
+  DONE errors report definite execution failure; successful DONE jobs resume counting/result
+  retrieval without resubmission. Missing, pending or inaccessible status and interrupts report
+  uncertainty. Result-fetch errors after confirmed completion report completed execution.
+  Rejected submissions report definite failure in both modes. Unknown outcomes require
+  reconciliation before retrying statements with side effects.
+- Restore default `query()` reads to the SDK call without an explicit job ID or added metadata
+  lookups, preserving its eligible fast path. Use execute/executeLarge for side effects and
+  explicit outcome recovery.
+- Count standalone SELECT results using a zero-row query-results request, avoiding destination
+  table metadata and first-page row downloads. Add Docker-backed emulator verification and
+  diagnostic exception messages in fallback assertions.
+- Serialize Float/Double NaN and infinities as quoted BigQuery FLOAT64 values on both write paths.
+- Report confirmed failed loads as `LoadJobFailedException`, retaining SDK causes and server
+  error details; uncertain outcomes remain `BqException` and are never resubmitted automatically.
+- Add `executeLarge(sql, useLegacySql=false)` for 64-bit counts. Existing `execute` throws on
+  int overflow instead of wrapping. SQL may already have completed when counting fails.
+- Aggregate leaf DML counts for scripts, including nested execution; ignore DDL/SELECT results
+  within scripts. Metadata/count failures identify the completed job rather than returning zero.
+- Require a nonblank project and usable ADC for release integration validation. Optional external
+  tests skip when configuration is absent. Tests use owned temporary datasets and synthetic data.
+- Honor explicit `GOOGLE_CLOUD_PROJECT` in `testIntegration.sh`, falling back to the active gcloud
+  project only when unset. Missing configuration or failing integration prevents release publishing.
 - Fall back to InsertAll immediately after connection failures in uploads abandoned before
   finalization. Retain the load-job lookup grace period for finalization and job-wait failures.
-- Use Google Cloud `libraries-bom` 26.96.0 to align BigQuery 2.79.0, BigQuery Storage 3.41.0,
-  Resource Manager 1.107.0 and Google Auth 1.60.0 with their shared dependencies.
-- Update the shared Groovy runtime to 6.0.1 and Mockito to 5.25.0. Preserve core list behavior
-  with explicit generic types required by Groovy 6.0.1 static checking in core, Avro, Smile and
-  Stats; make Parquet decimal-policy constructor dispatch explicit.
+- Dependency updates (now aligned through `com.google.cloud:libraries-bom` 26.97.0):
+  - com.google.cloud:google-cloud-bigquery 2.71.0 -> 2.80.0
+  - com.google.cloud:google-cloud-bigquerystorage 3.33.0 -> 3.42.0
+  - com.google.cloud:google-cloud-resourcemanager 1.99.0 -> 1.108.0
+  - com.google.auth:google-auth-library-oauth2-http 1.52.0 -> 1.61.0
+  - org.apache.groovy:groovy 5.1.2 -> 6.0.2
+- Google Auth is now managed through `libraries-bom` instead of a separate
+  `google-auth-library-bom` import.
 - Generate bounded `v2:<SHA-256>` InsertAll IDs from the target table, invocation salt and global
   row offset. IDs remain stable within an invocation and distinct across explicit invocations.
 - Include JSON escaping, field delimiters and Base64 expansion in InsertAll size estimates.
@@ -18,10 +60,10 @@
   buffered bytes. The SDK has no upload-cancel API, so abandoned sessions expire server-side.
 - Reject null elements in boxed byte arrays with column and zero-based row context before writing.
 - Count unpaired UTF-16 surrogates conservatively in InsertAll request-size estimates.
-- Isolate release-script tests from the machine's SDKMAN setup and installed Java version.
-- Run `testIntegration.sh` before individual releases when gcloud is installed, and abort on
-  integration failure. Running `./matrix-bigquery/release.sh` from the repository root is supported.
-- Built with Groovy 6.0.1. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.
+- Run the non-flaky `releaseExternalTest` gate before every individual release. Running
+  `./matrix-bigquery/release.sh` from the repository root is supported.
+- Requires matrix-core 4.0.0 or later and a Groovy 6 runtime. matrix-core is a compile-only
+  dependency and must be declared explicitly by consumers.
 
 ## v0.7.1, 2026-09-22
 - Add `insertRows(...)`, which reports the selected write mechanism and optional load-job metadata.
@@ -36,9 +78,9 @@
   JSON text. Nested fallback values use JsonOutput formatting rather than BigQuery-safe top-level
   temporal and decimal formatting.
 - Dependency updates
-  - com.google.auth:google-auth-library-bom 1.48.0 -> 1.52.0 
-  - com.google.auth:google-auth-library-oauth2-http 1.48.0 -> 1.52.0 
-  - com.google.cloud:google-cloud-bigquery 2.67.0 -> 2.71.0 
+  - com.google.auth:google-auth-library-bom 1.48.0 -> 1.52.0
+  - com.google.auth:google-auth-library-oauth2-http 1.48.0 -> 1.52.0
+  - com.google.cloud:google-cloud-bigquery 2.67.0 -> 2.71.0
   - com.google.cloud:google-cloud-bigquerystorage 3.29.0 -> 3.33.0
   - com.google.cloud:google-cloud-resourcemanager 1.95.0 -> 1.99.0
 
@@ -72,7 +114,7 @@
   - com.google.cloud:google-cloud-bigquerystorage 3.24.0 -> 3.27.0
   - com.google.cloud:google-cloud-resourcemanager 1.90.0 -> 1.93.0
 - Codenarc fixes, build now fails if any new violations are introduced
-  
+
 ## v0.6.0, 2026-03-21
 - `com.google.auth:google-auth-library-bom` [1.42.1 -> 1.43.0]
 - `com.google.cloud:google-cloud-bigquery` [2.58.0 -> 2.62.0]
@@ -130,7 +172,7 @@
   - `com.google.cloud:google-cloud-resourcemanager` [1.70.0 -> 1.75.0]
 - improve type mapping, especially for date/time types
 
-Jar available at [maven central](https://repo1.maven.org/maven2/se/alipsa/matrix/matrix-bigquery/0.4.4/matrix-bigquery-0.4.0.jar)
+Jar available at [maven central](https://repo1.maven.org/maven2/se/alipsa/matrix/matrix-bigquery/0.4.0/matrix-bigquery-0.4.0.jar)
 
 ## v0.3.2, 2025-07-19
 - upgrade dependencies
@@ -150,7 +192,7 @@ Jar available at [maven central](https://repo1.maven.org/maven2/se/alipsa/matrix
 - convert complex objects such as `BigDecimal`, `Date`, and `LocalDate` to string formats that BigQuery can accept as primitives
 
 ## v0.3.0, 2025-05-25
-Jar available at [maven central](https://repo1.maven.org/maven2/se/alipsa/matrix/matrix-bigquery/0.3/matrix-bigquery-0.3.jar)
+Jar available at [maven central](https://repo1.maven.org/maven2/se/alipsa/matrix/matrix-bigquery/0.3.0/matrix-bigquery-0.3.0.jar)
 - upgrade
   - `com.google.auth:google-auth-library-bom` [1.33.1 -> 1.35.0]
   - `com.google.auth:google-auth-library-oauth2-http` [1.33.1 -> 1.35.0]

@@ -10,7 +10,9 @@ import se.alipsa.matrix.bigquery.Bq
 Bq bq = new Bq('my-project-id')
 ```
 
-Use `new Bq('my-project-id', true)` when you want async query execution for production-scale reads.
+Use `new Bq('my-project-id', true)` for separate job submission, waiting and result retrieval.
+The default (`false`) preserves the SDK read fast path. Both modes wait for completion.
+Use execute/executeLarge for statements with side effects and explicit job-outcome recovery.
 
 ## Connect with explicit credentials and options
 
@@ -151,7 +153,49 @@ bq.execute("create table `my-project-id.analytics.temp_people` (id int64, name s
 bq.execute("insert into `my-project-id.analytics.temp_people` (id, name) values (1, 'Alice')")
 ```
 
+
+`execute(String sql, boolean useLegacySql=false)` returns an `int`; use
+`executeLarge(String sql, boolean useLegacySql=false)` for 64-bit counts. Both use standard SQL
+by default. A standalone SELECT returns its result-row count. A script sums completed leaf
+INSERT/UPDATE/DELETE/MERGE counts, including nested execution, and ignores DDL/SELECT results.
+Both APIs submit explicit jobs in either mode and recover using the server-returned ID,
+including its location. Configured client location is retained for lost submission responses.
+Unavailable metadata raises `BqException`; falling back could silently miscount a script.
+Scripts additionally read child-job metadata. Neither API resubmits SQL to obtain counts.
+Default `query()` reads preserve the SDK's eligible fast path without added metadata lookups.
+For a successful script that handles an error with `EXCEPTION`, failed leaf statements contribute
+zero; successful DML before the error and in the handler still contributes to the total.
+
+```groovy
+import se.alipsa.matrix.bigquery.Bq
+
+Bq bq = new Bq(System.getenv('GOOGLE_CLOUD_PROJECT'), true)
+long affected = bq.executeLarge('''
+  CREATE TEMP TABLE counts AS SELECT value FROM UNNEST([1, 2, 3]) AS value;
+  UPDATE counts SET value = value + 1 WHERE TRUE;
+  DELETE FROM counts WHERE value = 2;
+''')
+assert affected == 4L
+```
+
+`execute` throws `BqException` for counts outside the int range, directing callers to
+`executeLarge`. Count overflow or unavailable job metadata can be reported **after SQL has
+completed**. Do not retry mutating SQL blindly; reconcile the completed job first. Migrate to
+`executeLarge` before submitting work expected to affect more than Integer.MAX_VALUE rows.
+
+
+Before an InsertAll overwrite recreates a table, all rows are normalized and checked against
+request-size limits. Invalid local payloads preserve the target, but InsertAll replacement is
+still non-atomic after writing begins. Prefer the default write-channel path for atomic loads.
+Both paths accept Float/Double NaN and infinities using quoted FLOAT64 representations. BigQuery
+stores Instant/Timestamp values at microsecond precision, truncating extra fractional digits.
+A confirmed failed load raises `LoadJobFailedException` with server details; an unknown outcome
+raises `BqException`. Reconcile unknown outcomes instead of blindly resubmitting writes.
+
 ## Use the BigQuery emulator
+
+The Docker-backed suite checks default reads, explicit-job SELECT counts and InsertAll/channel-open failure
+behavior. Release validation uses a real BigQuery project.
 
 ```groovy
 import com.google.cloud.NoCredentials
@@ -164,14 +208,13 @@ System.setProperty('bigquery.enable_progress_bar', 'false')
 BigQueryOptions options = BigQueryOptions.newBuilder()
     .setProjectId('emulator-project')
     .setHost('http://localhost:9050')
-    .setLocation('http://localhost:9050')
     .setCredentials(NoCredentials.getInstance())
     .build()
 
 Bq bq = new Bq(options)
 ```
 
-The emulator path is usually easiest with:
+The emulator configuration uses:
 
 - sync queries (`new Bq(options)`)
 - `bigquery.enable_write_api=false`

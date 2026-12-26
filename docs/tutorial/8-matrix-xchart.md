@@ -9,7 +9,7 @@ To use the matrix-xchart module, you need to add it as a dependency to your proj
 ### Gradle Configuration
 
 ```groovy
-implementation 'org.apache.groovy:groovy:6.0.0'
+implementation 'org.apache.groovy:groovy:6.0.2'
 implementation platform('se.alipsa.matrix:matrix-bom:2.6.0')
 implementation 'se.alipsa.matrix:matrix-core'
 implementation 'se.alipsa.matrix:matrix-xchart'
@@ -34,7 +34,7 @@ implementation 'se.alipsa.matrix:matrix-xchart'
     <dependency>
       <groupId>org.apache.groovy</groupId>
       <artifactId>groovy</artifactId>
-      <version>6.0.0</version>
+      <version>6.0.2</version>
     </dependency>
     <dependency>
       <groupId>se.alipsa.matrix</groupId>

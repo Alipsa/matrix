@@ -2,7 +2,7 @@
 
 ## v0.5.0 (unreleased)
 - Preserve nested row typing and melt options for Groovy 6.0.1, including null as false.
-- Built with Groovy 6.0.0. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.
+- Built with Groovy 6.0.2. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.
 - Upgrade dependencies:
   - org.apache.poi:poi-ooxml 5.5.1 -> 6.0.0
 

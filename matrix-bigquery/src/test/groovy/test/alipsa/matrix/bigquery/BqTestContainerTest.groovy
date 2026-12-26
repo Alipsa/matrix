@@ -69,6 +69,9 @@ class BqTestContainerTest {
      Matrix m = bq.query("select * from `${projectId}.${dsName}.${airq.matrixName}`")
           .withMatrixName(airq.matrixName)
       MatrixAssertions.assertContentMatches(airq, m, airq.diff(m))
+      // Cover explicit job submission/status in addition to the default read fast path.
+      assertEquals(airq.rowCount() as long,
+          bq.executeLarge("select * from `${projectId}.${dsName}.${airq.matrixName}`"))
       for (String columnName in airq.columnNames()) {
         Class expected = airq.type(columnName)
         Class actual = m.type(columnName)
@@ -122,24 +125,24 @@ class BqTestContainerTest {
   }
 
   /**
-   * A write-channel failure with a visible but incomplete load job must not be retried via InsertAll.
+   * A rejected channel open must preserve existing rows and report its original failure.
    */
   @Test
-  void testFallbackOverwriteToInsertAll() {
+  void testWriteChannelOpenFailureDoesNotFallbackOnOverwrite() {
     BqException ex = assertThrows(BqException) {
       assertSaveBehavior(false, false, [
           [3L, 'Charlie'],
           [4L, 'Delta']
       ])
     }
-    assertTrue(ex.message.contains('Write outcome is unknown'))
+    assertChannelOpenFailure(ex)
   }
 
   /**
-   * A write-channel failure with a visible but incomplete load job must not be retried via InsertAll.
+   * A rejected channel open must preserve existing rows and report its original failure.
    */
   @Test
-  void testFallbackAppendToInsertAll() {
+  void testWriteChannelOpenFailureDoesNotFallbackOnAppend() {
     BqException ex = assertThrows(BqException) {
       assertSaveBehavior(false, true, [
           [1L, 'Alice'],
@@ -148,7 +151,7 @@ class BqTestContainerTest {
           [4L, 'Delta']
       ])
     }
-    assertTrue(ex.message.contains('Write outcome is unknown'))
+    assertChannelOpenFailure(ex)
   }
 
   @Test
@@ -251,11 +254,21 @@ class BqTestContainerTest {
           [4, 'Delta']
       ])
 
+      // Seed through InsertAll so a rejected write channel exercises the requested append mode.
+      System.setProperty('bigquery.enable_write_api', 'false')
       assertTrue(bq.saveToBigQuery(initialData, dsName), "Failed to save initial matrix")
-      assertTrue(bq.saveToBigQuery(replacementData, dsName, append), "Failed to save replacement matrix")
+      if (!disableWriteApi) {
+        System.clearProperty('bigquery.enable_write_api')
+      }
+      try {
+        assertTrue(bq.saveToBigQuery(replacementData, dsName, append), "Failed to save replacement matrix")
+      } catch (BqException failure) {
+        Matrix retained = storedRows(bq, projectId, dsName, initialData.matrixName)
+        MatrixAssertions.assertContentMatches(initialData, retained, initialData.diff(retained))
+        throw failure
+      }
 
-      Matrix retrieved = bq.query("select * from `${projectId}.${dsName}.${replacementData.matrixName}` order by id")
-          .withMatrixName(replacementData.matrixName)
+      Matrix retrieved = storedRows(bq, projectId, dsName, replacementData.matrixName)
 
       assertEquals(expectedRows.size(), retrieved.rowCount(), "Unexpected row count for ${mode}/${action}")
       expectedRows.eachWithIndex { List<Object> expectedRow, int idx ->
@@ -271,6 +284,20 @@ class BqTestContainerTest {
       System.clearProperty("bigquery.enable_write_api")
       System.clearProperty("google.cloud.project.id")
     }
+  }
+
+  private static void assertChannelOpenFailure(BqException failure) {
+    assertTrue(failure.message.startsWith('Error opening BigQuery write channel'), failure.message)
+    assertNotNull(failure.cause, failure.message)
+    Throwable detail = failure
+    while (detail != null) {
+      println "Emulator write-channel error: ${detail.class.name}: ${detail.message}"
+      detail = detail.cause
+    }
+  }
+
+  private static Matrix storedRows(Bq bq, String projectId, String datasetName, String tableName) {
+    bq.query("select * from `${projectId}.${datasetName}.${tableName}` order by id").withMatrixName(tableName)
   }
 
   private static Matrix matrix(String matrixName, List<List<Object>> rows) {

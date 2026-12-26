@@ -177,11 +177,22 @@ nexusReleasePlugin {
   mavenPublication = publishing.publications.maven
 }
 
-// The existing externalTest still includes flaky tests; releases use this opt-in gate.
+// Releases require real cloud validation; optional externalTest uses JUnit assumptions.
 tasks.register('releaseExternalTest', Test) {
+  description = 'Requires configured project/ADC and runs non-flaky real BigQuery tests.'
   group = 'verification'
+  dependsOn testClasses
   testClassesDirs = sourceSets.test.output.classesDirs
   classpath = sourceSets.test.runtimeClasspath
+  configureBigQueryTestTask(delegate as Test)
+  // A prior successful run must never bypass today's credentials/project validation.
+  outputs.upToDateWhen { false }
+  systemProperty 'bigquery.requireExternalTests', 'true'
+  doFirst {
+    if (!System.getenv('GOOGLE_CLOUD_PROJECT')?.trim()) {
+      throw new GradleException('GOOGLE_CLOUD_PROJECT must be nonblank for releaseExternalTest')
+    }
+  }
   useJUnitPlatform {
     includeTags 'external'
     excludeTags 'flaky'

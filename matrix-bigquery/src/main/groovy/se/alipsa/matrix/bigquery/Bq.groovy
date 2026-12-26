@@ -3,6 +3,7 @@ package se.alipsa.matrix.bigquery
 import static se.alipsa.matrix.bigquery.TypeMapper.*
 
 import groovy.json.JsonOutput
+import groovy.transform.CompileDynamic
 import groovy.transform.PackageScope
 
 import com.fasterxml.jackson.core.JsonEncoding
@@ -50,9 +51,8 @@ import java.time.temporal.ChronoUnit
  * <h2>Query Execution Modes</h2>
  * <p>The class supports two query execution modes controlled by the {@code useAsyncQueries} parameter:</p>
  * <ul>
- *   <li><b>Synchronous (default)</b>: 10 GB response size limit, compatible with BigQuery emulators.
- *       Best for development/testing and smaller datasets.</li>
- *   <li><b>Asynchronous</b>: No size limit, recommended for production use with large datasets.
+ *   <li><b>Synchronous (default)</b>: Uses the SDK query call for reads, preserving its eligible fast path.</li>
+ *   <li><b>Asynchronous</b>: Separately submits a job, waits, and retrieves its results.
  *       Enable with {@code new Bq(true)} or {@code new Bq(projectId, true)}.</li>
  * </ul>
  *
@@ -104,8 +104,6 @@ class Bq {
 
   private static final Logger log = Logger.getLogger(Bq)
   static final String ENABLE_PROGRESS_BAR_PROPERTY = 'bigquery.enable_progress_bar'
-  private static final String QUERY_EXECUTION_FAILED = 'Query execution failed due to error: '
-  private static final String QUERY_FAILED = 'Query failed due to error: '
   private static final String ENABLE_WRITE_API_PROPERTY = 'bigquery.enable_write_api'
   private static final String TRUE_VALUE = 'true'
   private static final String FALSE_VALUE = 'false'
@@ -200,8 +198,8 @@ class Bq {
    * such as custom retry settings, timeouts, or transport options.</p>
    *
    * @param options pre-configured BigQueryOptions
-   * @param useAsyncQueries if true, uses asynchronous job-based queries (no size limit);
-   *        if false (default), uses synchronous queries (10 GB limit, emulator compatible)
+   * @param useAsyncQueries if true, submits and waits for jobs separately;
+   *        if false (default), uses the SDK query call for reads. Both wait for completion.
    */
   Bq(BigQueryOptions options, boolean useAsyncQueries = false) {
     bigQuery = options.getService()
@@ -226,8 +224,8 @@ class Bq {
    *
    * @param credentials Google Cloud credentials for authentication
    * @param projectId the Google Cloud project ID
-   * @param useAsyncQueries if true, uses asynchronous job-based queries (no size limit);
-   *        if false (default), uses synchronous queries (10 GB limit, emulator compatible)
+   * @param useAsyncQueries if true, submits and waits for jobs separately;
+   *        if false (default), uses the SDK query call for reads. Both wait for completion.
    */
   Bq(GoogleCredentials credentials, String projectId, boolean useAsyncQueries = false) {
     this.projectId = projectId
@@ -248,8 +246,8 @@ class Bq {
    * or compute engine/cloud shell default service account.</p>
    *
    * @param projectId the Google Cloud project ID (must not be null)
-   * @param useAsyncQueries if true, uses asynchronous job-based queries (no size limit);
-   *        if false (default), uses synchronous queries (10 GB limit, emulator compatible)
+   * @param useAsyncQueries if true, submits and waits for jobs separately;
+   *        if false (default), uses the SDK query call for reads. Both wait for completion.
    * @throws IllegalArgumentException if projectId is null
    */
   Bq(String projectId, boolean useAsyncQueries = false) {
@@ -272,8 +270,8 @@ class Bq {
    * is already configured via environment variables (e.g., Cloud Run, GKE, local development
    * with gcloud configured).</p>
    *
-   * @param useAsyncQueries if true, uses asynchronous job-based queries (no size limit);
-   *        if false (default), uses synchronous queries (10 GB limit, emulator compatible)
+   * @param useAsyncQueries if true, submits and waits for jobs separately;
+   *        if false (default), uses the SDK query call for reads. Both wait for completion.
    * @throws IllegalStateException if GOOGLE_CLOUD_PROJECT environment variable is not set
    */
   Bq(boolean useAsyncQueries = false) {
@@ -327,84 +325,213 @@ class Bq {
 
   /**
    * Execute an insert, update or delete query. Technically it is possible to
-   * also execute a select query but then only the number of rows in the result
-   * will be returned so doing that is not very useful. Note: If your sql contains multiple statements,
-   * the total number of rows affected will be returned. The job statistics that we retrieve via
-   * queryJob.getStatistics().getDmlStats() will provide the aggregate count of all affected rows
-   * across all statements. There is no built-in mechanism in the BigQuery client library to get
-   * a row count for each individual statement within a single job.
+   * also execute a SELECT query, returning its result-row count. Scripts return the sum of
+   * leaf INSERT, UPDATE, DELETE and MERGE counts, ignoring failed statements, DDL and SELECT results.
+   * Both modes submit an explicit job and use its returned ID, including location, for recovery.
+   * A failed metadata lookup throws even if the SQL already completed.
    *
-   * <p>Query execution mode is controlled by the useAsyncQueries flag:</p>
-   * <ul>
-   * <li>Synchronous (default, useAsyncQueries=false): 10 GB response size limit, compatible with BigQuery emulators</li>
-   * <li>Asynchronous (useAsyncQueries=true): No size limit, recommended for production use with large datasets</li>
-   * </ul>
-   *
-   * @param qry the query to execute
-   * @param useLegacySql Sets whether to use BigQuery's legacy SQL dialect for this query.
-   * @return the number of rows affected by the query
-   * @throws BqException if the query fails
+   * @param qry SQL to execute
+   * @param useLegacySql whether to use legacy SQL (default false)
+   * @return the affected-row or SELECT result-row count
+   * @throws BqException on query failure, unavailable counts or int overflow; SQL may already
+   * have completed, so do not blindly retry. Use executeLarge for counts above Integer.MAX_VALUE.
    */
   int execute(String qry, boolean useLegacySql = false) throws BqException {
+    long count = executeLarge(qry, useLegacySql)
     try {
-      if (useAsyncQueries) {
-        // Async job-based approach: no size limit, recommended for production
-        Job queryJob = runQuery(qry, useLegacySql)
-
-        // Retrieve the job statistics to check for DML operations.
-        JobStatistics.QueryStatistics stats = queryJob.getStatistics()
-        DmlStats dmlStats = stats.getDmlStats()
-
-        if (dmlStats != null) {
-          // This is a DML query (INSERT, UPDATE, or DELETE).
-          // We get the affected row count from the DML stats.
-          long insertedRows = dmlStats.getInsertedRowCount() != null ? dmlStats.getInsertedRowCount() : 0
-          long updatedRows = dmlStats.getUpdatedRowCount() != null ? dmlStats.getUpdatedRowCount() : 0
-          long deletedRows = dmlStats.getDeletedRowCount() != null ? dmlStats.getDeletedRowCount() : 0
-
-          return (int) (insertedRows + updatedRows + deletedRows)
-        }
-        // This is likely a SELECT query.
-        // We get the result set and return the total number of rows.
-        TableResult result = queryJob.getQueryResults()
-        return result.getTotalRows().intValue()
-      }
-
-      // Synchronous approach: 10 GB response size limit, emulator compatible
-      QueryJobConfiguration queryConfig = QueryJobConfiguration.newBuilder(qry)
-          .setUseLegacySql(useLegacySql)
-          .build()
-      TableResult result = bigQuery.query(queryConfig)
-
-      // When running a query synchronously, TableResult.getTotalRows() returns
-      // either the number of rows returned (SELECT) or the number of rows affected (DML/DDL).
-      return result.getTotalRows().intValue()
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt()
-      throw new BqException("${QUERY_EXECUTION_FAILED}${e.message}", e)
-    } catch (BigQueryException e) {
-      throw new BqException("${QUERY_EXECUTION_FAILED}${e.message}", e)
+      Math.toIntExact(count)
+    } catch (ArithmeticException e) {
+      throw new BqException('SQL completed but its row count exceeds int range; use executeLarge. Do not retry the SQL blindly.', e)
     }
   }
 
-  private Job runQuery(String qry, boolean useLegacySql) throws BqException {
-    QueryJobConfiguration queryConfig = QueryJobConfiguration.newBuilder(qry)
-        .setUseLegacySql(useLegacySql)
-        .build()
-    runQuery(queryConfig)
+  /**
+   * Executes SQL and returns a 64-bit count. Scripts sum leaf DML effects; standalone SELECT
+   * returns its result-row count. Execution uses explicit jobs in either mode.
+   * Both modes submit an explicit job and use its returned ID, including location, for recovery.
+   * Scripts also read their child-job metadata. Use query for the default SDK read fast path.
+   *
+   * @param qry SQL to execute
+   * @param useLegacySql whether to use legacy SQL (default false)
+   * @return the affected-row or SELECT result-row count
+   * @throws BqException on execution or count-retrieval failure; SQL may already have completed
+   */
+  long executeLarge(String qry, boolean useLegacySql = false) throws BqException {
+    QueryJobConfiguration config = QueryJobConfiguration.newBuilder(qry).setUseLegacySql(useLegacySql).build()
+    Job job = runQuery(config)
+    try {
+      countQueryJob(job)
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt()
+      throw countUnavailable(job.jobId, e)
+    } catch (BigQueryException e) {
+      throw countUnavailable(job.jobId, e)
+    }
+  }
+
+  private long countQueryJob(Job job) throws BqException {
+    if (isScript(job)) {
+      return countScript(job, [] as Set<String>)
+    }
+    JobStatistics.QueryStatistics stats = queryStatistics(job)
+    if (isDml(stats)) {
+      return countDml(job, stats)
+    }
+    QueryResponse response = bigQuery.getQueryResults(job.jobId, BigQuery.QueryResultsOption.pageSize(0L))
+    queryResponseRowCount(response, job.jobId)
+  }
+
+  // SDK 2.80.0 exposes QueryResponse but its accessors are package-private.
+  @CompileDynamic
+  private static long queryResponseRowCount(QueryResponse response, JobId jobId) throws BqException {
+    if (response == null || !response.completed || response.errors) {
+      throw countUnavailable(jobId)
+    }
+    response.totalRows
+  }
+
+  private static boolean isScript(Job job) {
+    JobStatistics.QueryStatistics stats = queryStatistics(job)
+    stats?.statementType == JobStatistics.QueryStatistics.StatementType.SCRIPT || (stats?.numChildJobs ?: 0L) > 0
+  }
+
+  private static JobStatistics.QueryStatistics queryStatistics(Job job) throws BqException {
+    JobStatistics stats = job.getStatistics()
+    if (!(stats instanceof JobStatistics.QueryStatistics)) {
+      throw countUnavailable(job.jobId)
+    }
+    stats
+  }
+
+  private static boolean hasCountMetadata(Job job) {
+    if (job.status?.state != JobStatus.State.DONE) {
+      return false
+    }
+    JobStatistics stats = job.getStatistics()
+    if (!(stats instanceof JobStatistics.QueryStatistics)) {
+      return false
+    }
+    if (!hasStatementMetadata(stats)) {
+      return false
+    }
+    !isDml(stats) || job.status.error != null || stats.numDmlAffectedRows != null ||
+        stats.dmlStats?.insertedRowCount != null || stats.dmlStats?.updatedRowCount != null ||
+        stats.dmlStats?.deletedRowCount != null
+  }
+
+  private static boolean hasStatementMetadata(JobStatistics.QueryStatistics stats) {
+    stats.statementType != null || stats.dmlStats != null
+  }
+
+  private static boolean isDml(JobStatistics.QueryStatistics stats) {
+    stats?.statementType?.toString() in ['INSERT', 'UPDATE', 'DELETE', 'MERGE'] || stats?.dmlStats != null
+  }
+
+  private long countScript(Job parent, Set<String> visited) throws BqException {
+    if (!visited.add(parent.jobId.job)) {
+      throw countUnavailable(parent.jobId)
+    }
+    long count = 0L
+    long children = 0L
+    try {
+      for (Job listed : bigQuery.listJobs(BigQuery.JobListOption.parentJobId(parent.jobId.job)).iterateAll()) {
+        // Reuse complete listed metadata; fetch location-aware details only when needed.
+        Job child = hasCountMetadata(listed) ? listed : bigQuery.getJob(listed.jobId)
+        if (child == null || child.status?.state != JobStatus.State.DONE) {
+          throw countUnavailable(parent.jobId)
+        }
+        children++
+        JobStatistics.QueryStatistics stats = queryStatistics(child)
+        if (!hasStatementMetadata(stats)) {
+          throw countUnavailable(child.jobId)
+        }
+        // The successful root may have caught a child's error. Failed leaf statements affect
+        // zero rows, but a failed nested script can contain earlier successful DML statements.
+        long affected = 0L
+        if (isScript(child)) {
+          affected = countScript(child, visited)
+        } else if (child.status.error == null && isDml(stats)) {
+          affected = countDml(child, stats)
+        }
+        count = Math.addExact(count, affected)
+      }
+    } catch (BigQueryException | ArithmeticException e) {
+      throw countUnavailable(parent.jobId, e)
+    }
+    Long expectedChildren = queryStatistics(parent).numChildJobs
+    if ((children == 0 && expectedChildren == null) || (expectedChildren != null && children != expectedChildren)) {
+      throw countUnavailable(parent.jobId)
+    }
+    count
+  }
+
+  private static long countDml(Job job, JobStatistics.QueryStatistics stats) throws BqException {
+    if (stats.numDmlAffectedRows != null) {
+      return stats.numDmlAffectedRows
+    }
+    DmlStats dml = stats.dmlStats
+    if (dml == null || (dml.insertedRowCount == null && dml.updatedRowCount == null && dml.deletedRowCount == null)) {
+      throw countUnavailable(job.jobId)
+    }
+    try {
+      Math.addExact(Math.addExact(dml.insertedRowCount ?: 0L, dml.updatedRowCount ?: 0L), dml.deletedRowCount ?: 0L)
+    } catch (ArithmeticException e) {
+      throw new BqException("SQL completed but its row count exceeds long range for job ${job.jobId}", e)
+    }
+  }
+
+  private static BqException queryOutcomeUnknown(JobId jobId, Throwable cause) {
+    new BqException("Query outcome is unknown for job ${jobId}: ${cause?.message ?: 'Job no longer exists'}; SQL may still complete or may already have completed; do not retry statements with side effects blindly.", cause)
+  }
+
+  private Job recoverQueryJob(JobId jobId, BigQueryException failure) throws BqException {
+    Job completed
+    try {
+      completed = bigQuery.getJob(jobId)
+    } catch (BigQueryException lookupFailure) {
+      failure.addSuppressed(lookupFailure)
+      throw queryOutcomeUnknown(jobId, failure)
+    }
+    if (completed?.status?.state != JobStatus.State.DONE) {
+      throw queryOutcomeUnknown(jobId, failure)
+    }
+    if (completed.status.error != null) {
+      throw queryFailed(completed, failure)
+    }
+    completed
+  }
+
+  private static BqException queryFailed(Job job, Throwable cause = null) {
+    new BqException("Query execution failed for job ${job.jobId}: ${job.status.error}", cause)
+  }
+
+  private JobId newQueryJobId() {
+    JobId.newBuilder().setProject(projectId).setJob(UUID.randomUUID().toString())
+        .setLocation(bigQuery.options?.location).build()
+  }
+
+  private static BqException countUnavailable(JobId jobId, Throwable cause = null) {
+    new BqException("SQL completed but its row count is unavailable for job ${jobId}; do not retry the SQL blindly.", cause)
   }
 
   private Job runQuery(QueryJobConfiguration queryConfig) throws BqException {
-    JobId jobId = JobId.newBuilder().setProject(projectId).build()
-    Job queryJob = bigQuery.create(JobInfo.newBuilder(queryConfig).setJobId(jobId).build())
-    // Wait for the query to complete.
+    JobId jobId = newQueryJobId()
+    Job queryJob
+    try {
+      queryJob = bigQuery.create(JobInfo.newBuilder(queryConfig).setJobId(jobId).build())
+    } catch (BigQueryException e) {
+      // This call only submits the job; these HTTP errors confirm API rejection.
+      if (!e.isRetryable() && e.code in [400, 401, 403, 404]) {
+        throw new BqException("Query submission failed for job ${jobId}: ${e.message}", e)
+      }
+      return recoverQueryJob(jobId, e)
+    }
     queryJob = waitForQueryJob(queryJob)
-
-    // Check for errors
     if (queryJob == null) {
-      throw new BqException('Job no longer exists')
-    } else if (queryJob.getStatus().getError() != null) {
-      throw new BqException(queryJob.getStatus().getError().toString())
+      throw queryOutcomeUnknown(jobId, null)
+    }
+    if (queryJob.status?.error != null) {
+      throw queryFailed(queryJob)
     }
     queryJob
   }
@@ -415,7 +542,9 @@ class Bq {
       queryJob.waitFor()
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt()
-      throw new BqException('Interrupted while waiting for BigQuery query job', e)
+      throw queryOutcomeUnknown(queryJob.jobId, e)
+    } catch (BigQueryException e) {
+      recoverQueryJob(queryJob.jobId, e)
     }
   }
 
@@ -424,12 +553,14 @@ class Bq {
    *
    * <p>Query execution mode is controlled by the useAsyncQueries flag:</p>
    * <ul>
-   * <li>Synchronous (default, useAsyncQueries=false): 10 GB response size limit, compatible with BigQuery emulators</li>
-   * <li>Asynchronous (useAsyncQueries=true): No size limit, recommended for production use with large datasets</li>
+   * <li>Synchronous (default, useAsyncQueries=false): SDK query call for reads, preserving its eligible fast path</li>
+   * <li>Asynchronous (useAsyncQueries=true): Separate job submission, wait and result retrieval</li>
    * </ul>
    *
-   * @param qry the query to execute
-   * @param useLegacySql Sets whether to use BigQuery's legacy SQL dialect for this query.
+   * Use execute/executeLarge for statements with side effects and explicit job-outcome recovery.
+   *
+   * @param qry the read query to execute
+   * @param useLegacySql Sets whether to use BigQuery's legacy SQL dialect for this query (default false).
    * @return Matrix containing the query results
    * @throws BqException if the query fails
    */
@@ -441,25 +572,31 @@ class Bq {
   }
 
   private Matrix query(QueryJobConfiguration queryConfig) throws BqException {
-    try {
-      TableResult result
-
-      if (useAsyncQueries) {
-        // Async job-based approach: no size limit, recommended for production
-        Job queryJob = runQuery(queryConfig)
-        result = queryJob.getQueryResults()
-      } else {
-        // Synchronous approach: 10 GB response size limit, emulator compatible
+    Job job
+    TableResult result
+    if (useAsyncQueries) {
+      job = runQuery(queryConfig)
+    } else {
+      // Leave the job ID to the SDK so eligible read queries retain its fast path.
+      try {
         result = bigQuery.query(queryConfig)
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt()
+        throw new BqException("Query request interrupted: ${e.message}", e)
+      } catch (BigQueryException e) {
+        throw new BqException("Query request failed: ${e.message}", e)
       }
-
-      // Convert to a Matrix and return the results.
-      return convertToMatrix(result)
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt()
-      throw new BqException("${QUERY_FAILED}${e.message}", e)
-    } catch (BigQueryException e) {
-      throw new BqException("${QUERY_FAILED}${e.message}", e)
+    }
+    try {
+      if (job != null) {
+        result = job.getQueryResults()
+      }
+      convertToMatrix(result)
+    } catch (InterruptedException | BigQueryException e) {
+      if (e instanceof InterruptedException) {
+        Thread.currentThread().interrupt()
+      }
+      throw new BqException("Query completed but result retrieval failed for job ${job?.jobId ?: result?.jobId}: ${e.message}", e)
     }
   }
 
@@ -1023,13 +1160,24 @@ class Bq {
   @PackageScope
   JobStatistics.LoadStatistics waitForLoadJobAndGetStats(Job loadJob, TableId tableId) throws BqException {
     Job completedJob
+    Exception waitFailure = null
     try {
       completedJob = loadJob.waitFor()
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt()
       throw new BqException("Interrupted while waiting for BigQuery load job for ${tableId}", e)
     } catch (Exception e) {
-      throw new BqException("Unable to determine load-job outcome for ${tableId}", e)
+      waitFailure = e
+      try {
+        completedJob = loadJob.status?.state == JobStatus.State.DONE ? loadJob :
+            (loadJob.jobId == null ? null : bigQuery.getJob(loadJob.jobId))
+      } catch (Exception lookupFailure) {
+        e.addSuppressed(lookupFailure)
+        throw new BqException("Unable to determine load-job outcome for ${tableId}", e)
+      }
+      if (completedJob?.status?.state != JobStatus.State.DONE) {
+        throw new BqException("Unable to determine load-job outcome for ${tableId}", e)
+      }
     }
 
     if (completedJob == null) {
@@ -1037,12 +1185,15 @@ class Bq {
     }
 
     JobStatus status = completedJob.getStatus()
-    BigQueryError primary = status?.getError()
-    List<BigQueryError> execErrs = status?.getExecutionErrors()
+    if (status == null) {
+      throw new BqException("Unable to determine load-job outcome for ${tableId}", waitFailure)
+    }
+    BigQueryError primary = status.getError()
+    List<BigQueryError> execErrs = status.getExecutionErrors()
 
     if (primary != null || (execErrs != null && !execErrs.isEmpty())) {
       String details = buildErrorDetails(primary, execErrs)
-      throw new LoadJobFailedException("Write-channel load (JSON) failed for ${tableId}: ${details}")
+      throw new LoadJobFailedException("Write-channel load (JSON) failed for ${tableId}: ${details}", waitFailure)
     }
 
     JobStatistics.LoadStatistics stats = completedJob.getStatistics()
@@ -1091,8 +1242,9 @@ class Bq {
                                             String operationSalt) throws BqException {
     try {
       validateBinaryValues(matrix)
-      prepareInsertAllTargetTable(tableId, append)
       validateInsertAllBatchConfiguration()
+      validateInsertAllRows(matrix, tableId, operationSalt)
+      prepareInsertAllTargetTable(tableId, append)
       submitInsertAllBatches(matrix, tableId, operationSalt)
       log.info("InsertAll successful. Inserted ${matrix.rowCount()} rows")
       new BqInsertResult(matrix.rowCount(), (long) matrix.rowCount(), BqInsertResult.WriteMechanism.INSERT_ALL, null, null)
@@ -1172,6 +1324,26 @@ class Bq {
     builder.build()
   }
 
+  // Deliberately validate in a separate pass: retaining normalized rows would duplicate the
+  // entire payload in memory. Submission keeps only a bounded batch, at the cost of conversion twice.
+  private static void validateInsertAllRows(Matrix matrix, TableId tableId, String operationSalt) throws BqException {
+    List<String> columnNames = matrix.columnNames()
+    int offset = 0
+    for (Row row : matrix.rows()) {
+      validateInsertAllRowSize(convertRowForInsertAll(row, columnNames), tableId, offset, operationSalt)
+      offset++
+    }
+  }
+
+  private static int validateInsertAllRowSize(Map<String, Object> content, TableId tableId, int offset,
+                                              String operationSalt) throws BqException {
+    int bytes = estimateInsertAllRowBytes(content, formatInsertId(tableId, offset, operationSalt))
+    if (bytes >= INSERT_ALL_HARD_MAX_REQUEST_BYTES) {
+      throw new BqException("InsertAll row ${offset} for ${tableId} is estimated at ${bytes} bytes, exceeding BigQuery's 10 MB request limit")
+    }
+    bytes
+  }
+
   @PackageScope
   void submitInsertAllBatches(Matrix matrix, TableId tableId, String operationSalt) throws BqException {
     List<String> columnNames = matrix.columnNames()
@@ -1182,10 +1354,7 @@ class Bq {
     for (Row row : matrix.rows()) {
       Map<String, Object> content = convertRowForInsertAll(row, columnNames)
       String insertId = formatInsertId(tableId, rowOffset, operationSalt)
-      int rowBytes = estimateInsertAllRowBytes(content, insertId)
-      if (rowBytes >= INSERT_ALL_HARD_MAX_REQUEST_BYTES) {
-        throw new BqException("InsertAll row ${rowOffset} for ${tableId} is estimated at ${rowBytes} bytes, exceeding BigQuery's 10 MB request limit")
-      }
+      int rowBytes = validateInsertAllRowSize(content, tableId, rowOffset, operationSalt)
       if (!batch.isEmpty() && (batch.size() >= insertAllMaxRows || batchBytes + rowBytes >= insertAllTargetRequestBytes)) {
         submitInsertAllBatch(tableId, batch, batchStartOffset)
         batch = []
@@ -1329,6 +1498,12 @@ class Bq {
 
   @PackageScope
   static Object normalizeValue(Object value) {
+    if (value instanceof Double && !Double.isFinite(value)) {
+      return value.isNaN() ? 'NaN' : (value > 0 ? 'Infinity' : '-Infinity')
+    }
+    if (value instanceof Float && !Float.isFinite(value)) {
+      return value.isNaN() ? 'NaN' : (value > 0 ? 'Infinity' : '-Infinity')
+    }
     if (needsConversion(value)) {
       return sanitizeString(convertObjectValue(value))
     }

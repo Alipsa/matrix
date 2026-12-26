@@ -2,6 +2,8 @@
 
 
 ## 4.0.0-SNAPSHOT (development)
+- Update Groovy 6.0.1 -> 6.0.2. Preserve normal scalar property assignment and List-valued column
+  assignment with compatible metaclass delegation.
 - Update the shared JaCoCo agent to 0.8.16.
 - `putAt` append now adds a complete row, padding other columns with null. For example, on a two-row matrix `m[2, 'a'] = 9` creates row 2 in every column. Appends into non-rectangular matrices and fractional indices throw `IllegalArgumentException`; existing in-range cell writes remain supported.
 - Fix `toCsvString` → `csvString` round trips (`csvString` uses the `quoteString` option, default `'"'`) for quoted embedded row delimiters (including CRLF), escaped quotes and comment-prefixed first-column values. CSV comments containing quotes no longer consume subsequent records. Quotes open only at field start after optional whitespace; a mid-field quote such as `5"pipe` remains literal, while `"ab"c` reads as `abc`. This quote rule also applies to the delimited `data(File/Path/URL/InputStream)` reader paths when `stringQuote` is supplied (default: empty/disabled). Those readers still process physical lines and do not support multiline quoted cells or comment directives. All reader paths still trim cells and map configured NA/null literals to null even when quoted. A stray field-start quote closed on a later line can still merge records; an unclosed quote at EOF warns and recovers physical lines.
@@ -27,7 +29,7 @@
 
 - Preserve nested list typing and Row backing-list behavior under Groovy 6.0.1 static checking.
 
-- Built with Groovy 6.0.1. A Groovy 6 runtime is now required: on Groovy 5, loading `Matrix` fails with `IllegalStateException`, and code paths that do not load `Matrix` first (e.g. `Stat.frequency(List)`) may fail with `NoSuchMethodError`.
+- Built with Groovy 6.0.2. A Groovy 6 runtime is now required: on Groovy 5, loading `Matrix` fails with `IllegalStateException`, and code paths that do not load `Matrix` first (e.g. `Stat.frequency(List)`) may fail with `NoSuchMethodError`.
 - Fix Row sublist assignment bounds and atomicity, and enforce Grid declared types through all row views.
 - Preserve unmatched outer-join keys across value families (e.g. integer 1 vs string '01'); only lossless numeric-to-numeric conversion is permitted.
 - Grid minima now support Comparable strings/dates by default. All list/grid/Matrix min/max paths reject Number/non-Number pairs, including one-character String/Number pairs. Other pairs retain Groovy comparison, including String/GString, Date/Timestamp, and constants of one enum; pass ignoreNonNumerics=true to retain numeric-only behavior (`Stat.min([[1], ['NA'], [3]], [0], true)` returns `[1]`).
