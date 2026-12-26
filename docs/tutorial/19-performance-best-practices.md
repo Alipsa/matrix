@@ -9,7 +9,7 @@ Performance optimization applies to all Matrix modules. The core module is:
 ### Gradle Configuration
 
 ```groovy
-implementation 'org.apache.groovy:groovy:6.0.0'
+implementation 'org.apache.groovy:groovy:6.0.2'
 implementation "se.alipsa.matrix:matrix-core:3.9.0"
 ```
 
@@ -20,7 +20,7 @@ implementation "se.alipsa.matrix:matrix-core:3.9.0"
     <dependency>
         <groupId>org.apache.groovy</groupId>
         <artifactId>groovy</artifactId>
-        <version>6.0.0</version>
+        <version>6.0.2</version>
     </dependency>
     <dependency>
         <groupId>se.alipsa.matrix</groupId>

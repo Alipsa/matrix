@@ -92,7 +92,7 @@ implementation('se.alipsa.matrix:matrix-core')
       <dependency>
          <groupId>org.apache.groovy</groupId>
          <artifactId>groovy-all</artifactId>
-         <version>6.0.0</version>
+         <version>6.0.2</version>
       </dependency>
    </dependencies>
    ...
@@ -109,7 +109,7 @@ modules. It is simpler, but less flexible and brings in more dependencies.
 Groovy version your application uses explicitly:
 
 ```groovy
-implementation('org.apache.groovy:groovy-all:6.0.0') 
+implementation('org.apache.groovy:groovy-all:6.0.2')
 implementation('se.alipsa.matrix:matrix-all:2.6.0')
 ```
 
@@ -120,7 +120,7 @@ implementation('se.alipsa.matrix:matrix-all:2.6.0')
       <dependency>
          <groupId>org.apache.groovy</groupId>
          <artifactId>groovy-all</artifactId>
-         <version>6.0.0</version>
+         <version>6.0.2</version>
       </dependency>
       <dependency>
          <groupId>se.alipsa.matrix</groupId>

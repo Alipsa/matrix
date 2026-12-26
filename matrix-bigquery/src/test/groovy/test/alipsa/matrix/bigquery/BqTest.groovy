@@ -9,7 +9,6 @@ import org.junit.jupiter.api.*
 import se.alipsa.matrix.bigquery.Bq
 import se.alipsa.matrix.core.Matrix
 import se.alipsa.matrix.core.MatrixAssertions
-import se.alipsa.matrix.core.util.Logger
 import se.alipsa.matrix.datasets.Dataset
 
 /**
@@ -30,70 +29,44 @@ import se.alipsa.matrix.datasets.Dataset
 @CompileStatic
 class BqTest {
 
-  @SuppressWarnings('FieldName')
-  private static final Logger log = Logger.getLogger(BqTest)
   private static Bq bq
   private static String projectId
-  private static final String DATASET_NAME = 'BqTestShared'
+  private static ExternalBigQueryFixture fixture
+  private static String DATASET_NAME
 
   @BeforeAll
   static void setupClass() {
-    projectId = System.getenv('GOOGLE_CLOUD_PROJECT')
-    if (projectId == null) {
-      log.warn("GOOGLE_CLOUD_PROJECT env variable not set, cannot run tests!")
-      return
-    }
-    bq = new Bq(true)  // Use async queries for production BigQuery
-
-    // Create shared dataset once for all tests
-    if (!bq.datasetExist(DATASET_NAME)) {
-      bq.createDataset(DATASET_NAME, "Shared test dataset for BqTest suite")
-    }
+    fixture = new ExternalBigQueryFixture()
+    projectId = fixture.projectId
+    DATASET_NAME = fixture.datasetName
+    bq = fixture.bq
   }
 
   @AfterAll
   static void teardownClass() {
-    if (bq != null && DATASET_NAME != null) {
-      // Clean up shared dataset after all tests
-      if (bq.datasetExist(DATASET_NAME)) {
-        bq.dropDataset(DATASET_NAME)
-      }
-    }
+    fixture?.close()
   }
 
   @Test
   void testExample() {
-    if (projectId == null) {
-      log.warn("GOOGLE_CLOUD_PROJECT env variable not set, cannot run test!")
-      return
-    }
-    Matrix m = bq.query("""SELECT CONCAT('https://stackoverflow.com/questions/',
-        CAST(id as STRING)) as url, view_count
-        FROM `bigquery-public-data.stackoverflow.posts_questions`
-        WHERE tags like '%google-bigquery%'
-        ORDER BY view_count DESC
-        LIMIT 10
-        """.stripIndent())
+    bq.execute("""CREATE TABLE `${projectId}.${DATASET_NAME}.questions` AS
+        SELECT id, id * 10 AS view_count, 'google-bigquery' AS tags
+        FROM UNNEST(GENERATE_ARRAY(1, 12)) AS id""")
+    Matrix m = bq.query("""SELECT CONCAT('https://example.test/questions/', CAST(id AS STRING)) AS url,
+        view_count FROM `${projectId}.${DATASET_NAME}.questions`
+        WHERE tags LIKE '%google-bigquery%' ORDER BY view_count DESC LIMIT 10""")
     assertEquals(10, m.rowCount(), "Unexpected row count")
     assertEquals(2, m.columnCount(), "Unexpected column count")
   }
 
   @Test
   void testListProjects() {
-    if (projectId == null) {
-      log.warn("GOOGLE_CLOUD_PROJECT env variable not set, cannot run test!")
-      return
-    }
     List projects = bq.getProjects().collect{it.displayName + ' (' + it.projectId + ')'}
     assertTrue(projects.size() > 0, "Projects are ${String.join('\n',projects)}")
   }
 
   @Test
   void testCreateAndRetrieve() {
-    if (projectId == null) {
-      log.warn("GOOGLE_CLOUD_PROJECT env variable not set, cannot run test!")
-      return
-    }
     Matrix mtcars = Dataset.mtcars()
     bq.dropTable(DATASET_NAME, mtcars)
     bq.saveToBigQuery(mtcars, DATASET_NAME)
@@ -104,10 +77,6 @@ class BqTest {
 
   @Test
   void testCreateAndRetrieveAirquality() {
-    if (projectId == null) {
-      log.warn("GOOGLE_CLOUD_PROJECT env variable not set, cannot run test!")
-      return
-    }
     Matrix airq = Dataset.airquality()
     airq.rename('Solar.R', 'solar_r')
     bq.dropTable(DATASET_NAME, airq)
@@ -119,28 +88,8 @@ class BqTest {
 
   @Test
   void testListTableInfo() {
-    if (projectId == null) {
-      log.warn("GOOGLE_CLOUD_PROJECT env variable not set, cannot run test!")
-      return
-    }
-    List<String> ds = bq.datasets
-    if (ds.size() ==  0) {
-      log.info("No datasets found")
-      return
-    }
-    //println "datasets are"
-    // ds.each { println it }
-    List<String> tableNames = bq.getTableNames(ds[0])
-
-    if (tableNames.size() == 0) {
-      log.info("No tables found in ${ds[0]}")
-      return
-    }
-    //println "Listing tables in ${ds[0]}"
-    //tableNames.each {println it}
-    // println "Table info for tableNames[0]"
-    Matrix tableInfo = bq.getTableInfo(ds[0], tableNames[0])
-    assertNotNull(tableInfo)
-    //println tableInfo.content()
+    bq.execute("CREATE TABLE `${projectId}.${DATASET_NAME}.metadata` (value INT64)")
+    assertTrue(bq.getTableNames(DATASET_NAME).contains('metadata'))
+    assertNotNull(bq.getTableInfo(DATASET_NAME, 'metadata'))
   }
 }

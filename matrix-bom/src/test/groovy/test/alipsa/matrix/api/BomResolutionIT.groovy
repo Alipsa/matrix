@@ -74,6 +74,6 @@ class BomResolutionIT implements ApiItSupport {
         assertFalse(artifact.contains('-SNAPSHOT'), "$property resolved a SNAPSHOT artifact: $location")
       }
     }
-    assertEquals('6.0.1', GroovySystem.version, 'the integration runtime must match the groovy-all pin')
+    assertEquals('6.0.2', GroovySystem.version, 'the integration runtime must match the groovy-all pin')
   }
 }

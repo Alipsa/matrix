@@ -20,6 +20,7 @@ import com.google.auth.oauth2.GoogleCredentials
 import com.google.cloud.NoCredentials
 import com.google.cloud.bigquery.BigQuery
 import com.google.cloud.bigquery.BigQueryError
+import com.google.cloud.bigquery.BigQueryException
 import com.google.cloud.bigquery.BigQueryOptions
 import com.google.cloud.bigquery.Job
 import com.google.cloud.bigquery.JobId
@@ -39,6 +40,37 @@ import se.alipsa.matrix.core.Matrix
  */
 @CompileStatic
 class BqErrorHandlingTest {
+
+  @Test
+  void sdkWaitFailureUsesTerminalJobStatusWithoutResubmitting() {
+    BigQuery service = mock(BigQuery)
+    Job waiting = mock(Job)
+    Job completed = mock(Job)
+    JobStatus status = mock(JobStatus)
+    JobId id = JobId.newBuilder().setProject('matrix-project').setLocation('EU').setJob('failed-load').build()
+    BigQueryException failure = new BigQueryException(400, 'load failed')
+    when(waiting.jobId).thenReturn(id)
+    when(waiting.waitFor()).thenThrow(failure)
+    when(service.getJob(id)).thenReturn(completed)
+    when(completed.status).thenReturn(status)
+    when(status.state).thenReturn(JobStatus.State.DONE)
+    when(status.error).thenReturn(new BigQueryError('invalid', 'row 1', 'bad input'))
+    Bq bq = new Bq(service, 'matrix-project')
+    LoadJobFailedException exception = assertThrows(LoadJobFailedException) {
+      bq.waitForLoadJobAndGetStats(waiting, TableId.of('analytics', 'events'))
+    }
+    assertTrue(exception.message.contains('bad input'))
+    assertSame(failure, exception.cause)
+    when(status.state).thenReturn(JobStatus.State.RUNNING)
+    BqException unknown = assertThrows(BqException) {
+      bq.waitForLoadJobAndGetStats(waiting, TableId.of('analytics', 'events'))
+    }
+    assertFalse(unknown instanceof LoadJobFailedException)
+    when(service.getJob(id)).thenThrow(new BigQueryException(503, 'unavailable'))
+    assertSame(failure, assertThrows(BqException) {
+      bq.waitForLoadJobAndGetStats(waiting, TableId.of('analytics', 'events'))
+    }.cause)
+  }
 
   @Test
   void flushFailureAbandonsUploadWithoutFinalizingIt() {
@@ -179,7 +211,11 @@ class BqErrorHandlingTest {
       bq.waitForLoadJobAndGetStats(waitingJob, tableId)
     }
 
-    assertEquals("Load job completed without statistics for ${tableId}", missingStatistics.message)
+    assertEquals("Unable to determine load-job outcome for ${tableId}", missingStatistics.message)
+    when(completedJob.status).thenReturn(mock(JobStatus))
+    assertEquals("Load job completed without statistics for ${tableId}", assertThrows(BqException) {
+      bq.waitForLoadJobAndGetStats(waitingJob, tableId)
+    }.message)
   }
 
   @Test
@@ -201,21 +237,13 @@ class BqErrorHandlingTest {
   }
 
   @Test
-  void synchronousQueryAndExecuteRestoreTheInterruptFlag() {
+  void synchronousQueryRestoresTheInterruptFlagWithoutWriteWarnings() {
     Bq bq = new Bq(fakeBigQueryThatInterrupts(), 'matrix-project')
-
     try {
-      BqException executeFailure = assertThrows(BqException) {
-        bq.execute('delete from analytics.events')
-      }
-      assertTrue(executeFailure.cause instanceof InterruptedException)
-      assertTrue(Thread.currentThread().isInterrupted())
-      Thread.interrupted()
-
-      BqException queryFailure = assertThrows(BqException) {
-        bq.query('select * from analytics.events')
-      }
-      assertTrue(queryFailure.cause instanceof InterruptedException)
+      BqException failure = assertThrows(BqException) { bq.query('select * from analytics.events') }
+      assertTrue(failure.cause instanceof InterruptedException)
+      assertTrue(failure.message.contains('Query request interrupted'))
+      assertFalse(failure.message.contains('do not retry'))
       assertTrue(Thread.currentThread().isInterrupted())
     } finally {
       Thread.interrupted()

@@ -17,4 +17,13 @@ class LoadJobFailedException extends BqException {
   LoadJobFailedException(String message) {
     super(message)
   }
+
+  /**
+   * Creates a confirmed load failure retaining the SDK wait failure.
+   * @param message BigQuery error details
+   * @param cause the original wait failure, or null
+   */
+  LoadJobFailedException(String message, Throwable cause) {
+    super(message, cause)
+  }
 }

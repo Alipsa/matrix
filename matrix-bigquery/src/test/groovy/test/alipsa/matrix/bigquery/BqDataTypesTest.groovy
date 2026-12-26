@@ -15,7 +15,6 @@ import se.alipsa.matrix.bigquery.TypeMapper
 import se.alipsa.matrix.core.Column
 import se.alipsa.matrix.core.ListConverter
 import se.alipsa.matrix.core.Matrix
-import se.alipsa.matrix.core.util.Logger
 
 import java.math.RoundingMode
 import java.sql.Time
@@ -31,36 +30,18 @@ import java.time.ZonedDateTime
 @CompileStatic
 class BqDataTypesTest {
 
-  @SuppressWarnings('FieldName')
-  private static final Logger log = Logger.getLogger(BqDataTypesTest)
-  static String datasetName = 'BqDataTypesTest'
+  private static ExternalBigQueryFixture fixture
+  static String datasetName
+
   @BeforeAll
   static void setup() {
-    String projectId = System.getenv('GOOGLE_CLOUD_PROJECT')
-    if (projectId == null) {
-      log.warn("GOOGLE_CLOUD_PROJECT env variable not set, cannot run test!")
-      return
-    }
-    Bq bq = new Bq(true)  // Use async queries for production BigQuery
-
-    if (!bq.datasetExist(datasetName)) {
-      bq.createDataset(datasetName)
-    }
-    assertTrue(bq.datasetExist(datasetName))
+    fixture = new ExternalBigQueryFixture()
+    datasetName = fixture.datasetName
   }
 
   @AfterAll
   static void tearDown() {
-    String projectId = System.getenv('GOOGLE_CLOUD_PROJECT')
-    if (projectId == null) {
-      log.warn("GOOGLE_CLOUD_PROJECT env variable not set, cannot run test!")
-      return
-    }
-    Bq bq = new Bq(true)  // Use async queries for production BigQuery
-    if (bq.datasetExist(datasetName)) {
-      bq.dropDataset(datasetName)
-    }
-    assertFalse(bq.datasetExist(datasetName))
+    fixture?.close()
   }
 
   // === Number Classes ===
@@ -107,10 +88,6 @@ class BqDataTypesTest {
 
   void testSingleDataType(List list, Class type, String columnName) {
     String projectId = System.getenv('GOOGLE_CLOUD_PROJECT')
-    if (projectId == null) {
-      log.warn("GOOGLE_CLOUD_PROJECT env variable not set, cannot run test!")
-      return
-    }
     Bq bq = new Bq(true)  // Use async queries for production BigQuery
     Matrix m = Matrix.builder(columnName+type.simpleName.replace('[]', 's')).data(
         (columnName): list
@@ -232,13 +209,7 @@ class BqDataTypesTest {
   @Test
   void testComplexData() {
     String projectId = System.getenv('GOOGLE_CLOUD_PROJECT')
-    if (projectId == null) {
-      log.warn("GOOGLE_CLOUD_PROJECT env variable not set, cannot run test!")
-      return
-    }
     Bq bq = new Bq(true)  // Use async queries for production BigQuery
-    String datasetName = 'BqTestComplexData'
-    bq.createDataset(datasetName)
     assertTrue(bq.datasetExist(datasetName))
 
 

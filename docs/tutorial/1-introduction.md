@@ -98,7 +98,7 @@ If you're using the Matrix library from Java, you'll need to add the Groovy core
 
 ```groovy
 // For Gradle
-implementation('org.apache.groovy:groovy:6.0.0')
+implementation('org.apache.groovy:groovy:6.0.2')
 ```
 
 ```xml
@@ -106,7 +106,7 @@ implementation('org.apache.groovy:groovy:6.0.0')
 <dependency>
     <groupId>org.apache.groovy</groupId>
     <artifactId>groovy</artifactId>
-    <version>6.0.0</version>
+    <version>6.0.2</version>
 </dependency>
 ```
 

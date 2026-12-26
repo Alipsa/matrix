@@ -4,7 +4,7 @@
 ## v0.3.0-SNAPSHOT (development)
 - Preserve mixed column class metadata under Groovy 6.0.1 generic inference.
 
-- Built with Groovy 6.0.0. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.
+- Built with Groovy 6.0.2. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.
 - Requires matrix-core 4.0.0 or later (development dependency 4.0.0-SNAPSHOT).
   Publish core as an API dependency because Smile is excluded from matrix-bom.
   Direct Maven core declarations must select 4.0.0+ to avoid nearest-wins downgrades.

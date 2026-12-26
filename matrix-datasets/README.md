@@ -8,8 +8,8 @@ Includes mtcars, iris, PlantGrowth, ToothGrowth, USArrests, diamonds, mpg, and m
 ## Setup
 Gradle:
 ```groovy
-implementation 'org.apache.groovy:groovy:6.0.0'
-implementation 'org.apache.groovy:groovy-ginq:6.0.0'
+implementation 'org.apache.groovy:groovy:6.0.2'
+implementation 'org.apache.groovy:groovy-ginq:6.0.2'
 implementation 'se.alipsa.matrix:matrix-core:3.9.0'
 implementation 'se.alipsa.matrix:matrix-datasets:2.2.1'
 ```
@@ -19,12 +19,12 @@ Maven:
   <dependency>
       <groupId>org.apache.groovy</groupId>
       <artifactId>groovy</artifactId>
-      <version>6.0.0</version>
+      <version>6.0.2</version>
   </dependency>
   <dependency>
       <groupId>org.apache.groovy</groupId>
       <artifactId>groovy-ginq</artifactId>
-      <version>6.0.0</version>
+      <version>6.0.2</version>
   </dependency>
   <dependency>
       <groupId>se.alipsa.matrix</groupId>
