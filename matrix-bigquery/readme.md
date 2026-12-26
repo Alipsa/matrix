@@ -99,6 +99,9 @@ Unavailable or incomplete metadata still raises `BqException`; a parent count ca
 statements' effects and is not a safe fallback. Neither API submits the SQL again to obtain counts.
 Standalone DML uses the same affected-row statistics in synchronous and asynchronous mode.
 A script explicitly reporting zero child jobs returns zero.
+An SDK query exception can occur after submission while waiting or fetching results. Such failures
+and interrupted waits warn that SQL may still complete or may already have completed; reconcile
+the outcome before retrying. Interrupts preserve the thread interrupt flag and original cause.
 For a successful script that handles an error with `EXCEPTION`, failed leaf statements contribute
 zero; successful DML before the error and in the handler still contributes to the total.
 

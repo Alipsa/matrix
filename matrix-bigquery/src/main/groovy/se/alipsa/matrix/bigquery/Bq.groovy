@@ -104,8 +104,6 @@ class Bq {
 
   private static final Logger log = Logger.getLogger(Bq)
   static final String ENABLE_PROGRESS_BAR_PROPERTY = 'bigquery.enable_progress_bar'
-  private static final String QUERY_EXECUTION_FAILED = 'Query execution failed due to error: '
-  private static final String QUERY_FAILED = 'Query failed due to error: '
   private static final String ENABLE_WRITE_API_PROPERTY = 'bigquery.enable_write_api'
   private static final String TRUE_VALUE = 'true'
   private static final String FALSE_VALUE = 'false'
@@ -371,9 +369,9 @@ class Bq {
       }
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt()
-      throw new BqException("${QUERY_EXECUTION_FAILED}${e.message}", e)
+      throw queryOutcomeUnknown("Query execution or result retrieval failed: ${e.message}", e)
     } catch (BigQueryException e) {
-      throw new BqException("${QUERY_EXECUTION_FAILED}${e.message}", e)
+      throw queryOutcomeUnknown("Query execution or result retrieval failed: ${e.message}", e)
     }
     try {
       if (useAsyncQueries) {
@@ -435,12 +433,16 @@ class Bq {
     if (!(stats instanceof JobStatistics.QueryStatistics)) {
       return false
     }
-    if (stats.statementType == null && stats.dmlStats == null) {
+    if (!hasStatementMetadata(stats)) {
       return false
     }
     !isDml(stats) || job.status.error != null || stats.numDmlAffectedRows != null ||
         stats.dmlStats?.insertedRowCount != null || stats.dmlStats?.updatedRowCount != null ||
         stats.dmlStats?.deletedRowCount != null
+  }
+
+  private static boolean hasStatementMetadata(JobStatistics.QueryStatistics stats) {
+    stats.statementType != null || stats.dmlStats != null
   }
 
   private static boolean isDml(JobStatistics.QueryStatistics stats) {
@@ -462,7 +464,7 @@ class Bq {
         }
         children++
         JobStatistics.QueryStatistics stats = queryStatistics(child)
-        if (stats == null || (stats.statementType == null && stats.dmlStats == null)) {
+        if (!hasStatementMetadata(stats)) {
           throw countUnavailable(child.jobId)
         }
         // The successful root may have caught a child's error. Failed leaf statements affect
@@ -500,6 +502,10 @@ class Bq {
     }
   }
 
+  private static BqException queryOutcomeUnknown(String message, Throwable cause) {
+    new BqException("${message}; SQL may still complete or may already have completed; do not retry the SQL blindly.", cause)
+  }
+
   private static BqException countUnavailable(JobId jobId, Throwable cause = null) {
     new BqException("SQL completed but its row count is unavailable for job ${jobId}; do not retry the SQL blindly.", cause)
   }
@@ -532,7 +538,7 @@ class Bq {
       queryJob.waitFor()
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt()
-      throw new BqException('Interrupted while waiting for BigQuery query job', e)
+      throw queryOutcomeUnknown('Interrupted while waiting for BigQuery query job', e)
     }
   }
 
@@ -574,9 +580,9 @@ class Bq {
       return convertToMatrix(result)
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt()
-      throw new BqException("${QUERY_FAILED}${e.message}", e)
+      throw queryOutcomeUnknown("Query execution or result retrieval failed: ${e.message}", e)
     } catch (BigQueryException e) {
-      throw new BqException("${QUERY_FAILED}${e.message}", e)
+      throw queryOutcomeUnknown("Query execution or result retrieval failed: ${e.message}", e)
     }
   }
 

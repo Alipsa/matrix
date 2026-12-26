@@ -245,6 +245,8 @@ class BqErrorHandlingTest {
         bq.execute('delete from analytics.events')
       }
       assertTrue(executeFailure.cause instanceof InterruptedException)
+      assertTrue(executeFailure.message.contains('SQL may still complete'))
+      assertTrue(executeFailure.message.contains('do not retry the SQL blindly'))
       assertTrue(Thread.currentThread().isInterrupted())
       Thread.interrupted()
 
@@ -252,6 +254,8 @@ class BqErrorHandlingTest {
         bq.query('select * from analytics.events')
       }
       assertTrue(queryFailure.cause instanceof InterruptedException)
+      assertTrue(queryFailure.message.contains('SQL may still complete'))
+      assertTrue(queryFailure.message.contains('do not retry the SQL blindly'))
       assertTrue(Thread.currentThread().isInterrupted())
     } finally {
       Thread.interrupted()

@@ -193,17 +193,45 @@ class ExecutionCountTest {
 
   @Test
   @CompileStatic
-  void submissionErrorsDoNotClaimSqlMayHaveCompleted() {
+  void sdkQueryErrorsReportUncertainExecutionOutcome() {
     [false, true].each { boolean async ->
       BigQuery service = mock(BigQuery)
-      when(service.query(any(QueryJobConfiguration))).thenThrow(new BigQueryException(400, 'invalid SQL'))
-      when(service.create(any(JobInfo))).thenThrow(new BigQueryException(403, 'denied'))
+      when(service.query(any(QueryJobConfiguration))).thenThrow(new BigQueryException(503, 'result retrieval failed'))
+      Job accepted = job('accepted-job', 'UPDATE', 1L)
+      stubCreate(service, accepted)
+      when(accepted.waitFor()).thenThrow(new BigQueryException(503, 'wait failed'))
       BqException failure = assertThrows(BqException) {
-        new Bq(service, 'test-project', async).executeLarge('invalid SQL')
+        new Bq(service, 'test-project', async).executeLarge('UPDATE values')
       }
-      assertTrue(failure.message.startsWith('Query execution failed'))
-      assertFalse(failure.message.contains('completed'))
+      assertTrue(failure.message.contains('SQL may still complete'))
+      assertTrue(failure.message.contains('do not retry the SQL blindly'))
       assertInstanceOf(BigQueryException, failure.cause)
+    }
+  }
+
+  @Test
+  void interruptedQueryWaitsPreserveCauseAndWarnAgainstRetries() {
+    [false, true].each { boolean async ->
+      BigQuery service = mock(BigQuery)
+      InterruptedException interruption = new InterruptedException('wait interrupted')
+      if (async) {
+        Job parent = job('interrupted-parent', 'SCRIPT', null)
+        stubCreate(service, parent)
+        when(parent.waitFor()).thenThrow(interruption)
+      } else {
+        when(service.query(any(QueryJobConfiguration))).thenThrow(interruption)
+      }
+      try {
+        BqException failure = assertThrows(BqException) {
+          new Bq(service, 'test-project', async).executeLarge('UPDATE values')
+        }
+        assertSame(interruption, failure.cause)
+        assertTrue(Thread.currentThread().isInterrupted())
+        assertTrue(failure.message.contains('SQL may still complete'))
+        assertTrue(failure.message.contains('do not retry the SQL blindly'))
+      } finally {
+        Thread.interrupted()
+      }
     }
   }
 
