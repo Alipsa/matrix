@@ -1,0 +1,32 @@
+name: BigQuery emulator main baseline
+
+on:
+  push:
+    branches:
+      - ci/pr495-emulator-main-baseline
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Verify Docker
+        run: docker version
+      - name: Run emulator tests
+        run: ./gradlew :matrix-bigquery:externalTest --tests 'test.alipsa.matrix.bigquery.BqTestContainerTest'
+      - name: Upload emulator test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bigquery-emulator-reports
+          path: matrix-bigquery/build/reports/tests/externalTest
