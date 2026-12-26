@@ -16,17 +16,13 @@ class ExecutionCountTest {
   void synchronousCountsDoNotWrap() {
     BigQuery staticService = mock(BigQuery)
     Job staticJob = job('static-select', 'SELECT', null)
-    TableResult staticResult = mock(TableResult)
-    when(staticResult.totalRows).thenReturn(1L)
-    when(staticJob.getQueryResults()).thenReturn(staticResult)
+    stubCountResults(staticService, staticJob.jobId, 1L)
     stubCreate(staticService, staticJob)
     staticOverloads(new Bq(staticService, 'test-project'))
     [0L, Integer.MAX_VALUE as long, 2_147_483_648L, 3_000_000_000L].each { long count ->
       BigQuery service = mock(BigQuery)
       Job select = job('select', 'SELECT', null)
-      TableResult result = mock(TableResult)
-      when(result.totalRows).thenReturn(count)
-      when(select.getQueryResults()).thenReturn(result)
+      stubCountResults(service, select.jobId, count)
       stubCreate(service, select)
       Bq bq = new Bq(service, 'test-project')
       assertEquals(count, bq.executeLarge('SELECT value'))
@@ -44,8 +40,7 @@ class ExecutionCountTest {
   void asyncSelectCountsAndMissingMetadataAreExplicit() {
     BigQuery service = mock(BigQuery)
     Job select = job('select', 'SELECT', null)
-    TableResult result = mock(TableResult)
-    when(select.getQueryResults()).thenReturn(result)
+    QueryResponse result = stubCountResults(service, select.jobId, 0L)
     stubCreate(service, select)
     Bq bq = new Bq(service, 'test-project', true)
     [0L, Integer.MAX_VALUE as long, 2_147_483_648L, 3_000_000_000L].each { long count ->
@@ -388,6 +383,34 @@ class ExecutionCountTest {
   }
 
   @Test
+  @CompileStatic
+  void selectCountsRequestZeroRowsWithoutDestinationTableDownloads() {
+    [false, true].each { boolean async ->
+      BigQuery service = mock(BigQuery)
+      Job select = job('regional-select', 'SELECT', null, 'europe-north1')
+      stubCreate(service, select)
+      stubCountResults(service, select.jobId, 3_000_000_000L)
+      assertEquals(3_000_000_000L, new Bq(service, 'test-project', async).executeLarge('SELECT value'))
+      verify(service).getQueryResults(select.jobId, BigQuery.QueryResultsOption.pageSize(0L))
+      verify(select, never()).getQueryResults()
+    }
+  }
+
+  @Test
+  void incompleteOrErrorResponsesDoNotBecomeZeroCounts() {
+    BigQuery service = mock(BigQuery)
+    Job select = job('incomplete-select', 'SELECT', null)
+    stubCreate(service, select)
+    QueryResponse response = stubCountResults(service, select.jobId, 42L)
+    Bq bq = new Bq(service, 'test-project')
+    when(response.completed).thenReturn(false)
+    assertTrue(assertThrows(BqException) { bq.executeLarge('SELECT value') }.message.contains('count is unavailable'))
+    when(response.completed).thenReturn(true)
+    when(response.errors).thenReturn(com.google.common.collect.ImmutableList.of(new BigQueryError('backendError', null, 'test error')))
+    assertTrue(assertThrows(BqException) { bq.executeLarge('SELECT value') }.message.contains('count is unavailable'))
+  }
+
+  @Test
   void scriptsReuseCompleteListedMetadataAndFetchOnlyMissingDetails() {
     BigQuery service = mock(BigQuery)
     Job parent = job('listed-parent', 'SCRIPT', null)
@@ -440,6 +463,19 @@ class ExecutionCountTest {
   private static Bq scriptClient(BigQuery service, Job parent, boolean async) {
     stubCreate(service, parent)
     new Bq(service, 'test-project', async)
+  }
+
+  private static QueryResponse stubCountResults(BigQuery service, JobId id, long count) {
+    QueryResponse response = mock(QueryResponse)
+    when(response.completed).thenReturn(true)
+    when(response.totalRows).thenReturn(count)
+    stubCountResponse(service, id, response)
+    response
+  }
+
+  @CompileStatic
+  private static void stubCountResponse(BigQuery service, JobId id, QueryResponse response) {
+    when(service.getQueryResults(id, BigQuery.QueryResultsOption.pageSize(0L))).thenReturn(response)
   }
 
   @CompileStatic

@@ -3,6 +3,7 @@ package se.alipsa.matrix.bigquery
 import static se.alipsa.matrix.bigquery.TypeMapper.*
 
 import groovy.json.JsonOutput
+import groovy.transform.CompileDynamic
 import groovy.transform.PackageScope
 
 import com.fasterxml.jackson.core.JsonEncoding
@@ -376,7 +377,17 @@ class Bq {
     if (isDml(stats)) {
       return countDml(job, stats)
     }
-    job.getQueryResults().totalRows
+    QueryResponse response = bigQuery.getQueryResults(job.jobId, BigQuery.QueryResultsOption.pageSize(0L))
+    queryResponseRowCount(response, job.jobId)
+  }
+
+  // SDK 2.80.0 exposes QueryResponse but its accessors are package-private.
+  @CompileDynamic
+  private static long queryResponseRowCount(QueryResponse response, JobId jobId) throws BqException {
+    if (response == null || !response.completed || response.errors) {
+      throw countUnavailable(jobId)
+    }
+    response.totalRows
   }
 
   private static boolean isScript(Job job) {

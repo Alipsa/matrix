@@ -135,7 +135,7 @@ class BqTestContainerTest {
           [4L, 'Delta']
       ])
     }
-    assertTrue(ex.message.contains('Write outcome is unknown'))
+    assertTrue(ex.message.contains('Write outcome is unknown'), ex.message)
   }
 
   /**
@@ -151,7 +151,7 @@ class BqTestContainerTest {
           [4L, 'Delta']
       ])
     }
-    assertTrue(ex.message.contains('Write outcome is unknown'))
+    assertTrue(ex.message.contains('Write outcome is unknown'), ex.message)
   }
 
   @Test
