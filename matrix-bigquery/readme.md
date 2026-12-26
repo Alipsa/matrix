@@ -176,8 +176,14 @@ Bq bq = new Bq(true)  // Enable async queries
 
 Both modes wait for completion before returning. The mode controls `query()` reads;
 `execute`/`executeLarge` always submit explicit jobs for reliable counts and outcome recovery.
-Emulator compatibility is checked by the dedicated BigQuery emulator CI workflow; local execution
-requires Docker and `./gradlew :matrix-bigquery:externalTest --tests 'test.alipsa.matrix.bigquery.BqTestContainerTest'`.
+**BigQuery emulators are currently unsupported for 0.8.0.** A Docker-backed check against
+`goccy/bigquery-emulator:0.6.6` failed three of six tests: explicit-job result retrieval lacks
+SDK-required destination metadata, and two write-fallback assertions fail. Use a real BigQuery
+project for supported validation.
+
+The manual BigQuery emulator diagnostics workflow retains the compatibility suite. With Docker,
+run `./gradlew :matrix-bigquery:externalTest --tests 'test.alipsa.matrix.bigquery.BqTestContainerTest'`
+to reproduce those known failures; it is not a release gate.
 See the [BqTest](src/test/groovy/test/alipsa/matrix/bigquery/BqTest.groovy) for more usage examples.
 
 ## Integration and release validation
@@ -197,7 +203,8 @@ The release gate requires a nonblank project and usable ADC and excludes `flaky`
 an unset variable falls back to the active gcloud project. An explicitly blank project is an
 error. `release.sh` requires this gate to pass before publishing.
 
-To intentionally run the full real-cloud and emulator suite, start Docker and run:
+For diagnostics, the full task includes the unsupported emulator cases and is expected to fail
+with emulator 0.6.6. With Docker available, run:
 
 ```bash
 ./gradlew :matrix-bigquery:externalTest --rerun-tasks

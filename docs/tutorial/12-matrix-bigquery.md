@@ -88,6 +88,9 @@ and retrieve results separately. Both modes wait before returning. `execute`/`ex
 submit explicit jobs and recover using the server-returned ID, including regional location.
 Use those methods for statements with side effects; use `query()` for reads.
 
+BigQuery emulators are currently unsupported for 0.8.0. Use a real BigQuery project for validation;
+the manual emulator diagnostics suite has known explicit-job and write-fallback failures.
+
 For explicit jobs, confirmed DONE status with an error reports a definite execution failure. A successful DONE job
 resumes counting or result retrieval without submitting SQL again. Unknown status and interrupted
 waits report uncertainty and the job ID; reconcile these outcomes before retrying statements
@@ -282,9 +285,11 @@ stores Instant/Timestamp values at microsecond precision, truncating extra fract
 A confirmed failed load raises `LoadJobFailedException` with server details; an unknown outcome
 raises `BqException`. Reconcile unknown outcomes instead of blindly resubmitting writes.
 
-## Emulator and test-oriented configuration
+## Unsupported emulator diagnostics
 
-The BigQuery emulator usually works best with sync queries and `InsertAll`.
+Emulators are currently unsupported for 0.8.0. This configuration is for manual diagnostics;
+explicit-job results and write-fallback checks have known failures. Use a real BigQuery project
+for supported release validation.
 
 ```groovy
 import com.google.cloud.NoCredentials
@@ -297,7 +302,6 @@ System.setProperty('bigquery.enable_progress_bar', 'false')
 BigQueryOptions options = BigQueryOptions.newBuilder()
     .setProjectId('emulator-project')
     .setHost('http://localhost:9050')
-    .setLocation('http://localhost:9050')
     .setCredentials(NoCredentials.getInstance())
     .build()
 

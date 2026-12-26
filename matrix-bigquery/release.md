@@ -25,7 +25,10 @@
   reconciliation before retrying statements with side effects.
 - Restore default `query()` reads to the SDK call without an explicit job ID or added metadata
   lookups, preserving its eligible fast path. Use execute/executeLarge for side effects and
-  explicit outcome recovery. Add Docker-backed emulator verification in CI.
+  explicit outcome recovery.
+- Mark BigQuery emulators unsupported for 0.8.0 after Docker verification failed three of six
+  tests against emulator 0.6.6 (explicit-job destination metadata and write-fallback behavior).
+  Retain a manual diagnostics workflow; release validation uses real BigQuery.
 - Serialize Float/Double NaN and infinities as quoted BigQuery FLOAT64 values on both write paths.
 - Report confirmed failed loads as `LoadJobFailedException`, retaining SDK causes and server
   error details; uncertain outcomes remain `BqException` and are never resubmitted automatically.

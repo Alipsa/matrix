@@ -192,7 +192,11 @@ stores Instant/Timestamp values at microsecond precision, truncating extra fract
 A confirmed failed load raises `LoadJobFailedException` with server details; an unknown outcome
 raises `BqException`. Reconcile unknown outcomes instead of blindly resubmitting writes.
 
-## Use the BigQuery emulator
+## Diagnose unsupported emulator behavior
+
+Emulators are currently unsupported for 0.8.0. The configuration below is for manual diagnostics;
+explicit-job results and write-fallback checks have known failures. Use a real BigQuery project
+for supported release validation.
 
 ```groovy
 import com.google.cloud.NoCredentials
@@ -205,14 +209,13 @@ System.setProperty('bigquery.enable_progress_bar', 'false')
 BigQueryOptions options = BigQueryOptions.newBuilder()
     .setProjectId('emulator-project')
     .setHost('http://localhost:9050')
-    .setLocation('http://localhost:9050')
     .setCredentials(NoCredentials.getInstance())
     .build()
 
 Bq bq = new Bq(options)
 ```
 
-The emulator path is usually easiest with:
+The diagnostic configuration uses:
 
 - sync queries (`new Bq(options)`)
 - `bigquery.enable_write_api=false`

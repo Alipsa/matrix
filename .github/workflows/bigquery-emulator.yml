@@ -1,13 +1,6 @@
-name: BigQuery emulator
+name: BigQuery emulator diagnostics
 
 on:
-  pull_request:
-    paths:
-      - 'matrix-bigquery/**'
-      - 'matrix-core/**'
-      - 'gradle/libs.versions.toml'
-      - 'build.gradle'
-      - '.github/workflows/bigquery-emulator.yml'
   workflow_dispatch:
 
 permissions:
