@@ -402,7 +402,8 @@ underlying exception is unavailable through PrintWriter and is not fabricated.
 All internally opened file writers preserve the established encoding replacement
 policy. Malformed input, such as an unpaired UTF-16 high surrogate, is replaced
 when writing UTF-8; a Euro sign written with ISO-8859-1 is also replaced (normally
-with `?`). Actual stream I/O failures still propagate. A null charset is rejected
+with `?`). Actual stream I/O failures still propagate. Null and decode-only
+charsets (such as `x-JISAutoDetect`) are rejected with `IllegalArgumentException`
 for file writes before filesystem side effects; Writer/String destinations
 ignore the charset option.
 

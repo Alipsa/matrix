@@ -176,6 +176,29 @@ class CsvPolishTest {
   }
 
   @Test
+  void decodeOnlyCharsetsAreRejectedBeforeFilesystemSideEffects() {
+    Charset charset = Charset.forName('x-JISAutoDetect')
+    assertFalse(charset.canEncode())
+    File existing = tempDir.resolve('original.csv').toFile()
+    Files.writeString(existing.toPath(), 'original')
+    File absent = tempDir.resolve('absent/nested/target.csv').toFile()
+    [existing, absent].each { File file ->
+      [
+          { CsvWriter.write(matrix).charset(charset).to(file) },
+          { CsvWriter.write(matrix).to(file.toPath(), charset) },
+          { CsvWriter.write(matrix, file, new CsvWriteOptions().charset(charset)) },
+          { new CsvFormatProvider().write(matrix, file, [charset: charset]) }
+      ].each { Closure route ->
+        IllegalArgumentException failure = assertThrows(IllegalArgumentException) { route() }
+        assertEquals("File charset ${charset.name()} does not support encoding", failure.message)
+        assertEquals('original', Files.readString(existing.toPath()))
+        assertFalse(absent.parentFile.parentFile.exists())
+      }
+    }
+    assertEquals('a,b\n1,2\n', CsvWriter.writeString(matrix, new CsvWriteOptions().charset(charset)))
+  }
+
+  @Test
   void deprecatedWritersValidateMatricesBeforeAnyOutput() {
     [null, Matrix.builder().build()].each { Matrix invalid ->
       StringWriter output = new StringWriter()

@@ -10,6 +10,8 @@
   and retain suppressed close failures. Keep encoding replacement behavior for
   malformed or unmappable characters.
 - Validate export formats and file charsets before filesystem side effects.
+  Reject decode-only charsets with `IllegalArgumentException` before directory
+  creation or file truncation.
   Deprecated Writer/PrintWriter overloads now reject null/zero-column matrices
   with `IllegalArgumentException`; null file charsets fail before parent creation.
 - Preserve padded headers and values in RFC4180 and Excel exports. Ordinary

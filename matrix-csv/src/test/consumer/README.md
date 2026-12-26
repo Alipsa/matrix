@@ -3,8 +3,8 @@
 Run from the repository root with Java 21, Maven on PATH, and access to Maven
 Central. These fixtures resolve only the published matrix-csv artifact, without
 consumer-side version overrides. They exercise Gradle module metadata, Gradle
-POM-only resolution, and Maven's transitive compile/runtime trees. No logging provider is
-expected. Update the version expectations alongside intentional dependency changes.
+POM-only resolution, and Maven's transitive compile/runtime trees.
+Update the version expectations alongside intentional dependency changes.
 
 Use a new temporary directory for each run to avoid cached snapshot artifacts:
 

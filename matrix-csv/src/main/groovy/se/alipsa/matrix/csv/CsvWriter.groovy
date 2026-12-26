@@ -327,6 +327,9 @@ class CsvWriter {
     if (charset == null) {
       throw new IllegalArgumentException('File charset must not be null')
     }
+    if (!charset.canEncode()) {
+      throw new IllegalArgumentException("File charset ${charset.name()} does not support encoding")
+    }
     File target = ensureFileOutput(matrix, out)
     writeOwned(openFileWriter(target, charset)) { Writer writer ->
       printRecords(matrix, writer, format, withHeader)
