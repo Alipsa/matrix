@@ -29,6 +29,8 @@
 - Count standalone SELECT results using a zero-row query-results request, avoiding destination
   table metadata and first-page row downloads. Add Docker-backed emulator verification and
   diagnostic exception messages in fallback assertions.
+- Wrap missing SDK query-response accessors in BqException with the completed job ID and original
+  cause. Add offline compatibility coverage using a concrete SDK response to detect BOM drift.
 - Serialize Float/Double NaN and infinities as quoted BigQuery FLOAT64 values on both write paths.
 - Report confirmed failed loads as `LoadJobFailedException`, retaining SDK causes and server
   error details; uncertain outcomes remain `BqException` and are never resubmitted automatically.

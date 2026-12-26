@@ -384,10 +384,14 @@ class Bq {
   // SDK 2.80.0 exposes QueryResponse but its accessors are package-private.
   @CompileDynamic
   private static long queryResponseRowCount(QueryResponse response, JobId jobId) throws BqException {
-    if (response == null || !response.completed || response.errors) {
-      throw countUnavailable(jobId)
+    try {
+      if (response == null || !response.completed || response.errors) {
+        throw countUnavailable(jobId)
+      }
+      response.totalRows
+    } catch (MissingPropertyException | MissingMethodException e) {
+      throw countUnavailable(jobId, e)
     }
-    response.totalRows
   }
 
   private static boolean isScript(Job job) {

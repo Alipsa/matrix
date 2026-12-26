@@ -397,6 +397,49 @@ class ExecutionCountTest {
   }
 
   @Test
+  void realSdkResponsesRetainCompatibleCountAccessors() {
+    [false, true].each { boolean async ->
+      [0L, 1L, 3L, 250_000L, 3_000_000_000L].each { long count ->
+        BigQuery service = mock(BigQuery)
+        Job select = job('real-sdk-response', 'SELECT', null, 'europe-north1')
+        stubCreate(service, select)
+        stubCountResponse(service, select.jobId, QueryResponseFixture.create(true, count))
+        Bq bq = new Bq(service, 'test-project', async)
+        assertEquals(count, bq.executeLarge('SELECT value'))
+        if (count <= Integer.MAX_VALUE) {
+          assertEquals(count, bq.execute('SELECT value'))
+        } else {
+          assertThrows(BqException) { bq.execute('SELECT value') }
+        }
+      }
+    }
+  }
+
+  @Test
+  void missingSdkAccessorsAreWrappedWithJobContextAndOriginalCause() {
+    List<RuntimeException> failures = [
+        new MissingPropertyException('completed', QueryResponse),
+        new MissingMethodException('getCompleted', QueryResponse, new Object[0])
+    ]
+    [false, true].each { boolean async ->
+      failures.each { RuntimeException accessorFailure ->
+        BigQuery service = mock(BigQuery)
+        Job select = job('changed-sdk-response', 'SELECT', null)
+        stubCreate(service, select)
+        QueryResponse response = stubCountResults(service, select.jobId, 1L)
+        when(response.completed).thenThrow(accessorFailure)
+        Bq bq = new Bq(service, 'test-project', async)
+        [ { bq.executeLarge('SELECT value') }, { bq.execute('SELECT value') } ].each { Closure action ->
+          BqException failure = assertThrows(BqException, action)
+          assertTrue(failure.message.contains('count is unavailable'))
+          assertTrue(failure.message.contains('changed-sdk-response'))
+          assertSame(accessorFailure, failure.cause)
+        }
+      }
+    }
+  }
+
+  @Test
   void incompleteOrErrorResponsesDoNotBecomeZeroCounts() {
     BigQuery service = mock(BigQuery)
     Job select = job('incomplete-select', 'SELECT', null)
