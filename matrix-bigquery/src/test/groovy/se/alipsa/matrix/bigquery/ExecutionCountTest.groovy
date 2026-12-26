@@ -179,6 +179,84 @@ class ExecutionCountTest {
     assertTrue(failure.message.contains('parent'))
   }
 
+  @Test
+  void synchronousDmlUsesTheSameMetadataCountsAsAsync() {
+    BigQuery service = mock(BigQuery)
+    Job dml = job('sync-dml', 'MERGE', null)
+    when(dml.statistics.dmlStats).thenReturn(DmlStats.newBuilder().setInsertedRowCount(2L)
+        .setUpdatedRowCount(3L).setDeletedRowCount(4L).build())
+    when(service.getJob(dml.jobId)).thenReturn(dml)
+    Bq bq = scriptClient(service, dml, false)
+    assertEquals(9L, bq.executeLarge('MERGE values'))
+    assertEquals(9, bq.execute('MERGE values'))
+  }
+
+  @Test
+  @CompileStatic
+  void submissionErrorsDoNotClaimSqlMayHaveCompleted() {
+    [false, true].each { boolean async ->
+      BigQuery service = mock(BigQuery)
+      when(service.query(any(QueryJobConfiguration))).thenThrow(new BigQueryException(400, 'invalid SQL'))
+      when(service.create(any(JobInfo))).thenThrow(new BigQueryException(403, 'denied'))
+      BqException failure = assertThrows(BqException) {
+        new Bq(service, 'test-project', async).executeLarge('invalid SQL')
+      }
+      assertTrue(failure.message.startsWith('Query execution failed'))
+      assertFalse(failure.message.contains('completed'))
+      assertInstanceOf(BigQueryException, failure.cause)
+    }
+  }
+
+  @Test
+  void scriptsReuseCompleteListedMetadataAndFetchOnlyMissingDetails() {
+    BigQuery service = mock(BigQuery)
+    Job parent = job('listed-parent', 'SCRIPT', null)
+    Job complete = job('listed-update', 'UPDATE', 3L)
+    Job partial = job('partial-update', 'UPDATE', null)
+    Job detailed = job('partial-update', 'UPDATE', 2L)
+    when(service.getJob(partial.jobId)).thenReturn(detailed)
+    when(service.listJobs(BigQuery.JobListOption.parentJobId('listed-parent')))
+        .thenReturn(new PageImpl(null, null, [complete, partial]))
+    stubCreate(service, parent)
+    assertEquals(5L, new Bq(service, 'test-project', true).executeLarge('script'))
+    verify(service, never()).getJob(complete.jobId)
+    verify(service, times(1)).getJob(partial.jobId)
+  }
+
+  @Test
+  void nonQueryChildStatisticsFailWithJobContext() {
+    BigQuery service = mock(BigQuery)
+    Job parent = job('query-parent', 'SCRIPT', null)
+    Job child = job('non-query-child', 'SELECT', null)
+    when(child.statistics).thenReturn(mock(JobStatistics.LoadStatistics))
+    when(service.getJob(child.jobId)).thenReturn(child)
+    when(service.listJobs(BigQuery.JobListOption.parentJobId('query-parent')))
+        .thenReturn(new PageImpl(null, null, [child]))
+    stubCreate(service, parent)
+    BqException failure = assertThrows(BqException) {
+      new Bq(service, 'test-project', true).executeLarge('script')
+    }
+    assertTrue(failure.message.contains('non-query-child'))
+    assertTrue(failure.message.contains('count is unavailable'))
+  }
+
+  @Test
+  void explicitlyEmptyScriptsReturnZeroButMissingChildrenStillFail() {
+    [false, true].each { boolean async ->
+      BigQuery service = mock(BigQuery)
+      Job parent = job('empty-parent', 'SCRIPT', null)
+      when(parent.statistics.numChildJobs).thenReturn(0L)
+      when(service.getJob(parent.jobId)).thenReturn(parent)
+      when(service.listJobs(BigQuery.JobListOption.parentJobId('empty-parent')))
+          .thenReturn(new PageImpl(null, null, []))
+      Bq bq = scriptClient(service, parent, async)
+      assertEquals(0L, bq.executeLarge('BEGIN END;'))
+      assertEquals(0, bq.execute('BEGIN END;'))
+      when(parent.statistics.numChildJobs).thenReturn(1L)
+      assertThrows(BqException) { bq.executeLarge('script with missing child') }
+    }
+  }
+
   private static Bq scriptClient(BigQuery service, Job parent, boolean async) {
     stubCreate(service, parent)
     TableResult result = mock(TableResult)

@@ -360,34 +360,46 @@ class Bq {
    * @throws BqException on execution or count-retrieval failure; SQL may already have completed
    */
   long executeLarge(String qry, boolean useLegacySql = false) throws BqException {
+    Job job
+    TableResult result
     try {
       if (useAsyncQueries) {
-        return countQueryJob(runQuery(qry, useLegacySql))
+        job = runQuery(qry, useLegacySql)
+      } else {
+        QueryJobConfiguration config = QueryJobConfiguration.newBuilder(qry).setUseLegacySql(useLegacySql).build()
+        result = bigQuery.query(config)
       }
-      QueryJobConfiguration config = QueryJobConfiguration.newBuilder(qry).setUseLegacySql(useLegacySql).build()
-      TableResult result = bigQuery.query(config)
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt()
+      throw new BqException("${QUERY_EXECUTION_FAILED}${e.message}", e)
+    } catch (BigQueryException e) {
+      throw new BqException("${QUERY_EXECUTION_FAILED}${e.message}", e)
+    }
+    try {
+      if (useAsyncQueries) {
+        return countQueryJob(job)
+      }
       // Query results describe the final statement, not the script parent. Inspect its job
       // metadata when available, without issuing the SQL a second time.
       if (result.jobId != null) {
-        Job job
-        try {
-          job = bigQuery.getJob(result.jobId)
-        } catch (BigQueryException e) {
-          throw countUnavailable(result.jobId, e)
-        }
+        job = bigQuery.getJob(result.jobId)
         if (job == null) {
           throw countUnavailable(result.jobId)
         }
         if (isScript(job)) {
           return countScript(job, [] as Set<String>)
         }
+        JobStatistics.QueryStatistics stats = queryStatistics(job)
+        if (isDml(stats)) {
+          return countDml(job, stats)
+        }
       }
       result.totalRows
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt()
-      throw new BqException("${QUERY_EXECUTION_FAILED}${e.message}", e)
+      throw countUnavailable(job?.jobId ?: result?.jobId, e)
     } catch (BigQueryException e) {
-      throw new BqException("Query execution or count retrieval failed; SQL may already have completed: ${e.message}", e)
+      throw countUnavailable(job?.jobId ?: result?.jobId, e)
     }
   }
 
@@ -395,7 +407,7 @@ class Bq {
     if (isScript(job)) {
       return countScript(job, [] as Set<String>)
     }
-    JobStatistics.QueryStatistics stats = job.getStatistics()
+    JobStatistics.QueryStatistics stats = queryStatistics(job)
     if (isDml(stats)) {
       return countDml(job, stats)
     }
@@ -403,8 +415,32 @@ class Bq {
   }
 
   private static boolean isScript(Job job) {
-    JobStatistics.QueryStatistics stats = job.getStatistics()
+    JobStatistics.QueryStatistics stats = queryStatistics(job)
     stats?.statementType == JobStatistics.QueryStatistics.StatementType.SCRIPT || (stats?.numChildJobs ?: 0L) > 0
+  }
+
+  private static JobStatistics.QueryStatistics queryStatistics(Job job) throws BqException {
+    JobStatistics stats = job.getStatistics()
+    if (!(stats instanceof JobStatistics.QueryStatistics)) {
+      throw countUnavailable(job.jobId)
+    }
+    stats
+  }
+
+  private static boolean hasCountMetadata(Job job) {
+    if (job.status?.state != JobStatus.State.DONE) {
+      return false
+    }
+    JobStatistics stats = job.getStatistics()
+    if (!(stats instanceof JobStatistics.QueryStatistics)) {
+      return false
+    }
+    if (stats.statementType == null && stats.dmlStats == null) {
+      return false
+    }
+    !isDml(stats) || job.status.error != null || stats.numDmlAffectedRows != null ||
+        stats.dmlStats?.insertedRowCount != null || stats.dmlStats?.updatedRowCount != null ||
+        stats.dmlStats?.deletedRowCount != null
   }
 
   private static boolean isDml(JobStatistics.QueryStatistics stats) {
@@ -419,13 +455,13 @@ class Bq {
     long children = 0L
     try {
       for (Job listed : bigQuery.listJobs(BigQuery.JobListOption.parentJobId(parent.jobId.job)).iterateAll()) {
-        // jobs.list may omit detailed statistics. Get each child's full, location-aware metadata.
-        Job child = bigQuery.getJob(listed.jobId)
+        // Reuse complete listed metadata; fetch location-aware details only when needed.
+        Job child = hasCountMetadata(listed) ? listed : bigQuery.getJob(listed.jobId)
         if (child == null || child.status?.state != JobStatus.State.DONE) {
           throw countUnavailable(parent.jobId)
         }
         children++
-        JobStatistics.QueryStatistics stats = child.getStatistics()
+        JobStatistics.QueryStatistics stats = queryStatistics(child)
         if (stats == null || (stats.statementType == null && stats.dmlStats == null)) {
           throw countUnavailable(child.jobId)
         }
@@ -442,7 +478,8 @@ class Bq {
     } catch (BigQueryException | ArithmeticException e) {
       throw countUnavailable(parent.jobId, e)
     }
-    if (children == 0 || (parent.getStatistics().numChildJobs != null && children != parent.getStatistics().numChildJobs)) {
+    Long expectedChildren = queryStatistics(parent).numChildJobs
+    if ((children == 0 && expectedChildren == null) || (expectedChildren != null && children != expectedChildren)) {
       throw countUnavailable(parent.jobId)
     }
     count
@@ -1132,7 +1169,7 @@ class Bq {
       throw new BqException("Unable to determine load-job outcome for ${tableId}", waitFailure)
     }
     BigQueryError primary = status.getError()
-    List<BigQueryError> execErrs = status?.getExecutionErrors()
+    List<BigQueryError> execErrs = status.getExecutionErrors()
 
     if (primary != null || (execErrs != null && !execErrs.isEmpty())) {
       String details = buildErrorDetails(primary, execErrs)

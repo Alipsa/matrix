@@ -73,8 +73,9 @@ module's top-level BigQuery temporal and decimal formatting.
 
 
 Before an InsertAll overwrite recreates a table, all rows are normalized and checked against
-request-size limits. Invalid local payloads preserve the target, but InsertAll replacement is
-still non-atomic after writing begins. Prefer the default write-channel path for atomic loads.
+request-size limits. Invalid local payloads preserve the target. Server-side schema or REQUIRED-field
+errors can still leave the recreated target empty or partially filled. Prefer the default
+write-channel path for atomic loads.
 Both paths accept Float/Double NaN and infinities using quoted FLOAT64 representations. BigQuery
 stores Instant/Timestamp values at microsecond precision, truncating extra fractional digits.
 A confirmed failed load raises `LoadJobFailedException` with server details; an unknown outcome
@@ -90,7 +91,14 @@ Every synchronous `execute`/`executeLarge` call whose result contains a job ID m
 `jobs.get` request to inspect that job, including standalone SELECT and DML. This adds an API
 round trip and requires access to the job metadata. A failed lookup raises `BqException` even
 when `result.totalRows` already contains a count; falling back could silently miscount a script.
-Scripts additionally read child-job metadata. Neither API submits the SQL again to obtain counts.
+Scripts additionally list child jobs, reusing listed statistics when complete and fetching each
+child's details only when needed. Listing the caller's own jobs requires no additional IAM
+permission; `bigquery.jobs.list` grants visibility into other users' jobs (see the
+[BigQuery jobs.list IAM documentation](https://docs.cloud.google.com/bigquery/docs/reference/rest/v2/jobs/list)).
+Unavailable or incomplete metadata still raises `BqException`; a parent count can omit earlier
+statements' effects and is not a safe fallback. Neither API submits the SQL again to obtain counts.
+Standalone DML uses the same affected-row statistics in synchronous and asynchronous mode.
+A script explicitly reporting zero child jobs returns zero.
 For a successful script that handles an error with `EXCEPTION`, failed leaf statements contribute
 zero; successful DML before the error and in the handler still contributes to the total.
 

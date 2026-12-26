@@ -6,9 +6,17 @@
 - Synchronous `execute`/`executeLarge` makes an additional `jobs.get` request whenever the
   result has a job ID, including standalone SELECT/DML. Metadata lookup failures are reported
   even when SQL succeeded and its result already contains a count; scripts also read child jobs.
-- Validate all InsertAll rows and batching options before recreating an overwrite target.
-  Local size/conversion errors preserve existing data. InsertAll overwrite remains non-atomic
-  once validated writes begin; use write-channel loads for atomic replacement.
+- Locally validate InsertAll row conversion, size and batching options before recreating an
+  overwrite target. Local size/conversion errors preserve existing data. Server-side schema or
+  REQUIRED-field errors can still leave an overwrite empty or partially filled; use write-channel
+  loads for atomic replacement.
+- Reuse complete listed child-job statistics and fetch details only when needed. Listing the
+  caller's own jobs requires no additional `bigquery.jobs.list` permission; see the
+  [API IAM documentation](https://docs.cloud.google.com/bigquery/docs/reference/rest/v2/jobs/list).
+  Unavailable counts still fail explicitly. Non-query child statistics report `BqException`.
+- Return zero for scripts explicitly reporting zero children and use the same affected-row
+  statistics for standalone DML in sync and async modes. Submission failures retain the query
+  execution error message, while count lookup failures identify the completed job.
 - Serialize Float/Double NaN and infinities as quoted BigQuery FLOAT64 values on both write paths.
 - Report confirmed failed loads as `LoadJobFailedException`, retaining SDK causes and server
   error details; uncertain outcomes remain `BqException` and are never resubmitted automatically.
