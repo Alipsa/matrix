@@ -194,7 +194,7 @@ raises `BqException`. Reconcile unknown outcomes instead of blindly resubmitting
 
 ## Use the BigQuery emulator
 
-The Docker-backed suite checks default reads, explicit-job SELECT counts and InsertAll/load-failure
+The Docker-backed suite checks default reads, explicit-job SELECT counts and InsertAll/channel-open failure
 behavior. Release validation uses a real BigQuery project.
 
 ```groovy
