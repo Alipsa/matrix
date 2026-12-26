@@ -285,7 +285,7 @@ raises `BqException`. Reconcile unknown outcomes instead of blindly resubmitting
 ## Emulator and test-oriented configuration
 
 The Docker-backed emulator suite exercises default reads, explicit-job SELECT counts and
-InsertAll/load-failure behavior. The following configuration selects sync reads and InsertAll;
+InsertAll/channel-open failure behavior. The following configuration selects sync reads and InsertAll;
 release validation uses a real BigQuery project.
 
 ```groovy

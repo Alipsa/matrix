@@ -177,7 +177,7 @@ Bq bq = new Bq(true)  // Enable async queries
 Both modes wait for completion before returning. The mode controls `query()` reads;
 `execute`/`executeLarge` always submit explicit jobs for reliable counts and outcome recovery.
 Docker-backed emulator coverage uses `goccy/bigquery-emulator:0.6.6` and exercises default reads,
-explicit-job SELECT counts, InsertAll and load-failure handling. Run it with:
+explicit-job SELECT counts, InsertAll and channel-open failure handling. Run it with:
 
 ```bash
 ./gradlew :matrix-bigquery:externalTest --tests 'test.alipsa.matrix.bigquery.BqTestContainerTest'
