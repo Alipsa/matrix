@@ -50,9 +50,8 @@ import java.time.temporal.ChronoUnit
  * <h2>Query Execution Modes</h2>
  * <p>The class supports two query execution modes controlled by the {@code useAsyncQueries} parameter:</p>
  * <ul>
- *   <li><b>Synchronous (default)</b>: 10 GB response size limit, compatible with BigQuery emulators.
- *       Best for development/testing and smaller datasets.</li>
- *   <li><b>Asynchronous</b>: No size limit, recommended for production use with large datasets.
+ *   <li><b>Synchronous (default)</b>: Uses the SDK query call with an explicit job ID.</li>
+ *   <li><b>Asynchronous</b>: Separately submits a job, waits, and retrieves its results.
  *       Enable with {@code new Bq(true)} or {@code new Bq(projectId, true)}.</li>
  * </ul>
  *
@@ -198,8 +197,8 @@ class Bq {
    * such as custom retry settings, timeouts, or transport options.</p>
    *
    * @param options pre-configured BigQueryOptions
-   * @param useAsyncQueries if true, uses asynchronous job-based queries (no size limit);
-   *        if false (default), uses synchronous queries (10 GB limit, emulator compatible)
+   * @param useAsyncQueries if true, submits and waits for jobs separately;
+   *        if false (default), uses the SDK query call with an explicit job ID. Both wait for completion.
    */
   Bq(BigQueryOptions options, boolean useAsyncQueries = false) {
     bigQuery = options.getService()
@@ -224,8 +223,8 @@ class Bq {
    *
    * @param credentials Google Cloud credentials for authentication
    * @param projectId the Google Cloud project ID
-   * @param useAsyncQueries if true, uses asynchronous job-based queries (no size limit);
-   *        if false (default), uses synchronous queries (10 GB limit, emulator compatible)
+   * @param useAsyncQueries if true, submits and waits for jobs separately;
+   *        if false (default), uses the SDK query call with an explicit job ID. Both wait for completion.
    */
   Bq(GoogleCredentials credentials, String projectId, boolean useAsyncQueries = false) {
     this.projectId = projectId
@@ -246,8 +245,8 @@ class Bq {
    * or compute engine/cloud shell default service account.</p>
    *
    * @param projectId the Google Cloud project ID (must not be null)
-   * @param useAsyncQueries if true, uses asynchronous job-based queries (no size limit);
-   *        if false (default), uses synchronous queries (10 GB limit, emulator compatible)
+   * @param useAsyncQueries if true, submits and waits for jobs separately;
+   *        if false (default), uses the SDK query call with an explicit job ID. Both wait for completion.
    * @throws IllegalArgumentException if projectId is null
    */
   Bq(String projectId, boolean useAsyncQueries = false) {
@@ -270,8 +269,8 @@ class Bq {
    * is already configured via environment variables (e.g., Cloud Run, GKE, local development
    * with gcloud configured).</p>
    *
-   * @param useAsyncQueries if true, uses asynchronous job-based queries (no size limit);
-   *        if false (default), uses synchronous queries (10 GB limit, emulator compatible)
+   * @param useAsyncQueries if true, submits and waits for jobs separately;
+   *        if false (default), uses the SDK query call with an explicit job ID. Both wait for completion.
    * @throws IllegalStateException if GOOGLE_CLOUD_PROJECT environment variable is not set
    */
   Bq(boolean useAsyncQueries = false) {
@@ -358,23 +357,12 @@ class Bq {
    * @throws BqException on execution or count-retrieval failure; SQL may already have completed
    */
   long executeLarge(String qry, boolean useLegacySql = false) throws BqException {
-    Job job
-    TableResult result
+    QueryJobConfiguration config = QueryJobConfiguration.newBuilder(qry).setUseLegacySql(useLegacySql).build()
+    QueryExecution execution = executeQuery(config)
+    Job job = execution.job
+    TableResult result = execution.result
     try {
-      if (useAsyncQueries) {
-        job = runQuery(qry, useLegacySql)
-      } else {
-        QueryJobConfiguration config = QueryJobConfiguration.newBuilder(qry).setUseLegacySql(useLegacySql).build()
-        result = bigQuery.query(config)
-      }
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt()
-      throw queryOutcomeUnknown("Query execution or result retrieval failed: ${e.message}", e)
-    } catch (BigQueryException e) {
-      throw queryOutcomeUnknown("Query execution or result retrieval failed: ${e.message}", e)
-    }
-    try {
-      if (useAsyncQueries) {
+      if (job != null) {
         return countQueryJob(job)
       }
       // Query results describe the final statement, not the script parent. Inspect its job
@@ -502,32 +490,81 @@ class Bq {
     }
   }
 
-  private static BqException queryOutcomeUnknown(String message, Throwable cause) {
-    new BqException("${message}; SQL may still complete or may already have completed; do not retry the SQL blindly.", cause)
+  private static BqException queryOutcomeUnknown(JobId jobId, Throwable cause) {
+    new BqException("Query outcome is unknown for job ${jobId}: ${cause?.message ?: 'Job no longer exists'}; SQL may still complete or may already have completed; do not retry statements with side effects blindly.", cause)
+  }
+
+  private Job recoverQueryJob(JobId jobId, BigQueryException failure) throws BqException {
+    Job completed
+    try {
+      completed = bigQuery.getJob(jobId)
+    } catch (BigQueryException lookupFailure) {
+      failure.addSuppressed(lookupFailure)
+      throw queryOutcomeUnknown(jobId, failure)
+    }
+    if (completed?.status?.state != JobStatus.State.DONE) {
+      throw queryOutcomeUnknown(jobId, failure)
+    }
+    if (completed.status.error != null) {
+      throw queryFailed(completed, failure)
+    }
+    completed
+  }
+
+  private static BqException queryFailed(Job job, Throwable cause = null) {
+    new BqException("Query execution failed for job ${job.jobId}: ${job.status.error}", cause)
+  }
+
+  private JobId newQueryJobId() {
+    JobId.newBuilder().setProject(projectId).setJob(UUID.randomUUID().toString()).build()
+  }
+
+  private QueryExecution executeQuery(QueryJobConfiguration config) throws BqException {
+    if (useAsyncQueries) {
+      Job job = runQuery(config)
+      return new QueryExecution(job: job, jobId: job.jobId)
+    }
+    JobId jobId = newQueryJobId()
+    try {
+      new QueryExecution(result: bigQuery.query(config, jobId), jobId: jobId)
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt()
+      throw queryOutcomeUnknown(jobId, e)
+    } catch (BigQueryException e) {
+      Job job = recoverQueryJob(jobId, e)
+      new QueryExecution(job: job, jobId: job.jobId)
+    }
+  }
+
+  /** A synchronous result or a confirmed completed job, without resubmitting SQL. */
+  private static class QueryExecution {
+    TableResult result
+    Job job
+    JobId jobId
   }
 
   private static BqException countUnavailable(JobId jobId, Throwable cause = null) {
     new BqException("SQL completed but its row count is unavailable for job ${jobId}; do not retry the SQL blindly.", cause)
   }
 
-  private Job runQuery(String qry, boolean useLegacySql) throws BqException {
-    QueryJobConfiguration queryConfig = QueryJobConfiguration.newBuilder(qry)
-        .setUseLegacySql(useLegacySql)
-        .build()
-    runQuery(queryConfig)
-  }
-
   private Job runQuery(QueryJobConfiguration queryConfig) throws BqException {
-    JobId jobId = JobId.newBuilder().setProject(projectId).build()
-    Job queryJob = bigQuery.create(JobInfo.newBuilder(queryConfig).setJobId(jobId).build())
-    // Wait for the query to complete.
+    JobId jobId = newQueryJobId()
+    Job queryJob
+    try {
+      queryJob = bigQuery.create(JobInfo.newBuilder(queryConfig).setJobId(jobId).build())
+    } catch (BigQueryException e) {
+      // This call only submits the job; these HTTP errors confirm API rejection.
+      if (!e.isRetryable() && e.code in [400, 401, 403, 404]) {
+        throw new BqException("Query submission failed for job ${jobId}: ${e.message}", e)
+      }
+      return recoverQueryJob(jobId, e)
+    }
     queryJob = waitForQueryJob(queryJob)
-
-    // Check for errors
     if (queryJob == null) {
-      throw new BqException('Job no longer exists')
-    } else if (queryJob.getStatus().getError() != null) {
-      throw new BqException(queryJob.getStatus().getError().toString())
+      throw queryOutcomeUnknown(jobId, null)
+    }
+    if (queryJob.status?.error != null) {
+      throw queryFailed(queryJob)
     }
     queryJob
   }
@@ -538,7 +575,9 @@ class Bq {
       queryJob.waitFor()
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt()
-      throw queryOutcomeUnknown('Interrupted while waiting for BigQuery query job', e)
+      throw queryOutcomeUnknown(queryJob.jobId, e)
+    } catch (BigQueryException e) {
+      recoverQueryJob(queryJob.jobId, e)
     }
   }
 
@@ -547,8 +586,8 @@ class Bq {
    *
    * <p>Query execution mode is controlled by the useAsyncQueries flag:</p>
    * <ul>
-   * <li>Synchronous (default, useAsyncQueries=false): 10 GB response size limit, compatible with BigQuery emulators</li>
-   * <li>Asynchronous (useAsyncQueries=true): No size limit, recommended for production use with large datasets</li>
+   * <li>Synchronous (default, useAsyncQueries=false): SDK query call with an explicit job ID</li>
+   * <li>Asynchronous (useAsyncQueries=true): Separate job submission, wait and result retrieval</li>
    * </ul>
    *
    * @param qry the query to execute
@@ -564,25 +603,15 @@ class Bq {
   }
 
   private Matrix query(QueryJobConfiguration queryConfig) throws BqException {
+    QueryExecution execution = executeQuery(queryConfig)
     try {
-      TableResult result
-
-      if (useAsyncQueries) {
-        // Async job-based approach: no size limit, recommended for production
-        Job queryJob = runQuery(queryConfig)
-        result = queryJob.getQueryResults()
-      } else {
-        // Synchronous approach: 10 GB response size limit, emulator compatible
-        result = bigQuery.query(queryConfig)
-      }
-
-      // Convert to a Matrix and return the results.
-      return convertToMatrix(result)
+      TableResult result = execution.result ?: execution.job.getQueryResults()
+      convertToMatrix(result)
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt()
-      throw queryOutcomeUnknown("Query execution or result retrieval failed: ${e.message}", e)
+      throw new BqException("Query completed but result retrieval failed for job ${execution.jobId}: ${e.message}", e)
     } catch (BigQueryException e) {
-      throw queryOutcomeUnknown("Query execution or result retrieval failed: ${e.message}", e)
+      throw new BqException("Query completed but result retrieval failed for job ${execution.jobId}: ${e.message}", e)
     }
   }
 

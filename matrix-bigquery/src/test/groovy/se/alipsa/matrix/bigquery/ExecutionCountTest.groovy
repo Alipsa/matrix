@@ -17,13 +17,13 @@ class ExecutionCountTest {
     BigQuery staticService = mock(BigQuery)
     TableResult staticResult = mock(TableResult)
     when(staticResult.totalRows).thenReturn(1L)
-    when(staticService.query(any(QueryJobConfiguration))).thenReturn(staticResult)
+    stubQuery(staticService, staticResult)
     staticOverloads(new Bq(staticService, 'test-project'))
     [0L, Integer.MAX_VALUE as long, 2_147_483_648L, 3_000_000_000L].each { long count ->
       BigQuery service = mock(BigQuery)
       TableResult result = mock(TableResult)
       when(result.totalRows).thenReturn(count)
-      when(service.query(any(QueryJobConfiguration))).thenReturn(result)
+      stubQuery(service, result)
       Bq bq = new Bq(service, 'test-project')
       assertEquals(count, bq.executeLarge('SELECT value'))
       if (count <= Integer.MAX_VALUE) {
@@ -53,7 +53,7 @@ class ExecutionCountTest {
         assertThrows(BqException) { bq.execute('SELECT value') }
       }
     }
-    when(service.query(any(QueryJobConfiguration))).thenReturn(result)
+    stubQuery(service, result)
     JobId id = JobId.of('test-project', 'finished-query')
     when(result.jobId).thenReturn(id)
     when(service.getJob(id)).thenThrow(new BigQueryException(403, 'denied'))
@@ -99,7 +99,7 @@ class ExecutionCountTest {
       assertEquals(4L, bq.executeLarge('script'))
       assertEquals(4, bq.execute('script'))
       verifyCreate(service, async ? 2 : 0)
-      verify(service, times(async ? 0 : 2)).query(any(QueryJobConfiguration))
+      verifyQuery(service, async ? 0 : 2)
     }
   }
 
@@ -196,7 +196,7 @@ class ExecutionCountTest {
   void sdkQueryErrorsReportUncertainExecutionOutcome() {
     [false, true].each { boolean async ->
       BigQuery service = mock(BigQuery)
-      when(service.query(any(QueryJobConfiguration))).thenThrow(new BigQueryException(503, 'result retrieval failed'))
+      stubQueryFailure(service, new BigQueryException(503, 'result retrieval failed'))
       Job accepted = job('accepted-job', 'UPDATE', 1L)
       stubCreate(service, accepted)
       when(accepted.waitFor()).thenThrow(new BigQueryException(503, 'wait failed'))
@@ -204,7 +204,7 @@ class ExecutionCountTest {
         new Bq(service, 'test-project', async).executeLarge('UPDATE values')
       }
       assertTrue(failure.message.contains('SQL may still complete'))
-      assertTrue(failure.message.contains('do not retry the SQL blindly'))
+      assertTrue(failure.message.contains('do not retry statements with side effects blindly'))
       assertInstanceOf(BigQueryException, failure.cause)
     }
   }
@@ -219,7 +219,7 @@ class ExecutionCountTest {
         stubCreate(service, parent)
         when(parent.waitFor()).thenThrow(interruption)
       } else {
-        when(service.query(any(QueryJobConfiguration))).thenThrow(interruption)
+        stubQueryFailure(service, interruption)
       }
       try {
         BqException failure = assertThrows(BqException) {
@@ -228,10 +228,143 @@ class ExecutionCountTest {
         assertSame(interruption, failure.cause)
         assertTrue(Thread.currentThread().isInterrupted())
         assertTrue(failure.message.contains('SQL may still complete'))
-        assertTrue(failure.message.contains('do not retry the SQL blindly'))
+        assertTrue(failure.message.contains('do not retry statements with side effects blindly'))
       } finally {
         Thread.interrupted()
       }
+    }
+  }
+
+  @Test
+  void confirmedJobErrorsAreDefiniteInBothApisAndModes() {
+    [false, true].each { boolean async ->
+      [400, 403, 404, 503].each { int code ->
+        BigQuery service = mock(BigQuery)
+        BigQueryException sdkFailure = new BigQueryException(code, 'SDK query error')
+        Job failed = job('confirmed-failure', 'SELECT', null)
+        when(failed.status.error).thenReturn(new BigQueryError('invalidQuery', null, 'confirmed server failure'))
+        stubQueryFailure(service, sdkFailure)
+        stubCreate(service, failed)
+        when(failed.waitFor()).thenThrow(sdkFailure)
+        stubLookup(service, failed)
+        Bq bq = new Bq(service, 'test-project', async)
+        [ { bq.executeLarge('SELEC 1') }, { bq.query('SELEC 1') } ].each { Closure action ->
+          BqException failure = assertThrows(BqException, action)
+          assertTrue(failure.message.startsWith('Query execution failed'))
+          assertTrue(failure.message.contains('confirmed server failure'))
+          assertFalse(failure.message.contains('SQL may still complete'))
+          assertFalse(failure.message.contains('do not retry'))
+          assertSame(sdkFailure, failure.cause)
+        }
+        verifyQuery(service, async ? 0 : 2)
+        verifyCreate(service, async ? 2 : 0)
+      }
+    }
+  }
+
+  @Test
+  @CompileStatic
+  void rejectedAsyncSubmissionsAreDefiniteButTransportFailuresRemainUncertain() {
+    [400, 401, 403, 404, 503].each { int code ->
+      BigQuery service = mock(BigQuery)
+      BigQueryException sdkFailure = new BigQueryException(code, 'submission error')
+      when(service.create(any(JobInfo))).thenThrow(sdkFailure)
+      Bq bq = new Bq(service, 'test-project', true)
+      BqException failure = assertThrows(BqException) { bq.executeLarge('UPDATE values') }
+      assertSame(sdkFailure, failure.cause)
+      if (code == 503) {
+        assertTrue(failure.message.contains('Query outcome is unknown'))
+        verify(service).getJob(any(JobId))
+      } else {
+        assertTrue(failure.message.startsWith('Query submission failed'))
+        assertFalse(failure.message.contains('SQL may still complete'))
+        verify(service, never()).getJob(any(JobId))
+      }
+      verifyCreate(service, 1)
+    }
+  }
+
+  @Test
+  void successfulJobRecoveryCountsDmlWithoutResubmittingOrFetchingResults() {
+    [false, true].each { boolean async ->
+      BigQuery service = mock(BigQuery)
+      BigQueryException transientFailure = new BigQueryException(503, 'lost response')
+      Job completed = job('completed-dml', 'UPDATE', 7L)
+      stubQueryFailure(service, transientFailure)
+      stubCreate(service, completed)
+      when(completed.waitFor()).thenThrow(transientFailure)
+      stubLookup(service, completed)
+      assertEquals(7L, new Bq(service, 'test-project', async).executeLarge('UPDATE values'))
+      verifyQuery(service, async ? 0 : 1)
+      verifyCreate(service, async ? 1 : 0)
+      verify(completed, never()).getQueryResults()
+    }
+  }
+
+  @Test
+  void successfulJobRecoveryReturnsSelectResultsAndSeparatesResultFailures() {
+    [false, true].each { boolean async ->
+      BigQuery service = mock(BigQuery)
+      BigQueryException transientFailure = new BigQueryException(503, 'lost response')
+      Job completed = job('completed-select', 'SELECT', null)
+      TableResult result = mock(TableResult)
+      when(result.schema).thenReturn(Schema.of(Field.of('value', StandardSQLTypeName.STRING)))
+      when(result.iterateAll()).thenReturn([])
+      when(completed.getQueryResults()).thenReturn(result)
+      stubQueryFailure(service, transientFailure)
+      stubCreate(service, completed)
+      when(completed.waitFor()).thenThrow(transientFailure)
+      stubLookup(service, completed)
+      Bq bq = new Bq(service, 'test-project', async)
+      assertEquals(0, bq.query('SELECT value').rowCount())
+      when(completed.getQueryResults()).thenThrow(new BigQueryException(503, 'results unavailable'))
+      BqException failure = assertThrows(BqException) { bq.query('SELECT value') }
+      assertTrue(failure.message.contains('Query completed but result retrieval failed'))
+      assertFalse(failure.message.contains('SQL may still complete'))
+      assertFalse(failure.message.contains('do not retry'))
+      verifyQuery(service, async ? 0 : 2)
+      verifyCreate(service, async ? 2 : 0)
+    }
+  }
+
+  @Test
+  void pendingJobsAndLookupFailuresKeepTheOriginalUncertainCause() {
+    [false, true].each { boolean async ->
+      BigQuery service = mock(BigQuery)
+      BigQueryException sdkFailure = new BigQueryException(503, 'lost response')
+      Job pending = job('pending-query', 'UPDATE', null)
+      when(pending.status.state).thenReturn(JobStatus.State.RUNNING)
+      stubQueryFailure(service, sdkFailure)
+      stubCreate(service, pending)
+      when(pending.waitFor()).thenThrow(sdkFailure)
+      stubLookup(service, pending)
+      Bq bq = new Bq(service, 'test-project', async)
+      BqException failure = assertThrows(BqException) { bq.executeLarge('UPDATE values') }
+      assertSame(sdkFailure, failure.cause)
+      assertTrue(failure.message.contains('Query outcome is unknown'))
+      BigQueryException lookupFailure = new BigQueryException(403, 'metadata denied')
+      stubLookupFailure(service, lookupFailure)
+      failure = assertThrows(BqException) { bq.executeLarge('UPDATE values') }
+      assertSame(sdkFailure, failure.cause)
+      assertTrue(failure.message.contains('Query outcome is unknown'))
+      assertEquals([lookupFailure], failure.cause.suppressed as List)
+    }
+  }
+
+  @Test
+  @CompileStatic
+  void synchronousRecoveryLooksUpTheExplicitUniqueJobId() {
+    BigQuery service = mock(BigQuery)
+    stubQueryFailure(service, new BigQueryException(503, 'lost response'))
+    Bq bq = new Bq(service, 'test-project')
+    2.times { assertThrows(BqException) { bq.executeLarge('UPDATE values') } }
+    def ids = org.mockito.ArgumentCaptor.forClass(JobId)
+    verify(service, times(2)).query(any(QueryJobConfiguration), ids.capture())
+    assertEquals(2, ids.allValues*.job.toSet().size())
+    ids.allValues.each { JobId id ->
+      assertEquals('test-project', id.project)
+      assertFalse(id.job.blank)
+      verify(service).getJob(id)
     }
   }
 
@@ -290,8 +423,33 @@ class ExecutionCountTest {
     TableResult result = mock(TableResult)
     JobId parentId = parent.jobId
     when(result.jobId).thenReturn(parentId)
-    when(service.query(any(QueryJobConfiguration))).thenReturn(result)
+    stubQuery(service, result)
     new Bq(service, 'test-project', async)
+  }
+
+  @CompileStatic
+  private static void stubLookup(BigQuery service, Job result) {
+    when(service.getJob(any(JobId))).thenReturn(result)
+  }
+
+  @CompileStatic
+  private static void stubLookupFailure(BigQuery service, BigQueryException failure) {
+    when(service.getJob(any(JobId))).thenThrow(failure)
+  }
+
+  @CompileStatic
+  private static void stubQuery(BigQuery service, TableResult result) {
+    when(service.query(any(QueryJobConfiguration), any(JobId))).thenReturn(result)
+  }
+
+  @CompileStatic
+  private static void stubQueryFailure(BigQuery service, Exception failure) {
+    when(service.query(any(QueryJobConfiguration), any(JobId))).thenThrow(failure)
+  }
+
+  @CompileStatic
+  private static void verifyQuery(BigQuery service, int count) {
+    verify(service, times(count)).query(any(QueryJobConfiguration), any(JobId))
   }
 
   @CompileStatic

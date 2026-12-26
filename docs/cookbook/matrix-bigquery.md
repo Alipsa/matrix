@@ -10,7 +10,8 @@ import se.alipsa.matrix.bigquery.Bq
 Bq bq = new Bq('my-project-id')
 ```
 
-Use `new Bq('my-project-id', true)` when you want async query execution for production-scale reads.
+Use `new Bq('my-project-id', true)` for separate job submission, waiting and result retrieval.
+The default (`false`) uses the SDK query call with an explicit job ID. Both modes wait for completion.
 
 ## Connect with explicit credentials and options
 

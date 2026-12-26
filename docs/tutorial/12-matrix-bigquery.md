@@ -82,7 +82,15 @@ GoogleCredentials credentials = GoogleCredentials.fromStream(new FileInputStream
 Bq credentialBased = new Bq(credentials, 'my-project-id', true)
 ```
 
-Sync mode is the default and is useful for emulator compatibility. Async mode removes the synchronous query size limit and is the better default for production workloads.
+Sync mode (`useAsyncQueries=false`, the default) uses the SDK query call with an explicit job ID.
+Async mode (`useAsyncQueries=true`) submits a job, waits, and retrieves its results separately.
+Both modes wait for completion before returning. Explicit IDs let the library reconcile SDK
+errors against job status, and select the SDK's job-based submission path for sync queries.
+
+A confirmed DONE job with an error reports a definite execution failure. A successful DONE job
+resumes counting or result retrieval without submitting SQL again. Unknown status and interrupted
+waits report uncertainty and the job ID; reconcile these outcomes before retrying statements
+with side effects. Read-only queries can be retried.
 
 ## Querying into a Matrix
 

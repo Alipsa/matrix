@@ -40,6 +40,24 @@ class BqPolishIntegrationTest {
   }
 
   @Test
+  void syntaxAndMissingDatasetFailuresAreDefiniteInBothApisAndModes() {
+    String missing = 'matrix_missing_' + UUID.randomUUID().toString().replace('-', '')
+    List<String> queries = ['SELEC 1', "SELECT * FROM `${fixture.projectId}.${missing}.missing_table`"]
+    [false, true].each { boolean async ->
+      Bq bq = new Bq(GoogleCredentials.getApplicationDefault(), fixture.projectId, async)
+      queries.each { String sql ->
+        [ { bq.executeLarge(sql) }, { bq.query(sql) } ].each { Closure action ->
+          BqException failure = assertThrows(BqException, action)
+          assertTrue(failure.message.startsWith('Query execution failed'), failure.message)
+          assertFalse(failure.message.contains('SQL may still complete'), failure.message)
+          assertFalse(failure.message.contains('do not retry'), failure.message)
+          assertNotNull(failure.cause)
+        }
+      }
+    }
+  }
+
+  @Test
   void invalidInsertAllOverwritePreservesSentinel() {
     Bq bq = fixture.bq
     String table = qualified('sentinel')

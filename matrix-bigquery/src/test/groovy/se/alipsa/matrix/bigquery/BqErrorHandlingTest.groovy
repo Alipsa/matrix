@@ -246,7 +246,7 @@ class BqErrorHandlingTest {
       }
       assertTrue(executeFailure.cause instanceof InterruptedException)
       assertTrue(executeFailure.message.contains('SQL may still complete'))
-      assertTrue(executeFailure.message.contains('do not retry the SQL blindly'))
+      assertTrue(executeFailure.message.contains('do not retry statements with side effects blindly'))
       assertTrue(Thread.currentThread().isInterrupted())
       Thread.interrupted()
 
@@ -255,7 +255,7 @@ class BqErrorHandlingTest {
       }
       assertTrue(queryFailure.cause instanceof InterruptedException)
       assertTrue(queryFailure.message.contains('SQL may still complete'))
-      assertTrue(queryFailure.message.contains('do not retry the SQL blindly'))
+      assertTrue(queryFailure.message.contains('do not retry statements with side effects blindly'))
       assertTrue(Thread.currentThread().isInterrupted())
     } finally {
       Thread.interrupted()

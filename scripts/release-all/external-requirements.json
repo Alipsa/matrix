@@ -239,6 +239,12 @@
             "bigquery"
         ]
     },
+    "test.alipsa.matrix.bigquery.BqPolishIntegrationTest#syntaxAndMissingDatasetFailuresAreDefiniteInBothApisAndModes": {
+        "module": ":matrix-bigquery",
+        "requirements": [
+            "bigquery"
+        ]
+    },
     "test.alipsa.matrix.bigquery.BqPolishIntegrationTest#timestampsRetainBigQueryMicrosecondTruncation": {
         "module": ":matrix-bigquery",
         "requirements": [

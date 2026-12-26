@@ -99,9 +99,15 @@ Unavailable or incomplete metadata still raises `BqException`; a parent count ca
 statements' effects and is not a safe fallback. Neither API submits the SQL again to obtain counts.
 Standalone DML uses the same affected-row statistics in synchronous and asynchronous mode.
 A script explicitly reporting zero child jobs returns zero.
-An SDK query exception can occur after submission while waiting or fetching results. Such failures
-and interrupted waits warn that SQL may still complete or may already have completed; reconcile
-the outcome before retrying. Interrupts preserve the thread interrupt flag and original cause.
+Both modes assign a unique job ID. Synchronous queries use the SDK's job-based submission path
+so failures can be reconciled by ID; this can add latency. After an SDK submission/wait error,
+the library looks up the job once: a DONE job with a server error reports `Query execution failed`,
+while a successful DONE job resumes counting or result retrieval without submitting SQL again.
+Missing, pending or inaccessible job status reports an unknown outcome and includes the job ID.
+Interrupted waits also report uncertainty, preserving the interrupt flag and original cause.
+A result-fetch error after confirmed completion reports that the query completed. Read-only
+queries can be retried; reconcile unknown outcomes before retrying statements with side effects.
+A confirmed failed script can still retain changes from earlier statements.
 For a successful script that handles an error with `EXCEPTION`, failed leaf statements contribute
 zero; successful DML before the error and in the handler still contributes to the total.
 
@@ -139,18 +145,17 @@ Matrix BigQuery supports two query execution modes:
 **Synchronous (default):**
 ```groovy
 Bq bq = new Bq()  // or new Bq(false)
-// 10 GB response size limit
-// Compatible with BigQuery emulators for testing
+// SDK query call with an explicit job ID
 ```
 
-**Asynchronous (recommended for production):**
+**Asynchronous:**
 ```groovy
 Bq bq = new Bq(true)  // Enable async queries
-// No size limit
-// Optimal for large datasets in production
+// Separate job submission, wait and result retrieval
 ```
 
-The async mode is superior for production use as it has no response size limitations. The sync mode (default) is maintained for compatibility with BigQuery emulators used in testing.
+Both modes wait for completion before returning and use explicit job IDs and paginated results.
+The synchronous mode selects the SDK's job-based submission path so failed calls can be reconciled.
 See the [BqTest](src/test/groovy/test/alipsa/matrix/bigquery/BqTest.groovy) for more usage examples.
 
 ## Integration and release validation

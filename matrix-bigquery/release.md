@@ -15,9 +15,14 @@
   [API IAM documentation](https://docs.cloud.google.com/bigquery/docs/reference/rest/v2/jobs/list).
   Unavailable counts still fail explicitly. Non-query child statistics report `BqException`.
 - Return zero for scripts explicitly reporting zero children and use the same affected-row
-  statistics for standalone DML in sync and async modes. SDK query failures and interrupted waits
-  report that SQL may still complete or may already have completed, with a warning against blind
-  retries; count lookup failures identify the completed job.
+  statistics for standalone DML in sync and async modes; count lookup failures identify the
+  completed job.
+- Assign explicit query job IDs in both modes and reconcile SDK errors with `jobs.get`. Confirmed
+  DONE errors report definite execution failure; successful DONE jobs resume counting/result
+  retrieval without resubmission. Missing, pending or inaccessible status and interrupts report
+  uncertainty. Result-fetch errors after confirmed completion report completed execution.
+  Synchronous queries use the SDK's job-based submission path, which can add latency. Unknown
+  outcomes require reconciliation before retrying statements with side effects.
 - Serialize Float/Double NaN and infinities as quoted BigQuery FLOAT64 values on both write paths.
 - Report confirmed failed loads as `LoadJobFailedException`, retaining SDK causes and server
   error details; uncertain outcomes remain `BqException` and are never resubmitted automatically.
