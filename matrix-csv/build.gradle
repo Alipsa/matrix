@@ -34,6 +34,8 @@ dependencies {
   testImplementation project(':matrix-datasets')
   api libs.commons.csv
   implementation libs.commons.io
+  // Direct runtime dependencies also publish effective versions to Maven consumers.
+  runtimeOnly libs.commons.codec
   compileOnly libs.groovy
   testImplementation libs.groovy
 

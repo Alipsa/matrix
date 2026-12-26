@@ -16,6 +16,9 @@ import se.alipsa.matrix.core.Matrix
  *   <li>{@code CsvExporter.exportToTsv(matrix, file)} → {@code CsvWriter.writeTsv(matrix, file)}</li>
  * </ul>
  *
+ * <p>I/O failures propagate as raw IOException without checked throws declarations.
+ * Java callers may catch Exception. See CsvWriter for resource and PrintWriter error contracts.</p>
+ *
  * @see CsvWriter
  */
 @Deprecated

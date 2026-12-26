@@ -72,13 +72,23 @@ class CsvReadOptions {
   @PackageScope
   static final AtomicBoolean RECORD_SEPARATOR_WARNING_EMITTED = new AtomicBoolean(false)
 
-  /** Sets the field delimiter character. */
-  CsvReadOptions delimiter(Character c) {
+  /**
+   * Sets an explicit delimiter through Groovy properties or Java accessors.
+   *
+   * @param c non-null field delimiter
+   * @throws IllegalArgumentException if the delimiter is null
+   */
+  void setDelimiter(Character c) {
     if (c == null) {
       throw new IllegalArgumentException('delimiter must not be null')
     }
-    this.delimiter = c
+    this.@delimiter = c
     this.delimiterConfigured = true
+  }
+
+  /** Sets the field delimiter character. */
+  CsvReadOptions delimiter(Character c) {
+    setDelimiter(c)
     this
   }
 

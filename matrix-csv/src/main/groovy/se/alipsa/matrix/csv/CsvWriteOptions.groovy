@@ -43,13 +43,23 @@ class CsvWriteOptions {
   String recordSeparator = DEFAULT_RECORD_SEPARATOR
   String nullString = DEFAULT_NULL_STRING
 
-  /** Sets the field delimiter character. */
-  CsvWriteOptions delimiter(Character c) {
+  /**
+   * Sets an explicit delimiter through Groovy properties or Java accessors.
+   *
+   * @param c non-null field delimiter
+   * @throws IllegalArgumentException if the delimiter is null
+   */
+  void setDelimiter(Character c) {
     if (c == null) {
       throw new IllegalArgumentException('delimiter must not be null')
     }
-    this.delimiter = c
+    this.@delimiter = c
     this.delimiterConfigured = true
+  }
+
+  /** Sets the field delimiter character. */
+  CsvWriteOptions delimiter(Character c) {
+    setDelimiter(c)
     this
   }
 

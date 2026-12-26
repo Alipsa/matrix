@@ -184,7 +184,37 @@ Supported write-time fluent configuration is intentionally limited to options wi
 - `withHeader(...)`
 - preset helpers such as `excel()`, `tsv()`, and `rfc4180()`
 
-Parse-only options such as `trim`, `ignoreEmptyLines`, and `ignoreSurroundingSpaces` are not part of the write contract.
+Writers expose no `trim(...)` setter. The trim setting inside a format also
+applies on export: ordinary fluent writes trim field values and headers, while
+`excel()` and `rfc4180()` preserve whitespace. Typed and SPI writes always trim
+and offer no option to disable it; use a fluent preset when whitespace matters.
+`ignoreEmptyLines` and `ignoreSurroundingSpaces` remain parse-only options.
+
+```groovy
+def padded = Matrix.builder().columnNames([' name ']).rows([[' Alice ']]).build()
+String preserved = CsvWriter.write(padded).rfc4180().asString()
+assert CsvReader.read().rfc4180().fromString(preserved).row(0) == [' Alice ']
+
+// A later preset replaces format settings; an individual override does not.
+String trimmedTsv = CsvWriter.write(padded).rfc4180().tsv().asString()
+String preservedSemicolon = CsvWriter.write(padded).excel().delimiter(';').asString()
+```
+
+## Explicit delimiters on TSV/TAB files
+
+Property assignment, named construction, fluent methods, and option maps all
+mark a delimiter as explicit. Null delimiter assignment now fails immediately
+with `IllegalArgumentException`. Untouched options still auto-select tab for
+`.tsv` and `.tab` files. An explicit comma wins even though it is the default:
+
+```groovy
+def options = new CsvWriteOptions(delimiter: ',' as Character)
+File file = new File('comma-separated.tsv')
+CsvWriter.write(matrix, file, options)
+def readOptions = new CsvReadOptions()
+readOptions.delimiter = ',' as Character
+Matrix restored = CsvReader.read(file, readOptions)
+```
 
 ## Typed Options API
 
@@ -327,12 +357,54 @@ Deprecated short forms intentionally preserve their published Commons CSV defaul
 |-----------|------------|------------------|
 | Deprecated `CsvReader.read(file)` | Commons CSV default; no trimming | Not applicable |
 | Fluent `CsvReader.read().from(file)` | Trims values and surrounding spaces | Not applicable |
-| Deprecated `CsvWriter.write(matrix, file)` | Not applicable | CRLF |
-| Fluent `CsvWriter.write(matrix).to(file)` | Not applicable | LF |
+| Deprecated `CsvWriter.write(matrix, file)` | Preserves field whitespace | CRLF |
+| Fluent `CsvWriter.write(matrix).to(file)` | Trims fields and headers | LF |
+| Typed/SPI writes | Always trim fields and headers; no trim option | LF by default |
+| Fluent `excel()` / `rfc4180()` writes | Preserve field whitespace | CRLF |
 
 Typed options must be non-null. Dynamic Groovy calls such as `CsvReader.read(file, null)` remain ambiguous because the typed-options and deprecated `CSVFormat` overloads have the same arity; use the fluent no-options forms instead.
 
 Fluent and typed readers reject rows whose width differs from the parsed or configured header. The `IllegalArgumentException` identifies the normalized source-record position and includes expected and actual column counts. Deprecated readers already rejected ragged records, but now use the same message format.
+
+File writes validate the Matrix, complete format, and non-null file charset
+before creating directories or opening/truncating the target. Validation
+failures throw `IllegalArgumentException`. Null and zero-column matrices are
+rejected consistently, including deprecated Writer/PrintWriter overloads;
+header-only matrices remain valid. An I/O failure during record emission can
+still leave a partially written file; exports do not provide atomic replacement.
+
+Open, write, flush, and close failures propagate as raw `IOException`, including
+failures previously swallowed by `PrintWriter`. Existing file-open,
+parent-directory creation, and caller-supplied `CSVPrinter` failures retain their
+exception types. When closing an internally opened writer after another failure,
+the close failure is attached to the original exception as suppressed.
+The public write methods retain their existing signatures without checked
+`throws IOException` declarations. Groovy callers can catch `IOException`.
+Java callers must catch `Exception` and inspect its type:
+
+```java
+try {
+  CsvWriter.write(matrix).to(file);
+} catch (Exception failure) {
+  if (failure instanceof IOException) {
+    // Handle the I/O failure (including suppressed close exceptions).
+  } else {
+    throw new RuntimeException(failure);
+  }
+}
+```
+
+A supplied `PrintWriter` is checked after flushing. Its error flag is sticky,
+so an export also fails if the writer already reported an error before the
+export. The exception says the failure may predate this export. The original
+underlying exception is unavailable through PrintWriter and is not fabricated.
+
+All internally opened file writers preserve the established encoding replacement
+policy. Malformed input, such as an unpaired UTF-16 high surrogate, is replaced
+when writing UTF-8; a Euro sign written with ISO-8859-1 is also replaced (normally
+with `?`). Actual stream I/O failures still propagate. A null charset is rejected
+for file writes before filesystem side effects; Writer/String destinations
+ignore the charset option.
 
 Caller-supplied `Writer` and `PrintWriter` instances are flushed but remain open. A supplied `CSVPrinter` remains entirely caller-owned and is neither closed nor replaced. Because its constructor may emit a configured header before `CsvWriter` is called, construct it with `skipHeaderRecord(true)` when `withHeader` must control all header output:
 
@@ -365,7 +437,7 @@ printer.flush()
 | Method | Default | Notes |
 |--------|---------|-------|
 | `commentMarker(...)` | `null` | Read only |
-| `trim(...)` | `true` | Read only, except `excel()` changes this to `false` |
+| `trim(...)` | `true` | Reader setter only; reader RFC4180/Excel presets disable trimming. Writers have no trim setter; their presets also control export trimming. |
 | `ignoreEmptyLines(...)` | `true` | Read only, except `excel()` changes this to `false` |
 | `ignoreSurroundingSpaces(...)` | `true` | Read only, except `excel()` changes this to `false` |
 | `firstRowAsHeader(...)` | `true` | Read only |

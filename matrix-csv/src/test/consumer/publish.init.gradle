@@ -1,0 +1,16 @@
+gradle.projectsEvaluated {
+  def csv = rootProject.findProject(':matrix-csv')
+  if (csv == null) return
+  String repo = System.getProperty('matrix.csv.consumer.repo')
+  if (!repo) throw new GradleException('-Dmatrix.csv.consumer.repo=<absolute path> is required')
+  File consumerRepository = new File(repo)
+  csv.publishing.repositories.maven {
+    name = 'ConsumerCheck'
+    url = consumerRepository.toURI()
+  }
+  csv.tasks.named('publishMavenPublicationToConsumerCheckRepository') {
+    doLast {
+      new File(consumerRepository, 'consumer-version.txt').text = csv.publishing.publications.maven.version
+    }
+  }
+}
