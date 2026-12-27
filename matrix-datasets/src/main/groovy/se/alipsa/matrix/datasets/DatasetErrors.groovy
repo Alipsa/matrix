@@ -132,7 +132,10 @@ class DatasetErrors {
     } else if (rendered.startsWith(prefix)) {
       rendered = rendered.substring(prefix.length())
     }
+    // Throwable(cause) copies cause.toString(); assess that text at the cause level.
+    boolean inheritedMessage = failure.cause != null && failure.message == String.valueOf(failure.cause)
     List<String> diagnostics = [failure.message ?: '', failure.localizedMessage ?: '', rendered]
+        .findAll { String text -> !inheritedMessage || text != failure.message }
     if (diagnostics.any { String text ->
       URL_TEXT.matcher(text).find() || privateParts.any { String part -> text.contains(part) }
     }) {

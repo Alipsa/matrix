@@ -242,7 +242,9 @@ transport and parse causes retain their original messages and identity; known
 source components, including native local-file paths, are still redacted. Checks
 cover exception messages, localized messages, and rendered text after removing
 the standard exception class prefix, throughout cause and suppressed-exception
-chains. Package names in that prefix do not count as private source fragments. Raw and decoded
+chains. Package names in that prefix do not count as private source fragments.
+A wrapper message copied verbatim from its cause's rendered text is assessed at
+the cause level; custom localized or rendered text is still checked separately. Raw and decoded
 path segments and query values of at least four characters are also matched.
 Shorter standalone fragments are ignored to limit false matches; complete URL
 components are checked regardless of length. This protects URL/source

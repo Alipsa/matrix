@@ -125,6 +125,23 @@ class DatasetErrorsTest {
   }
 
   @Test
+  void causeOnlyWrappersDoNotRecheckInheritedClassNamesAsSourceFragments() {
+    URI source = URI.create('https://example.test/java/data.csv')
+    IOException connection = new ConnectException('Connection refused')
+    IOException checked = new IOException(connection)
+    UncheckedIOException unchecked = new UncheckedIOException(connection)
+    [checked, unchecked, new IOException(unchecked), new UncheckedIOException(checked)].each { Throwable wrapper ->
+      assertSame(wrapper, DatasetErrors.safeCause(wrapper, source))
+      assertSame(wrapper, DatasetErrors.io('Failed to fetch source', wrapper, true, source).cause)
+    }
+    IOException unsafe = new IOException('Cannot read java')
+    [new IOException(unsafe), new UncheckedIOException(unsafe)].each { Throwable wrapper ->
+      assertNotSame(wrapper, DatasetErrors.safeCause(wrapper, source))
+      assertFalse(render(DatasetErrors.safeCause(wrapper, source)).contains('Cannot read java'))
+    }
+  }
+
+  @Test
   void localizedAndOverriddenRenderedMessagesAreRedactedThroughoutTheCauseTree() {
     URI source = URI.create('file:/secret/path.csv')
     IOException localized = new IOException('safe') {
@@ -141,7 +158,7 @@ class DatasetErrorsTest {
       String toString() { "${getClass().name}: /secret/path.csv" }
     }
     [localized, rendered, prefixed].each { IOException unsafe ->
-      [unsafe, new IOException('safe outer', unsafe)].each { IOException original ->
+      [unsafe, new IOException('safe outer', unsafe), new IOException(unsafe), new UncheckedIOException(unsafe)].each { Throwable original ->
         assertNotSame(original, DatasetErrors.safeCause(original, source))
         assertFalse(render(DatasetErrors.safeCause(original, source)).contains('/secret/path.csv'))
       }
