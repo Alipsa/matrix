@@ -61,6 +61,7 @@ class CsvTypedOptionsTest {
         quote          : '\'',
         escape         : '\\',
         withHeader     : false,
+        trim           : false,
         charset        : 'ISO-8859-1',
         recordSeparator: '\r\n',
         nullString     : 'NULL'
@@ -73,6 +74,7 @@ class CsvTypedOptionsTest {
     assertEquals('\'' as Character, reparsed.quote)
     assertEquals('\\' as Character, reparsed.escape)
     assertFalse(reparsed.withHeader)
+    assertFalse(reparsed.trim)
     assertEquals(StandardCharsets.ISO_8859_1, reparsed.charset)
     assertEquals('\r\n', reparsed.recordSeparator)
     assertEquals('NULL', reparsed.nullString)
@@ -98,7 +100,7 @@ class CsvTypedOptionsTest {
 
   @Test
   void writeOptionsRejectParseOnlyKeys() {
-    ['trim', 'ignoreEmptyLines', 'ignoreSurroundingSpaces', 'commentMarker'].each { String optionName ->
+    ['ignoreEmptyLines', 'ignoreSurroundingSpaces', 'commentMarker'].each { String optionName ->
       IllegalArgumentException exception = assertThrows(IllegalArgumentException) {
         CsvWriteOptions.fromMap([(optionName): true])
       }
@@ -109,11 +111,16 @@ class CsvTypedOptionsTest {
 
   @Test
   void csvBooleanOptionsRemainStrictForSpiMaps() {
+    assertTrue(CsvWriteOptions.fromMap([trim: ' TRUE ']).trim)
+    assertFalse(CsvWriteOptions.fromMap([trim: 'False']).trim)
     assertTrue(CsvReadOptions.fromMap([trim: ' TRUE ']).trim)
     assertFalse(CsvReadOptions.fromMap([trim: 'False']).trim)
     [1, 0, 'yes'].each { Object value ->
       assertThrows(IllegalArgumentException) {
         CsvReadOptions.fromMap([trim: value])
+      }
+      assertThrows(IllegalArgumentException) {
+        CsvWriteOptions.fromMap([trim: value])
       }
     }
   }
@@ -209,6 +216,21 @@ class CsvTypedOptionsTest {
     assertTrue(Files.readString(pathTarget).contains(';'))
     assertFalse(writerContent.contains('id;name'))
     assertEquals(writerContent, csvString)
+  }
+
+  @Test
+  void writeTrimmingCanBeDisabledAcrossApis() {
+    Matrix matrix = Matrix.builder().columnNames([' name ']).rows([[' Alice ']]).build()
+    String expected = '" name "\n" Alice "\n'
+    assertTrue(new CsvWriteOptions().trim)
+    assertEquals('name\nAlice\n', CsvWriter.write(matrix).asString())
+    assertEquals(expected, CsvWriter.write(matrix).trim(false).asString())
+    assertEquals(expected, CsvWriter.writeString(matrix, new CsvWriteOptions().trim(false)))
+    assertEquals(expected, CsvWriter.write(matrix).tsv().trim(false).asString())
+    assertEquals('name\r\nAlice\r\n', CsvWriter.write(matrix).rfc4180().trim(true).asString())
+    File target = tempDir.resolve('padded.csv').toFile()
+    matrix.write([trim: false], target)
+    assertEquals(expected, Files.readString(target.toPath()))
   }
 
   @Test

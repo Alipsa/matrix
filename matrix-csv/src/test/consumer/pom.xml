@@ -1,0 +1,18 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>test</groupId><artifactId>csv-consumer</artifactId><version>1</version>
+  <repositories><repository><id>csv-consumer-check</id><url>${consumerRepository}</url></repository></repositories>
+  <dependencies><dependency><groupId>se.alipsa.matrix</groupId><artifactId>matrix-csv</artifactId><version>${consumerVersion}</version></dependency></dependencies>
+  <build><plugins><plugin>
+    <groupId>org.apache.maven.plugins</groupId><artifactId>maven-enforcer-plugin</artifactId><version>3.6.2</version>
+    <executions><execution><id>require-local-publication</id><phase>validate</phase><goals><goal>enforce</goal></goals>
+      <configuration><rules><requireFilesExist>
+        <message>Publish matrix-csv locally first; consumerRepoPath and consumerVersion are required.</message>
+        <files>
+          <file>${consumerRepoPath}/se/alipsa/matrix/matrix-csv/${consumerVersion}/matrix-csv-${consumerVersion}.pom</file>
+          <file>${consumerRepoPath}/se/alipsa/matrix/matrix-csv/${consumerVersion}/matrix-csv-${consumerVersion}.jar</file>
+        </files>
+      </requireFilesExist></rules></configuration>
+    </execution></executions>
+  </plugin></plugins></build>
+</project>

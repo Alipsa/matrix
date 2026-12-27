@@ -1,0 +1,23 @@
+gradle.projectsEvaluated {
+  def csv = rootProject.findProject(':matrix-csv')
+  if (csv == null) return
+  String repo = System.getProperty('matrix.csv.consumer.repo')
+  if (!repo) throw new GradleException('-Dmatrix.csv.consumer.repo=<absolute path> is required')
+  File consumerRepository = new File(repo)
+  csv.publishing.repositories.maven {
+    name = 'ConsumerCheck'
+    url = consumerRepository.toURI()
+  }
+  csv.tasks.named('publishMavenPublicationToConsumerCheckRepository') {
+    doLast {
+      def publication = csv.publishing.publications.maven
+      new File(consumerRepository, 'consumer-version.txt').text = publication.version
+      // Stable aliases let the fixture validate both releases and timestamped snapshots.
+      File artifactDir = new File(consumerRepository,
+          "${publication.groupId.replace('.', '/')}/${publication.artifactId}/${publication.version}")
+      String artifactName = "${publication.artifactId}-${publication.version}"
+      new File(artifactDir, "${artifactName}.jar").bytes = csv.tasks.named('jar').get().archiveFile.get().asFile.bytes
+      new File(artifactDir, "${artifactName}.pom").bytes = csv.tasks.named('generatePomFileForMavenPublication').get().destination.bytes
+    }
+  }
+}

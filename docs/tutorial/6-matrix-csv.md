@@ -188,8 +188,11 @@ The typed write contract only includes options with observable write behavior:
 - charset
 - recordSeparator
 - nullString
+- trim (default true)
 
-Parse-only keys such as `trim`, `ignoreEmptyLines`, `ignoreSurroundingSpaces`, and `commentMarker` are rejected when used as write options.
+CSV writes trim headers and values by default. To preserve whitespace with comma-delimited LF output, use `CsvWriter.write(matrix).trim(false).to(file)`, `new CsvWriteOptions().trim(false)`, or the SPI map `[trim: false]`.
+
+Parse-only keys such as `ignoreEmptyLines`, `ignoreSurroundingSpaces`, and `commentMarker` are rejected when used as write options.
 
 ### `fromMap(...)` Normalization
 

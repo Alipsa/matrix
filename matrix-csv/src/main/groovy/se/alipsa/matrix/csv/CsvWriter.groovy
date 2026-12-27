@@ -1,5 +1,7 @@
 package se.alipsa.matrix.csv
 
+import groovy.transform.PackageScope
+
 import org.apache.commons.csv.CSVFormat
 import org.apache.commons.csv.CSVPrinter
 import org.apache.commons.csv.QuoteMode
@@ -8,6 +10,7 @@ import org.apache.commons.io.output.CloseShieldWriter
 import se.alipsa.matrix.core.Matrix
 
 import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 
@@ -32,6 +35,12 @@ import java.nio.file.Path
  * // Write Excel CSV
  * CsvWriter.write(matrix).excel().to(file)
  * </pre>
+ *
+ * <p>I/O failures propagate as raw {@link IOException}, without checked throws declarations.
+ * Java callers may catch {@code Exception} and inspect its type. Caller-owned writers stay open.
+ * A directly supplied PrintWriter with a sticky error flag causes an IOException even if the error
+ * predates the export. PrintWriter instances hidden inside other Writers cannot be checked.
+ * File encoding replaces malformed and unmappable characters.</p>
  *
  * @see CsvReader
  */
@@ -72,6 +81,7 @@ class CsvWriter {
    * @param matrix the matrix to write
    * @param out the destination file
    * @param options typed CSV write options
+   * @throws IOException if output fails; Java callers may catch Exception
    */
   static void write(Matrix matrix, File out, CsvWriteOptions options) {
     CsvWriteOptions writeOptions = requireWriteOptions(options)
@@ -84,6 +94,7 @@ class CsvWriter {
    * @param matrix the matrix to write
    * @param path the destination path
    * @param options typed CSV write options
+   * @throws IOException if output fails; Java callers may catch Exception
    */
   static void write(Matrix matrix, Path path, CsvWriteOptions options) {
     write(matrix, path.toFile(), options)
@@ -97,6 +108,7 @@ class CsvWriter {
    * @param matrix the matrix to write
    * @param writer the destination writer
    * @param options typed CSV write options
+   * @throws IOException if output fails; Java callers may catch Exception
    */
   static void write(Matrix matrix, Writer writer, CsvWriteOptions options) {
     buildWriteBuilder(matrix, requireWriteOptions(options), null).to(writer)
@@ -110,6 +122,7 @@ class CsvWriter {
    * @param matrix the matrix to write
    * @param options typed CSV write options
    * @return the CSV string
+   * @throws IOException if output fails; Java callers may catch Exception
    */
   static String writeString(Matrix matrix, CsvWriteOptions options) {
     buildWriteBuilder(matrix, requireWriteOptions(options), null).asString()
@@ -128,15 +141,13 @@ class CsvWriter {
    * @param out the file to write to or a directory to write to
    * @param format CSVFormat configuration (default: CSVFormat.DEFAULT)
    * @param withHeader whether to include the columns names in the first row (default: true)
+   * @throws IOException if output fails (no checked throws declaration; Java callers may catch Exception)
    * @deprecated Use {@code CsvWriter.write(matrix).to(file)} instead
    */
   @Deprecated
   static void write(Matrix matrix, File out, CSVFormat format = CSVFormat.DEFAULT, boolean withHeader = true) {
-    validateMatrix(matrix)
-    out = ensureFileOutput(matrix, out)
-    try (PrintWriter printWriter = new PrintWriter(out, StandardCharsets.UTF_8)) {
-      write(matrix, format, printWriter, withHeader)
-    }
+    CSVFormat writerFormat = exportFormat(matrix, format)
+    writeFile(matrix, out, StandardCharsets.UTF_8, writerFormat, withHeader)
   }
 
   /**
@@ -146,6 +157,7 @@ class CsvWriter {
    * @param path the path to write to
    * @param format CSVFormat configuration (default: CSVFormat.DEFAULT)
    * @param withHeader whether to include the columns names in the first row (default: true)
+   * @throws IOException if output fails (no checked throws declaration; Java callers may catch Exception)
    * @deprecated Use {@code CsvWriter.write(matrix).to(path)} instead
    */
   @Deprecated
@@ -160,6 +172,7 @@ class CsvWriter {
    * @param filePath the file path to write to
    * @param format CSVFormat configuration (default: CSVFormat.DEFAULT)
    * @param withHeader whether to include the columns names in the first row (default: true)
+   * @throws IOException if output fails (no checked throws declaration; Java callers may catch Exception)
    * @deprecated Use {@code CsvWriter.write(matrix).toFile(filePath)} instead
    */
   @Deprecated
@@ -175,11 +188,12 @@ class CsvWriter {
    * @param writer the Writer to write to
    * @param format CSVFormat configuration (default: CSVFormat.DEFAULT)
    * @param withHeader whether to include the columns names in the first row (default: true)
+   * @throws IOException if output fails (no checked throws declaration; Java callers may catch Exception)
    * @deprecated Use {@code CsvWriter.write(matrix).to(writer)} instead
    */
   @Deprecated
   static void write(Matrix matrix, Writer writer, CSVFormat format = CSVFormat.DEFAULT, boolean withHeader = true) {
-    write(matrix, format, new PrintWriter(writer), withHeader)
+    printRecords(matrix, writer, exportFormat(matrix, format), withHeader)
   }
 
   /**
@@ -190,23 +204,12 @@ class CsvWriter {
    * @param format CSVFormat configuration (default: CSVFormat.DEFAULT)
    * @param printWriter the PrintWriter to write to
    * @param withHeader whether to include the columns names in the first row (default: true)
+   * @throws IOException if output fails (no checked throws declaration; Java callers may catch Exception)
    * @deprecated Use {@code CsvWriter.write(matrix).to(printWriter)} instead
    */
   @Deprecated
   static void write(Matrix matrix, CSVFormat format = CSVFormat.DEFAULT, PrintWriter printWriter, boolean withHeader = true) {
-    CSVFormat writerFormat = CSVFormat.Builder.create(format)
-        .setSkipHeaderRecord(true)
-        .build()
-    try (CSVPrinter printer = new CSVPrinter(CloseShieldWriter.wrap(printWriter), writerFormat)) {
-      if (withHeader) {
-        List<String> header = format.header != null && format.header.length == matrix.columnCount()
-            ? format.header.toList()
-            : matrix.columnNames()
-        printer.printRecord(header)
-      }
-      printer.printRecords(matrix.rows())
-      printer.flush()
-    }
+    write(matrix, (Writer) printWriter, format, withHeader)
   }
 
   /**
@@ -215,6 +218,7 @@ class CsvWriter {
    * @param matrix the matrix to write
    * @param printer the CSVPrinter to use
    * @param withHeader whether to include the columns names in the first row (default: true)
+   * @throws IOException if output fails (no checked throws declaration; Java callers may catch Exception)
    * @deprecated Prefer {@code CsvWriter.write(matrix).to(writer)} when a Writer is available.
    * Use this compatibility overload when an existing CSVPrinter must be reused. The caller
    * owns the printer and should construct it with {@code skipHeaderRecord(true)} when
@@ -236,6 +240,7 @@ class CsvWriter {
    * @param format CSVFormat configuration (default: CSVFormat.DEFAULT)
    * @param withHeader whether to include the columns names in the first row (default: true)
    * @return String containing the CSV data
+   * @throws IOException if output fails (no checked throws declaration; Java callers may catch Exception)
    * @deprecated Use {@code CsvWriter.write(matrix).asString()} instead
    */
   @Deprecated
@@ -257,6 +262,7 @@ class CsvWriter {
    * @param matrix the matrix to write
    * @param out the file to write to or a directory to write to
    * @param withHeader whether to include the columns names in the first row (default: true)
+   * @throws IOException if output fails; Java callers may catch Exception
    */
   static void writeExcelCsv(Matrix matrix, File out, boolean withHeader = true) {
     write(matrix).excel().withHeader(withHeader).to(out)
@@ -268,6 +274,7 @@ class CsvWriter {
    * @param matrix the matrix to write
    * @param withHeader whether to include the columns names in the first row (default: true)
    * @return String containing the Excel CSV data
+   * @throws IOException if output fails; Java callers may catch Exception
    */
   static String writeExcelCsvString(Matrix matrix, boolean withHeader = true) {
     write(matrix).excel().withHeader(withHeader).asString()
@@ -281,6 +288,7 @@ class CsvWriter {
    * @param matrix the matrix to write
    * @param out the file to write to or a directory to write to
    * @param withHeader whether to include the columns names in the first row (default: true)
+   * @throws IOException if output fails; Java callers may catch Exception
    */
   static void writeTsv(Matrix matrix, File out, boolean withHeader = true) {
     write(matrix).tsv().withHeader(withHeader).to(out)
@@ -292,6 +300,7 @@ class CsvWriter {
    * @param matrix the matrix to write
    * @param withHeader whether to include the columns names in the first row (default: true)
    * @return String containing the TSV data
+   * @throws IOException if output fails; Java callers may catch Exception
    */
   static String writeTsvString(Matrix matrix, boolean withHeader = true) {
     write(matrix).tsv().withHeader(withHeader).asString()
@@ -300,6 +309,70 @@ class CsvWriter {
   // ──────────────────────────────────────────────────────────────
   // Internal helper methods
   // ──────────────────────────────────────────────────────────────
+
+  private static CSVFormat exportFormat(Matrix matrix, CSVFormat format) {
+    validateMatrix(matrix)
+    // Explicit flushing below avoids retrying a failed flush during printer close.
+    CSVFormat.Builder.create(format).setSkipHeaderRecord(true).setAutoFlush(false).build()
+  }
+
+  private static void printRecords(Matrix matrix, Writer writer, CSVFormat format, boolean withHeader) {
+    try (CSVPrinter printer = new CSVPrinter(CloseShieldWriter.wrap(writer), format)) {
+      if (withHeader) {
+        List<String> header = format.header != null && format.header.length == matrix.columnCount()
+            ? format.header.toList()
+            : matrix.columnNames()
+        printer.printRecord(header)
+      }
+      printer.printRecords(matrix.rows())
+      printer.flush()
+      if (writer instanceof PrintWriter && writer.checkError()) {
+        throw new IOException('PrintWriter reports an I/O error; the failure may predate this export')
+      }
+    }
+  }
+
+  private static void writeFile(Matrix matrix, File out, Charset charset, CSVFormat format, boolean withHeader) {
+    if (charset == null) {
+      throw new IllegalArgumentException('File charset must not be null')
+    }
+    if (!charset.canEncode()) {
+      throw new IllegalArgumentException("File charset ${charset.name()} does not support encoding")
+    }
+    File target = ensureFileOutput(matrix, out)
+    writeOwned(openFileWriter(target, charset)) { Writer writer ->
+      printRecords(matrix, writer, format, withHeader)
+    }
+  }
+
+  /**
+   * Opens a file writer using the established replacement policy for encoding errors.
+   *
+   * @param file destination file, with parent directories already created
+   * @param charset validated output charset
+   * @return the owned writer
+   */
+  @PackageScope
+  static Writer openFileWriter(File file, Charset charset) {
+    def encoder = charset.newEncoder()
+        .onMalformedInput(CodingErrorAction.REPLACE)
+        .onUnmappableCharacter(CodingErrorAction.REPLACE)
+    new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file), encoder))
+  }
+
+  /**
+   * Writes, flushes, and closes an owned writer, retaining suppressed close failures.
+   *
+   * @param writer the writer whose ownership is transferred to this method
+   * @param action the write operation
+   */
+  @PackageScope
+  static void writeOwned(Writer writer, Closure<?> action) {
+    try (Writer output = writer) {
+      action.call(output)
+      output.flush()
+    }
+  }
 
   /**
    * Validate that the Matrix is not null and has columns.
@@ -357,6 +430,7 @@ class CsvWriter {
         .quoteCharacter(writeOptions.quote)
         .escapeCharacter(writeOptions.escape)
         .withHeader(writeOptions.withHeader)
+        .trim(writeOptions.trim)
         .recordSeparator(writeOptions.recordSeparator)
         .nullString(writeOptions.nullString)
     builder
@@ -405,6 +479,7 @@ class CsvWriter {
     private String recordSeparator = '\n'
     private QuoteMode quoteMode = null
     private boolean allowMissingColumnNames = false
+    private boolean trimValue = true
     private boolean withHeaderValue = true
     private Charset charset = StandardCharsets.UTF_8
 
@@ -456,6 +531,14 @@ class CsvWriter {
     /** Sets the record separator string. */
     WriteBuilder recordSeparator(String s) { recordSeparator = s; this }
 
+    /**
+     * Sets whether to trim whitespace from field values and headers (default: true).
+     *
+     * @param b whether to trim output values
+     * @return this builder
+     */
+    WriteBuilder trim(boolean b) { trimValue = b; this }
+
     // ── Writer-specific methods ───────────────────────────────
 
     /** Sets whether to include column names in the first row (default: true). */
@@ -484,6 +567,7 @@ class CsvWriter {
      * Writes CSV data to a File.
      *
      * @param out the file to write to (or a directory)
+     * @throws IOException if output fails; Java callers may catch Exception
      */
     void to(File out) {
       to(out, charset)
@@ -493,6 +577,7 @@ class CsvWriter {
      * Writes CSV data to a Path.
      *
      * @param path the path to write to
+     * @throws IOException if output fails; Java callers may catch Exception
      */
     void to(Path path) {
       to(path.toFile())
@@ -503,13 +588,11 @@ class CsvWriter {
      *
      * @param out the file to write to (or a directory)
      * @param charset the character encoding to use
+     * @throws IOException if output fails; Java callers may catch Exception
      */
     void to(File out, Charset charset) {
-      validateMatrix(matrix)
-      out = ensureFileOutput(matrix, out)
-      out.withWriter(charset.name()) { Writer writer ->
-        to(writer)
-      }
+      CSVFormat format = exportFormat(matrix, buildFormat().toCSVFormat())
+      writeFile(matrix, out, charset, format, withHeaderValue)
     }
 
     /**
@@ -517,6 +600,7 @@ class CsvWriter {
      *
      * @param path the path to write to
      * @param charset the character encoding to use
+     * @throws IOException if output fails; Java callers may catch Exception
      */
     void to(Path path, Charset charset) {
       to(path.toFile(), charset)
@@ -527,10 +611,10 @@ class CsvWriter {
      * and the caller remains responsible for closing it.
      *
      * @param writer the Writer to write to
+     * @throws IOException if output fails; Java callers may catch Exception
      */
     void to(Writer writer) {
-      PrintWriter pw = writer instanceof PrintWriter ? writer as PrintWriter : new PrintWriter(writer)
-      to(pw)
+      printRecords(matrix, writer, exportFormat(matrix, buildFormat().toCSVFormat()), withHeaderValue)
     }
 
     /**
@@ -538,24 +622,17 @@ class CsvWriter {
      * and the caller remains responsible for closing it.
      *
      * @param printWriter the PrintWriter to write to
+     * @throws IOException if the writer reports an I/O error, possibly from an earlier operation
      */
     void to(PrintWriter printWriter) {
-      validateMatrix(matrix)
-      CsvFormat format = buildFormat()
-      CSVFormat apacheFormat = format.toCSVFormat()
-      try (CSVPrinter printer = new CSVPrinter(CloseShieldWriter.wrap(printWriter), apacheFormat)) {
-        if (withHeaderValue) {
-          printer.printRecord(matrix.columnNames())
-        }
-        printer.printRecords(matrix.rows())
-        printer.flush()
-      }
+      to((Writer) printWriter)
     }
 
     /**
      * Writes CSV data to a file specified by path string.
      *
      * @param filePath the file path to write to
+     * @throws IOException if output fails; Java callers may catch Exception
      */
     void toFile(String filePath) {
       to(new File(filePath))
@@ -565,6 +642,7 @@ class CsvWriter {
      * Writes CSV data to a String.
      *
      * @return String containing the CSV data
+     * @throws IOException if output fails; Java callers may catch Exception
      */
     String asString() {
       StringWriter stringWriter = new StringWriter()
@@ -580,6 +658,7 @@ class CsvWriter {
           .nullString(nullString)
           .recordSeparator(recordSeparator)
           .quoteMode(quoteMode)
+          .trim(trimValue)
           .allowMissingColumnNames(allowMissingColumnNames)
           .build()
     }
@@ -591,6 +670,7 @@ class CsvWriter {
       nullString = format.nullString
       recordSeparator = format.recordSeparator
       quoteMode = format.quoteMode
+      trimValue = format.trim
       allowMissingColumnNames = format.allowMissingColumnNames
       this
     }

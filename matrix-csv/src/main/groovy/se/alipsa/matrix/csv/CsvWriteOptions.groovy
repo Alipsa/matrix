@@ -33,23 +33,36 @@ class CsvWriteOptions {
   private static final String DEFAULT_RECORD_SEPARATOR = '\n'
   private static final String DEFAULT_NULL_STRING = null
 
+  private static final boolean DEFAULT_TRIM = true
+
   private boolean delimiterConfigured = false
 
   Character delimiter = DEFAULT_DELIMITER
   Character quote = DEFAULT_QUOTE
   Character escape = DEFAULT_ESCAPE
+  boolean trim = DEFAULT_TRIM
   boolean withHeader = DEFAULT_WITH_HEADER
   Charset charset = DEFAULT_CHARSET
   String recordSeparator = DEFAULT_RECORD_SEPARATOR
   String nullString = DEFAULT_NULL_STRING
 
-  /** Sets the field delimiter character. */
-  CsvWriteOptions delimiter(Character c) {
+  /**
+   * Sets an explicit delimiter through Groovy properties or Java accessors.
+   *
+   * @param c non-null field delimiter
+   * @throws IllegalArgumentException if the delimiter is null
+   */
+  void setDelimiter(Character c) {
     if (c == null) {
       throw new IllegalArgumentException('delimiter must not be null')
     }
-    this.delimiter = c
+    this.@delimiter = c
     this.delimiterConfigured = true
+  }
+
+  /** Sets the field delimiter character. */
+  CsvWriteOptions delimiter(Character c) {
+    setDelimiter(c)
     this
   }
 
@@ -72,6 +85,14 @@ class CsvWriteOptions {
 
   /** Sets whether to include column names in the first row. */
   CsvWriteOptions withHeader(boolean b) { this.withHeader = b; this }
+
+  /**
+   * Sets whether to trim whitespace from field values and headers (default: true).
+   *
+   * @param b whether to trim output values
+   * @return this options instance
+   */
+  CsvWriteOptions trim(boolean b) { this.trim = b; this }
 
   /** Sets the character encoding. */
   CsvWriteOptions charset(Charset cs) { this.charset = cs; this }
@@ -110,6 +131,8 @@ class CsvWriteOptions {
         result.escape(CsvOptionUtil.optionalCharacterValue(value, 'escape'))
       } else if (key == 'withheader') {
         result.withHeader(CsvOptionUtil.booleanValue(value, 'withHeader'))
+      } else if (key == 'trim') {
+        result.trim(CsvOptionUtil.booleanValue(value, 'trim'))
       } else if (key == 'charset') {
         if (value instanceof Charset) {
           result.charset(CsvOptionUtil.resolveCharset(value as Charset))
@@ -161,6 +184,9 @@ class CsvWriteOptions {
     if (withHeader != DEFAULT_WITH_HEADER) {
       result.withHeader = withHeader
     }
+    if (trim != DEFAULT_TRIM) {
+      result.trim = trim
+    }
     if (charset != DEFAULT_CHARSET) {
       result.charset = charset
     }
@@ -184,6 +210,7 @@ class CsvWriteOptions {
         new OptionDescriptor('quote', Character, '"', 'The character used to enclose fields'),
         new OptionDescriptor('escape', Character, null, 'The escape character used when quoting is disabled or escaping is required'),
         new OptionDescriptor('withHeader', Boolean, 'true', 'Whether to include column names in the first row'),
+        new OptionDescriptor('trim', Boolean, 'true', 'Whether to trim whitespace from field values and headers'),
         new OptionDescriptor('charset', Charset, 'UTF-8', 'The character encoding'),
         new OptionDescriptor('recordSeparator', String, '\\n', 'The record separator string'),
         new OptionDescriptor('nullString', String, null, 'String to write for null values'),

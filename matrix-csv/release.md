@@ -1,6 +1,27 @@
 # Release history
 
 ## v3.0.0 (unreleased)
+- Propagate raw `IOException` for export write, flush, and close failures instead of
+  swallowing them in PrintWriter. Retain existing exception types for file-open,
+  parent-directory, and supplied-printer failures and existing Java signatures
+  without checked throws declarations; Java callers may catch `Exception`.
+- Check directly supplied PrintWriter error flags, including sticky flags from earlier
+  operations. PrintWriter instances wrapped inside another Writer cannot be
+  checked and may still swallow errors. Caller-owned writers stay open; owned writers use try-with-resources
+  and retain suppressed close failures. Keep encoding replacement behavior for
+  malformed or unmappable characters.
+- Validate export formats and file charsets before filesystem side effects.
+  Reject decode-only charsets with `IllegalArgumentException` before directory
+  creation or file truncation.
+  Deprecated Writer/PrintWriter overloads now reject null/zero-column matrices
+  with `IllegalArgumentException`; null file charsets fail before parent creation.
+- Preserve padded headers and values in RFC4180 and Excel exports. Ordinary
+  fluent/typed/SPI writes retain trimming by default; `trim(false)` disables it. Correct the README's whitespace contract and preset-ordering examples.
+- Track explicit delimiters supplied through Groovy properties and named
+  construction so they override TSV/TAB auto-detection and survive option-map
+  round trips. Null property delimiters now fail immediately instead of later.
+- Publish Commons Codec 1.23.0 as a direct runtime dependency. Verify compile/runtime
+  selection for Gradle metadata, POM-only, and Maven consumers.
 - Built with Groovy 6.0.2. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.
 
 ## v2.5.0, 2026-09-22

@@ -39,10 +39,11 @@ class CsvExporterTest {
   @Test
   void testNullMatrixValidation() {
     StringWriter writer = new StringWriter()
-    NullPointerException ex = assertThrows(NullPointerException) {
+    IllegalArgumentException ex = assertThrows(IllegalArgumentException) {
       CsvExporter.exportToCsv(null, writer)
     }
-    // NullPointerException is acceptable for null input
+    assertEquals('Matrix table cannot be null', ex.message)
+    assertEquals('', writer.toString())
   }
 
   @Test
