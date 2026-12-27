@@ -39,21 +39,37 @@ class DatasetSources {
     if (input == null || input.isBlank()) {
       throw new IllegalArgumentException('url must be a nonblank encoded absolute URI')
     }
+    URI result
     try {
-      URI result = new URI(input)
-      if (!result.absolute) {
-        throw new IllegalArgumentException(INVALID_URI)
-      }
-      if (isHttp(result)) {
-        if (result.host == null) {
-          throw new IllegalArgumentException('HTTP url must have a host')
-        }
-        HttpRequest.newBuilder(result).GET().build()
-      }
-      return result
-    } catch (URISyntaxException | IllegalArgumentException ignored) {
+      result = new URI(input)
+    } catch (URISyntaxException ignored) {
       throw new IllegalArgumentException(INVALID_URI)
     }
+    if (!result.absolute) {
+      throw new IllegalArgumentException(INVALID_URI)
+    }
+    if (isHttp(result)) {
+      if (result.host == null) {
+        if (result.rawAuthority == null || result.rawAuthority.isEmpty()) {
+          throw new IllegalArgumentException('HTTP url must have a host')
+        }
+        throw new IllegalArgumentException('HTTP url must have a valid host; underscore hostnames are not supported')
+      }
+      try {
+        HttpRequest.newBuilder(result).GET().build()
+      } catch (IllegalArgumentException ignored) {
+        throw new IllegalArgumentException('HTTP url is not supported by HttpClient')
+      }
+    }
+    result
+  }
+
+  static URI httpUri(String input) {
+    URI source = uri(input)
+    if (!isHttp(source)) {
+      throw new IllegalArgumentException('Rdatasets URLs must use HTTP or HTTPS')
+    }
+    source
   }
 
   private static boolean isHttp(URI source) {
@@ -105,13 +121,13 @@ class DatasetSources {
     } catch (TimeoutException failure) {
       future.cancel(true)
       HttpTimeoutException timeoutFailure = new HttpTimeoutException("Request to ${label} timed out after ${timeout.toMillis()} ms")
-      throw DatasetErrors.io(timeoutFailure.message, timeoutFailure)
+      throw DatasetErrors.io(timeoutFailure.message, timeoutFailure, true, uri)
     } catch (InterruptedException failure) {
       future.cancel(true)
       Thread.currentThread().interrupt()
-      throw DatasetErrors.io("Interrupted while fetching ${label}", failure)
+      throw DatasetErrors.io("Interrupted while fetching ${label}", failure, true, uri)
     } catch (ExecutionException failure) {
-      throw DatasetErrors.io("Failed to fetch ${label}", failure.cause)
+      throw DatasetErrors.io("Failed to fetch ${label}", failure.cause, true, uri)
     }
     if (response.statusCode() != HTTP_OK) {
       throw new IOException("HTTP ${response.statusCode()} when fetching ${label}")
@@ -128,7 +144,7 @@ class DatasetSources {
         return reader.text
       }
     } catch (IOException failure) {
-      throw DatasetErrors.io("Failed to fetch ${label}", failure)
+      throw DatasetErrors.io("Failed to fetch ${label}", failure, true, uri)
     }
   }
 }

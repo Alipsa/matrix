@@ -10,8 +10,9 @@ class CoreCsvCapability {
 
   private static final String HEADER = ' header '
 
+  // Test-only probe override; not supported runtime configuration.
   @PackageScope
-  static Closure<Matrix> probe = { ->
+  static volatile Closure<Matrix> probe = { ->
     Matrix.builder().csvString('" header "\r\n" value "\r\n', [trim: false]).build()
   }
 

@@ -280,6 +280,75 @@ class RdatasetsHttpTest {
   }
 
   @Test
+  void upstreamResourcesAreHttpOnlyButCallerFileUrlsRemainSupported() {
+    Path file = tempDir.resolve('private-data.csv')
+    Files.writeString(file, 'secret\nlocal-file-content')
+    String fileUrl = file.toUri()
+    String jarUrl = "jar:${fileUrl}!/private-data.csv"
+    [fileUrl, jarUrl, 'ftp://127.0.0.1:1/private-data.csv'].each { String forbidden ->
+      ['CSV', 'Doc'].each { String field ->
+        URI good = serve('a\n1')
+        index([['demo', 'sample', 'Title', field == 'CSV' ? forbidden : good.toString(), field == 'Doc' ? forbidden : good.toString()]])
+        Rdatasets.overview()
+        int before = requests.get()
+        IOException failure = assertThrows(IOException) {
+          if (field == 'CSV') {
+            Rdatasets.fetchData('demo', 'sample')
+          } else {
+            Rdatasets.fetchInfo('demo', 'sample')
+          }
+        }
+        assertEquals("Invalid upstream URL (Rdatasets demo/sample field=${field})", failure.message)
+        assertTrue(failure.cause.message.contains('HTTP or HTTPS'))
+        assertEquals(before, requests.get())
+      }
+    }
+    assertEquals('local-file-content', Dataset.fromUrl(fileUrl)[0, 'secret'])
+    assertEquals(URI.create('HTTPS://example.test/data.csv'), DatasetSources.httpUri('HTTPS://example.test/data.csv'))
+  }
+
+  @Test
+  void overviewSourceIsAlsoRestrictedToHttpAndHttps() {
+    Path file = tempDir.resolve('private-index.csv')
+    Files.writeString(file, 'Package,Item,Title,CSV,Doc\ndemo,sample,Title,unused,unused')
+    [file.toUri(), URI.create("jar:${file.toUri()}!/index.csv"), URI.create('ftp://127.0.0.1:1/index.csv')].each { URI forbidden ->
+      Rdatasets.overviewSource = forbidden
+      Rdatasets.refresh()
+      UncheckedIOException failure = assertThrows(UncheckedIOException) { Rdatasets.overview() }
+      assertEquals('Invalid upstream URL (Rdatasets index)', failure.cause.message)
+      assertTrue(failure.cause.cause.message.contains('HTTP or HTTPS'))
+      assertEquals(0, requests.get())
+    }
+  }
+
+  @Test
+  void invalidHttpHostsKeepSpecificSafeValidationMessages() {
+    int probes = 0
+    CoreCsvCapability.probe = { -> probes++; throw new AssertionError('probe should not run') }
+    assertEquals('HTTP url must have a host', assertThrows(IllegalArgumentException) {
+      Dataset.fromUrl('http:///nohost.csv')
+    }.message)
+    String message = assertThrows(IllegalArgumentException) {
+      Dataset.fromUrl('http://csv_server:8080/private.csv')
+    }.message
+    assertTrue(message.contains('valid host'))
+    assertTrue(message.contains('underscore'))
+    assertFalse(message.contains('private.csv'))
+    assertEquals(0, probes)
+    assertEquals(0, requests.get())
+  }
+
+  @Test
+  void missingLocalFileCausesDoNotExposeNativePaths() {
+    Path missing = tempDir.resolve('path-secret.csv')
+    IOException failure = assertThrows(FileNotFoundException) { Dataset.fromUrl(missing.toUri().toString()) }
+    StringWriter output = new StringWriter()
+    failure.printStackTrace(new PrintWriter(output))
+    assertFalse(output.toString().contains('path-secret.csv'))
+    assertTrue(output.toString().contains(FileNotFoundException.name))
+  }
+
+  @Test
   void indexAndSelectedParseFailuresHaveDistinctPublicWrappers() {
     URI malformed = serve('a,b\n1,2\n3')
     Rdatasets.overviewSource = malformed

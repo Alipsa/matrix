@@ -15,6 +15,7 @@ import java.time.Duration
  * Rdatasets is a collection of more than 3,600 datasets which were originally distributed alongside the
  * statistical software environment R and some of its add-on packages.
  * <p>
+ * Only HTTP/HTTPS index and selected-resource URLs are permitted.
  * All remote access uses a 15 second connect timeout and a 120 second request timeout that bounds the entire
  * response, headers and body. CSV retrieval requires matrix-core 4.0.0 preservation
  * support; a failed value probe raises IllegalStateException before retrieval.
@@ -39,11 +40,13 @@ class Rdatasets {
   private static final String NULL_OR_BLANK_MSG = 'Package name and item name cannot be null or blank'
   private static final int EXPECTED_PARTS = 2
 
+  // Test-only source override; not supported runtime configuration.
   @PackageScope
-  static URI overviewSource = URI.create(OVERVIEW_URL)
+  static volatile URI overviewSource = URI.create(OVERVIEW_URL)
 
+  // Test-only deadline override; not supported runtime configuration.
   @PackageScope
-  static Duration requestTimeout = DatasetSources.REQUEST_TIMEOUT
+  static volatile Duration requestTimeout = DatasetSources.REQUEST_TIMEOUT
 
   @PackageScope
   static volatile Matrix cachedOverview = null
@@ -75,8 +78,9 @@ class Rdatasets {
         if (result == null) {
           try {
             String context = 'Rdatasets index'
-            String body = DatasetSources.text(overviewSource, null, context, requestTimeout)
-            result = DatasetSources.csv(body, OVERVIEW_NAME, overviewSource, COMMA, QUOTE, context)
+            URI source = upstreamSource(overviewSource?.toString(), context)
+            String body = DatasetSources.text(source, null, context, requestTimeout)
+            result = DatasetSources.csv(body, OVERVIEW_NAME, source, COMMA, QUOTE, context)
           } catch (IOException e) {
             throw new UncheckedIOException("Failed to fetch Rdatasets overview: ${e.message}", e)
           }
@@ -199,13 +203,16 @@ class Rdatasets {
     if (matches.rowCount() == 0) {
       throw new IllegalArgumentException("Dataset not found: ${packageName}/${itemName}")
     }
-    String value = matches.column(field)[0] as String
+    upstreamSource(matches.column(field)[0] as String, context)
+  }
+
+  private static URI upstreamSource(String value, String context) {
     String message = "Invalid upstream URL (${context})"
     if (value == null || value.isBlank()) {
       throw new IOException(message)
     }
     try {
-      return DatasetSources.uri(value)
+      return DatasetSources.httpUri(value)
     } catch (IllegalArgumentException failure) {
       throw DatasetErrors.io(message, failure, true)
     }

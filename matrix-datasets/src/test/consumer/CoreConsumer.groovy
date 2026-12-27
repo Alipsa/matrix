@@ -5,7 +5,7 @@ import java.nio.file.Files
 // Load the full runtime inventory before interpreting any probe failure.
 ['org.jsoup.Jsoup', 'se.alipsa.matrix.ext.NumberExtension',
  'org.apache.groovy.ginq.provider.collection.runtime.QueryableCollection'].each { name -> Class.forName(name) }
-assert GroovySystem.version == '6.0.2'
+assert GroovySystem.version == args[1]
 assert Runtime.version().feature() == 21
 assert ClassLoader.getSystemResources('META-INF/groovy/org.codehaus.groovy.runtime.ExtensionModule').hasMoreElements()
 

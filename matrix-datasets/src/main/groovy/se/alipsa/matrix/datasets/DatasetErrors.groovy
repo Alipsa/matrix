@@ -4,6 +4,7 @@ import groovy.transform.PackageScope
 
 import java.net.http.HttpConnectTimeoutException
 import java.net.http.HttpTimeoutException
+import java.nio.file.Paths
 import java.util.regex.Pattern
 
 /** Internal source descriptions and bounded diagnostic copies of unsafe failures. */
@@ -28,7 +29,7 @@ class DatasetErrors {
     context ? "${description} (${context})" : description
   }
 
-  static IOException io(String message, Throwable failure = null, boolean keepSafeCause = false) {
+  static IOException io(String message, Throwable failure = null, boolean keepSafeCause = false, URI source = null) {
     IOException result
     if (failure instanceof HttpConnectTimeoutException) {
       result = new HttpConnectTimeoutException(message)
@@ -44,20 +45,54 @@ class DatasetErrors {
       result = new IOException(message)
     }
     if (failure != null) {
-      result.initCause(keepSafeCause ? safeCause(failure) : copyDiagnostic(failure, Collections.newSetFromMap(new IdentityHashMap<Throwable, Boolean>()), new int[1]))
+      result.initCause(keepSafeCause ? safeCause(failure, source) : copyDiagnostic(failure, Collections.newSetFromMap(new IdentityHashMap<Throwable, Boolean>()), new int[1]))
     }
     result
   }
 
-  static Throwable safeCause(Throwable failure) {
+  static Throwable safeCause(Throwable failure, URI source = null) {
     Set<Throwable> visited = Collections.newSetFromMap(new IdentityHashMap<Throwable, Boolean>())
-    if (safeTree(failure, visited, new int[1])) {
+    if (safeTree(failure, visited, new int[1], sourceParts(source))) {
       return failure
     }
     copyDiagnostic(failure, Collections.newSetFromMap(new IdentityHashMap<Throwable, Boolean>()), new int[1])
   }
 
-  private static boolean safeTree(Throwable failure, Set<Throwable> visited, int[] count) {
+  private static List<String> sourceParts(URI source) {
+    if (source == null) {
+      return []
+    }
+    List<URI> sources = [source]
+    if (source.scheme.equalsIgnoreCase('jar')) {
+      int separator = source.rawSchemeSpecificPart.indexOf('!')
+      if (separator > 0) {
+        try {
+          sources.add(new URI(source.rawSchemeSpecificPart.substring(0, separator)))
+        } catch (URISyntaxException ignored) {
+          // URL-bearing messages are still removed by URL_TEXT.
+        }
+      }
+    }
+    List<String> parts = sources.collectMany { URI uri ->
+      List<String> components = [uri.rawUserInfo, uri.userInfo, uri.rawPath, uri.path,
+                                uri.rawQuery, uri.query, uri.rawFragment, uri.fragment]
+      [uri.rawUserInfo, uri.userInfo].findAll { String info -> info != null }.each { String info ->
+        components.addAll(info.split(':', 2).toList())
+      }
+      if (uri.scheme.equalsIgnoreCase('file')) {
+        components.addAll([uri.rawSchemeSpecificPart, uri.schemeSpecificPart])
+        try {
+          components.add(Paths.get(uri).toString())
+        } catch (IllegalArgumentException ignored) {
+          // Keep URI components when the file URI cannot be mapped to a native path.
+        }
+      }
+      components
+    }
+    parts.findAll { String part -> part != null && !part.isEmpty() && part != '/' }.unique()
+  }
+
+  private static boolean safeTree(Throwable failure, Set<Throwable> visited, int[] count, List<String> privateParts) {
     if (failure == null) {
       return true
     }
@@ -67,11 +102,12 @@ class DatasetErrors {
     if (visited.contains(failure)) {
       return true
     }
-    if (URL_TEXT.matcher(failure.message ?: '').find()) {
+    String message = failure.message ?: ''
+    if (URL_TEXT.matcher(message).find() || privateParts.any { String part -> message.contains(part) }) {
       return false
     }
     visited.add(failure)
-    safeTree(failure.cause, visited, count) && failure.suppressed.every { Throwable suppressed -> safeTree(suppressed, visited, count) }
+    safeTree(failure.cause, visited, count, privateParts) && failure.suppressed.every { Throwable suppressed -> safeTree(suppressed, visited, count, privateParts) }
   }
 
   private static Throwable copyDiagnostic(Throwable failure, Set<Throwable> visited, int[] count) {

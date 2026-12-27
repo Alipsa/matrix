@@ -1,6 +1,10 @@
 # Release history
 
 ## v3.0.0 (unreleased)
+- Keep Rdatasets index/CSV/Doc retrieval HTTP/HTTPS-only; reject file, jar, FTP and other upstream schemes before opening a source. Caller-selected Dataset.fromUrl file URLs remain supported.
+- Reject HTTP hostnames containing underscores (including Docker service names such as `csv_server`), which HttpClient cannot use. Report missing/invalid hosts with specific safe messages rather than the generic encoded-URI message.
+- Preserve safe transport causes and their useful messages, while still sanitizing URL/source-bearing paths and bounded unsafe cause trees.
+- Make local-build compatibility consumers follow the Groovy catalog version; retain the fixed runtime for released-artifact verification. Mark package-scoped test overrides volatile and explicitly test-only.
 - Require matrix-core 4.0.0 CSV preservation support for URL/Rdatasets downloads. An actual local probe rejects older cores before retrieval; probe exceptions/errors retain their original diagnostics.
 - Parse downloaded CSV as logical records, preserving padded headers/values, doubled quotes and quoted CRLF. Hash-prefixed rows remain data. A lone CR at EOF remains data; automatic CR-only detection is not added. UTF-8 BOM removal remains unsupported.
 - Honor HTTP Content-Type charset (UTF-8 fallback), with UTF-8 for other URLs and a new explicit Charset overload declaring `throws IOException`. Keep null quote equivalent to empty/disabled quoting. Reject raw spaces/control characters in URLs and invalid/overlapping field/quote tokens before I/O.

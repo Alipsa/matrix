@@ -63,6 +63,39 @@ class DatasetErrorsTest {
     }
   }
 
+  @Test
+  void safeTransportCausesRetainIdentityAndUsefulMessages() {
+    URI source = URI.create('https://example.test/data.csv')
+    [new ConnectException('Connection refused'), new UnknownHostException('example.test')].each { IOException original ->
+      IOException result = DatasetErrors.io('Failed to fetch https://example.test', original, true, source)
+      assertSame(original, result.cause)
+      assertTrue(render(result).contains(original.message))
+    }
+  }
+
+  @Test
+  void sourceBearingTransportCausesRemainRedacted() {
+    URI source = URI.create('https://user:password@example.test/path-secret?query-secret#fragment-secret')
+    IOException original = new IOException('Connection failed for /path-secret')
+    original.addSuppressed(new IOException('https://example.test/other-secret'))
+    IOException result = DatasetErrors.io('Failed to fetch https://example.test', original, true, source)
+    assertNotSame(original, result.cause)
+    assertFalse(render(result).contains('path-secret'))
+    assertFalse(render(result).contains('other-secret'))
+    assertFalse(render(DatasetErrors.io('Failed to fetch https://example.test',
+        new IOException('Authentication rejected password'), true, source)).contains('password'))
+    URI file = URI.create('file:/path-secret/missing.jar')
+    URI jar = URI.create("jar:${file}!/data.csv")
+    [file, jar].each { URI location ->
+      assertFalse(render(DatasetErrors.io('Failed to fetch file:<source>',
+          new FileNotFoundException('/path-secret/missing.jar'), true, location)).contains('path-secret'))
+    }
+    [URI.create('file:relative-secret.jar'), URI.create('jar:file:relative-secret.jar!/data.csv')].each { URI location ->
+      assertFalse(render(DatasetErrors.io('Failed to fetch file:<source>',
+          new FileNotFoundException('relative-secret.jar'), true, location)).contains('relative-secret.jar'))
+    }
+  }
+
   private static String render(Throwable failure) {
     StringWriter output = new StringWriter()
     failure.printStackTrace(new PrintWriter(output))

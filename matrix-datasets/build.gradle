@@ -170,6 +170,7 @@ tasks.register('verifyCoreCompatibility', GradleBuild) {
     ]
     def runtimeConfigurations = [datasetsProject, coreProject, extProject].collect { it.configurations.runtimeClasspath }
     String jsoupVersion = libs.versions.v.jsoup.get()
+    String groovyVersion = libs.versions.v.groovy.get()
     dependsOn jarTasks.values()
     dir = file('src/test/consumer')
     tasks = ['verifyCore']
@@ -189,7 +190,8 @@ tasks.register('verifyCoreCompatibility', GradleBuild) {
             [(key): jarTask.get().archiveFile.get().asFile.absolutePath]
         } + [
             localRuntimeJars: runtimeJars.collect { it.absolutePath }.join(File.pathSeparator),
-            consumerJsoupVersion: jsoupVersion
+            consumerJsoupVersion: jsoupVersion,
+            consumerGroovyVersion: groovyVersion
         ]
     }
 }

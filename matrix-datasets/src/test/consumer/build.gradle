@@ -5,7 +5,8 @@ tasks.withType(JavaExec).configureEach {
   javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
 }
 
-String groovyVersion = '6.0.2'
+String pinnedGroovyVersion = '6.0.2'
+String localGroovyVersion = providers.gradleProperty('consumerGroovyVersion').getOrElse(pinnedGroovyVersion)
 String jsoupVersion = providers.gradleProperty('consumerJsoupVersion').getOrElse('1.24.1')
 configurations {
   oldCore { canBeConsumed = false }
@@ -14,6 +15,7 @@ configurations {
 }
 dependencies {
   ['oldCore', 'supportedCore', 'released'].each { name ->
+    String groovyVersion = name == 'released' ? pinnedGroovyVersion : localGroovyVersion
     add(name, enforcedPlatform("org.apache.groovy:groovy-bom:$groovyVersion"))
     add(name, "org.apache.groovy:groovy:$groovyVersion")
     add(name, "org.apache.groovy:groovy-ginq:$groovyVersion")
@@ -46,9 +48,14 @@ def verifyInventory = { String name, Map<String, String> expected ->
   artifacts.each { println "$name: ${it.moduleVersion.id} -> ${it.file}" }
 }
 
-def groovyPins = [
-    'org.apache.groovy:groovy': groovyVersion,
-    'org.apache.groovy:groovy-ginq': groovyVersion
+def pinnedGroovyPins = [
+    'org.apache.groovy:groovy': pinnedGroovyVersion,
+    'org.apache.groovy:groovy-ginq': pinnedGroovyVersion
+]
+
+def localGroovyPins = [
+    'org.apache.groovy:groovy': localGroovyVersion,
+    'org.apache.groovy:groovy-ginq': localGroovyVersion
 ]
 
 tasks.register('oldCoreProbe', JavaExec) {
@@ -56,12 +63,12 @@ tasks.register('oldCoreProbe', JavaExec) {
   mainClass = 'groovy.ui.GroovyMain'
   doFirst {
     classpath += files(localArtifact('datasetsJar'))
-    verifyInventory('oldCore', groovyPins + [
+    verifyInventory('oldCore', localGroovyPins + [
         'se.alipsa.matrix:matrix-core': '3.9.0',
         'se.alipsa.matrix:matrix-groovy-ext': '0.4.0',
         'org.jsoup:jsoup': jsoupVersion
     ])
-    args file('CoreConsumer.groovy').absolutePath, 'old'
+    args file('CoreConsumer.groovy').absolutePath, 'old', localGroovyVersion
   }
 }
 tasks.register('supportedCoreProbe', JavaExec) {
@@ -71,9 +78,9 @@ tasks.register('supportedCoreProbe', JavaExec) {
     classpath += files(localArtifact('datasetsJar'), localArtifact('coreJar'), localArtifact('extJar'))
     String runtimeFiles = providers.gradleProperty('localRuntimeJars').getOrElse('')
     if (runtimeFiles) classpath += files(runtimeFiles.split(java.util.regex.Pattern.quote(File.pathSeparator)))
-    verifyInventory('supportedCore', groovyPins + ['org.jsoup:jsoup': jsoupVersion])
+    verifyInventory('supportedCore', localGroovyPins + ['org.jsoup:jsoup': jsoupVersion])
     println "supportedCore local artifacts: ${classpath.files}"
-    args file('CoreConsumer.groovy').absolutePath, 'supported'
+    args file('CoreConsumer.groovy').absolutePath, 'supported', localGroovyVersion
   }
 }
 tasks.register('verifyCore') {
@@ -83,7 +90,7 @@ tasks.register('verifyReleased', JavaExec) {
   classpath = configurations.released
   mainClass = 'groovy.ui.GroovyMain'
   doFirst {
-    verifyInventory('released', groovyPins + [
+    verifyInventory('released', pinnedGroovyPins + [
         'se.alipsa.matrix:matrix-core': '3.9.0',
         'se.alipsa.matrix:matrix-groovy-ext': '0.4.0',
         'se.alipsa.matrix:matrix-datasets': '2.2.1',

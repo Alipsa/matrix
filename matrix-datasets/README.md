@@ -156,7 +156,7 @@ try {
 
 | Parameter | Default | Contract |
 |-----------|---------|----------|
-| `url` | Required | Encoded absolute URL. Raw spaces/control characters are rejected before I/O. Use `Path.toUri()` for files; preserve existing percent escapes in HTTP paths/queries. |
+| `url` | Required | Encoded absolute URL. Raw spaces/control characters and HTTP hostnames containing underscores are rejected before I/O; HttpClient requires a valid server host. Use `Path.toUri()` for files; preserve existing percent escapes in HTTP paths/queries. |
 | `delimiter` | `','` | Nonempty String token without CR/LF. Multi-character tokens are supported. |
 | `stringQuote` | `''` | Null/empty disables quoting. Nonempty tokens cannot contain CR/LF or contain/be contained in the delimiter. Use `'"'` for quoted multiline CSV. |
 | `charset` (four-argument overload) | No default; non-null | Overrides HTTP Content-Type. Other overloads honor a supported response charset, falling back to UTF-8. Non-HTTP sources use UTF-8 unless overridden. |
@@ -189,6 +189,9 @@ implied by response charset decoding.
 ### The Rdatasets
 
 Matrix-datasets provides access to the [R datasets repository](https://vincentarelbundock.github.io/Rdatasets/).
+The index and its CSV/Doc entries are restricted to HTTP/HTTPS; file, jar, FTP,
+and other schemes are rejected as invalid upstream URLs before retrieval.
+Caller-supplied `Dataset.fromUrl` file URLs remain supported.
 The index is loaded on first use and cached. `Rdatasets.overview()` returns an
 independent copy; `Rdatasets.refresh()` clears the cache for the next call.
 
@@ -220,7 +223,7 @@ as the URL loader above.
 | Core probe value mismatch | `IllegalStateException` requiring core 4.0.0 preservation support | Same; probe runs before index/resource retrieval, outside parse-failure catches. Exceptions/errors thrown by the probe pass through unchanged. |
 | Transport/non-200, timeout, empty/whitespace-only body | `IOException`; timeout/file-not-found subtypes retained | Index errors wrap the IOException in `UncheckedIOException`; selected-resource errors are IOException. |
 | CSV parse failure actually raised by core | `IOException` with a diagnostic cause | Index wraps in `UncheckedIOException`; selected CSV parsing is IOException, distinct from missing-dataset errors. |
-| Null/blank/malformed CSV or Doc URL from index | Not applicable | `IOException` identifying package/item and `field=CSV` or `field=Doc`; no attempted retrieval of the invalid URL. |
+| Null/blank/malformed or non-HTTP(S) CSV/Doc URL from index | Not applicable | `IOException` identifying package/item and `field=CSV` or `field=Doc`; no attempted retrieval of the invalid URL. |
 
 Existing URL/Rdatasets signatures keep their unchecked Groovy exception behavior;
 Java callers can catch `Exception`. The **new four-argument** URL overload
@@ -234,8 +237,9 @@ Rdatasets transport, timeout, blank-body or parse failure also identifies the
 package/item and CSV/Doc field. Cold-cache index errors identify index retrieval.
 Callers matching full-URL message text must update. Unsafe retained exception
 messages and suppressed/cyclic chains are copied into bounded diagnostic causes
-that retain class names and stack context without the raw source text; safe
-parse causes remain unchanged. This protects URL/source diagnostics, not
+that retain class names and stack context without the raw source text. Safe
+transport and parse causes retain their original messages and identity; known
+source components, including native local-file paths, are still redacted. This protects URL/source diagnostics, not
 arbitrary dataset-cell secrets or all third-party logs.
 
 ### Verification
@@ -248,8 +252,9 @@ arbitrary dataset-cell secrets or all third-party logs.
 ./gradlew :matrix-datasets:verifyReleasedConsumer
 ```
 
-Consumer checks use Java 21 and explicitly resolved Groovy/GINQ 6.0.2, print
-complete classpaths, and do not run as dependencies of `test`, `check`, or `build`.
+Consumer checks use Java 21 and explicitly resolved Groovy/GINQ artifacts. The
+local-build checks follow catalog `v_groovy` (currently 6.0.2); the released
+consumer remains pinned to 6.0.2. They print complete classpaths, and do not run as dependencies of `test`, `check`, or `build`.
 They require Central access unless all pinned artifacts are cached. The core
 check runs the real production probe with core 3.9.0/ext 0.4.0 (expected rejection)
 and local core 4.0.0-SNAPSHOT/ext 0.5.0-SNAPSHOT (expected exact preservation),
