@@ -85,7 +85,7 @@ Write defaults:
 
 Preset behavior:
 
-- `excel()` applies Apache Excel semantics: CRLF and `QuoteMode.ALL_NON_NULL` on writes, `allowMissingColumnNames(true)`, and read-side `trim(false)`, `ignoreEmptyLines(false)`, `ignoreSurroundingSpaces(false)`
+- `excel()` applies Apache Excel semantics: CRLF and `QuoteMode.ALL_NON_NULL` on writes, `allowMissingColumnNames(true)`, `trim(false)` on reads and writes, and read-side `ignoreEmptyLines(false)`, `ignoreSurroundingSpaces(false)`
 - `rfc4180()` preserves field whitespace, reports blank records as ragged records when reading, and applies CRLF on writes
 - `tsv()` applies `delimiter('\t')`
 

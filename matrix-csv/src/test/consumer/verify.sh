@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../../../.."
 csv_consumer_dir=$(mktemp -d)
+trap 'rm -rf "$csv_consumer_dir"' EXIT
 csv_consumer_dir=$(cd "$csv_consumer_dir" && pwd -P)
 ./gradlew :matrix-csv:publishMavenPublicationToConsumerCheckRepository \
   -I matrix-csv/src/test/consumer/publish.init.gradle \

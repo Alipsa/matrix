@@ -188,6 +188,9 @@ The typed write contract only includes options with observable write behavior:
 - charset
 - recordSeparator
 - nullString
+- trim (default true)
+
+CSV writes trim headers and values by default. To preserve whitespace with comma-delimited LF output, use `CsvWriter.write(matrix).trim(false).to(file)`, `new CsvWriteOptions().trim(false)`, or the SPI map `[trim: false]`.
 
 Parse-only keys such as `ignoreEmptyLines`, `ignoreSurroundingSpaces`, and `commentMarker` are rejected when used as write options.
 
@@ -254,5 +257,3 @@ The old overloads that accept Apache Commons `CSVFormat` directly still exist fo
 Use the fluent API by default, reach for typed options when you want explicit reusable configuration, and use the generic Matrix SPI when you want extension-based file handling. The three paths share the same behavior and option normalization.
 
 Go to [previous section](5-matrix-spreadsheet.md) | Go to [next section](7-matrix-json.md) | Back to [outline](outline.md)
-
-CSV writes trim headers and values by default. To preserve whitespace with comma-delimited LF output, use `CsvWriter.write(matrix).trim(false).to(file)`, `new CsvWriteOptions().trim(false)`, or the SPI map `[trim: false]`.
