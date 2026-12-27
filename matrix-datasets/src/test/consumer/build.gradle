@@ -1,0 +1,101 @@
+plugins { id 'java-base' }
+repositories { mavenCentral() }
+
+tasks.withType(JavaExec).configureEach {
+  javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+}
+
+String pinnedGroovyVersion = '6.0.2'
+String localGroovyVersion = providers.gradleProperty('consumerGroovyVersion').getOrElse(pinnedGroovyVersion)
+String jsoupVersion = providers.gradleProperty('consumerJsoupVersion').getOrElse('1.24.1')
+configurations {
+  oldCore { canBeConsumed = false }
+  supportedCore { canBeConsumed = false }
+  released { canBeConsumed = false }
+}
+dependencies {
+  ['oldCore', 'supportedCore', 'released'].each { name ->
+    String groovyVersion = name == 'released' ? pinnedGroovyVersion : localGroovyVersion
+    add(name, enforcedPlatform("org.apache.groovy:groovy-bom:$groovyVersion"))
+    add(name, "org.apache.groovy:groovy:$groovyVersion")
+    add(name, "org.apache.groovy:groovy-ginq:$groovyVersion")
+  }
+  oldCore 'se.alipsa.matrix:matrix-core:3.9.0'
+  oldCore "org.jsoup:jsoup:$jsoupVersion"
+  supportedCore "org.jsoup:jsoup:$jsoupVersion"
+  released 'se.alipsa.matrix:matrix-core:3.9.0'
+  released 'se.alipsa.matrix:matrix-datasets:2.2.1'
+}
+
+def localArtifact = { String property ->
+  String path = providers.gradleProperty(property).orNull
+  if (!path) throw new GradleException("-P$property=<local JAR path> is required")
+  File jar = file(path)
+  if (!jar.isFile()) throw new GradleException("Missing local artifact for $property: $jar")
+  jar
+}
+
+def verifyInventory = { String name, Map<String, String> expected ->
+  def artifacts = configurations.getByName(name).resolvedConfiguration.resolvedArtifacts
+  Map<String, String> versions = artifacts.collectEntries {
+    [(it.moduleVersion.id.group + ':' + it.name): it.moduleVersion.id.version]
+  }
+  expected.each { coordinate, version ->
+    if (versions[coordinate] != version) {
+      throw new GradleException("$name: $coordinate resolved ${versions[coordinate]}, expected $version")
+    }
+  }
+  artifacts.each { println "$name: ${it.moduleVersion.id} -> ${it.file}" }
+}
+
+def pinnedGroovyPins = [
+    'org.apache.groovy:groovy': pinnedGroovyVersion,
+    'org.apache.groovy:groovy-ginq': pinnedGroovyVersion
+]
+
+def localGroovyPins = [
+    'org.apache.groovy:groovy': localGroovyVersion,
+    'org.apache.groovy:groovy-ginq': localGroovyVersion
+]
+
+tasks.register('oldCoreProbe', JavaExec) {
+  classpath = configurations.oldCore
+  mainClass = 'groovy.ui.GroovyMain'
+  doFirst {
+    classpath += files(localArtifact('datasetsJar'))
+    verifyInventory('oldCore', localGroovyPins + [
+        'se.alipsa.matrix:matrix-core': '3.9.0',
+        'se.alipsa.matrix:matrix-groovy-ext': '0.4.0',
+        'org.jsoup:jsoup': jsoupVersion
+    ])
+    args file('CoreConsumer.groovy').absolutePath, 'old', localGroovyVersion
+  }
+}
+tasks.register('supportedCoreProbe', JavaExec) {
+  classpath = configurations.supportedCore
+  mainClass = 'groovy.ui.GroovyMain'
+  doFirst {
+    classpath += files(localArtifact('datasetsJar'), localArtifact('coreJar'), localArtifact('extJar'))
+    String runtimeFiles = providers.gradleProperty('localRuntimeJars').getOrElse('')
+    if (runtimeFiles) classpath += files(runtimeFiles.split(java.util.regex.Pattern.quote(File.pathSeparator)))
+    verifyInventory('supportedCore', localGroovyPins + ['org.jsoup:jsoup': jsoupVersion])
+    println "supportedCore local artifacts: ${classpath.files}"
+    args file('CoreConsumer.groovy').absolutePath, 'supported', localGroovyVersion
+  }
+}
+tasks.register('verifyCore') {
+  dependsOn 'oldCoreProbe', 'supportedCoreProbe'
+}
+tasks.register('verifyReleased', JavaExec) {
+  classpath = configurations.released
+  mainClass = 'groovy.ui.GroovyMain'
+  doFirst {
+    verifyInventory('released', pinnedGroovyPins + [
+        'se.alipsa.matrix:matrix-core': '3.9.0',
+        'se.alipsa.matrix:matrix-groovy-ext': '0.4.0',
+        'se.alipsa.matrix:matrix-datasets': '2.2.1',
+        'org.jsoup:jsoup': '1.23.2'
+    ])
+    args file('ReleasedConsumer.groovy').absolutePath
+  }
+}

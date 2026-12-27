@@ -43,6 +43,7 @@ dependencies {
 }
 
 test {
+    exclude '**/DatasetNonUtf8DefaultEncodingTest.class'
     // Allow enabling from CLI: -PrunExternalTests=true (or env RUN_EXTERNAL_TESTS=true)
     def runExternal = (project.findProperty('runExternalTests') ?: System.getenv('RUN_EXTERNAL_TESTS'))?.toString()?.toBoolean() ?: false
     if (runExternal) {
@@ -154,3 +155,64 @@ nexusReleasePlugin {
     password = project.ext.properties.sonatypePassword
     mavenPublication = publishing.publications.maven
 }
+
+// Isolated consumers resolve published artifacts only on explicit invocation.
+tasks.register('verifyCoreCompatibility', GradleBuild) {
+    group = 'verification'
+    description = 'Checks the real CSV capability probe against published old and local supported core runtimes'
+    def datasetsProject = project
+    def coreProject = datasetsProject.project(':matrix-core')
+    def extProject = datasetsProject.project(':matrix-groovy-ext')
+    def jarTasks = [
+        datasetsJar: datasetsProject.tasks.named('jar', Jar),
+        coreJar: coreProject.tasks.named('jar', Jar),
+        extJar: extProject.tasks.named('jar', Jar)
+    ]
+    def runtimeConfigurations = [datasetsProject, coreProject, extProject].collect { it.configurations.runtimeClasspath }
+    String jsoupVersion = libs.versions.v.jsoup.get()
+    String groovyVersion = libs.versions.v.groovy.get()
+    dependsOn jarTasks.values()
+    dir = file('src/test/consumer')
+    tasks = ['verifyCore']
+    buildName = 'datasetsCoreConsumer'
+    notCompatibleWithConfigurationCache('Nested consumer builds use isolated runtime configurations')
+    doFirst {
+        // Include the complete local runtime closure; local project roots are supplied explicitly.
+        Set<File> runtimeJars = new LinkedHashSet<>()
+        runtimeConfigurations.each { runtimeConfiguration ->
+            runtimeConfiguration.resolvedConfiguration.resolvedArtifacts.each { artifact ->
+                if (!(artifact.id.componentIdentifier instanceof org.gradle.api.artifacts.component.ProjectComponentIdentifier)) {
+                    runtimeJars.add(artifact.file)
+                }
+            }
+        }
+        startParameter.projectProperties = jarTasks.collectEntries { key, jarTask ->
+            [(key): jarTask.get().archiveFile.get().asFile.absolutePath]
+        } + [
+            localRuntimeJars: runtimeJars.collect { it.absolutePath }.join(File.pathSeparator),
+            consumerJsoupVersion: jsoupVersion,
+            consumerGroovyVersion: groovyVersion
+        ]
+    }
+}
+
+tasks.register('verifyReleasedConsumer', GradleBuild) {
+    group = 'verification'
+    description = 'Checks the released README combination with explicitly resolved Groovy and GINQ 6.0.2'
+    dir = file('src/test/consumer')
+    tasks = ['verifyReleased']
+    buildName = 'datasetsReleasedConsumer'
+    notCompatibleWithConfigurationCache('Nested consumer builds resolve released artifacts explicitly')
+}
+
+
+tasks.register('testNonUtf8DefaultEncoding', Test) {
+    group = 'verification'
+    description = 'Checks Dataset URL decoding under a non-UTF-8 JVM default'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform()
+    include '**/DatasetNonUtf8DefaultEncodingTest.class'
+    jvmArgs '-Dfile.encoding=ISO-8859-1'
+}
+check.dependsOn testNonUtf8DefaultEncoding
