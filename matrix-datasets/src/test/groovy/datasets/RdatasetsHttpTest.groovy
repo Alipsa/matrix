@@ -334,11 +334,15 @@ class RdatasetsHttpTest {
     assertTrue(message.contains('valid host'))
     assertTrue(message.contains('underscore'))
     assertFalse(message.contains('private.csv'))
-    ['host:abc', '-bad-', 'a..b', 'user@', '1.2.3.4.5', 'ex%41mple.com'].each { String authority ->
+    ['host:abc', '-bad-', 'a..b', 'user@', 'a_b@-bad-', 'a_b@host:abc', '1.2.3.4.5', 'ex%41mple.com'].each { String authority ->
       assertEquals('HTTP url must have a valid host and port', assertThrows(IllegalArgumentException) {
         Dataset.fromUrl("http://${authority}/private.csv")
       }.message)
     }
+    assertEquals('host.com', DatasetSources.uri('http://user_name@host.com/private.csv').host)
+    assertTrue(assertThrows(IllegalArgumentException) {
+      DatasetSources.uri('http://user_name@csv_server:8080/private.csv')
+    }.message.contains('underscore'))
     assertEquals(0, probes)
     assertEquals(0, requests.get())
   }

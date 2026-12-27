@@ -124,7 +124,15 @@ class DatasetErrors {
     if (visited.contains(failure)) {
       return true
     }
-    List<String> diagnostics = [failure.message ?: '', failure.toString()]
+    String rendered = String.valueOf(failure)
+    String className = failure.class.name
+    String prefix = className + ': '
+    if (rendered == className) {
+      rendered = ''
+    } else if (rendered.startsWith(prefix)) {
+      rendered = rendered.substring(prefix.length())
+    }
+    List<String> diagnostics = [failure.message ?: '', failure.localizedMessage ?: '', rendered]
     if (diagnostics.any { String text ->
       URL_TEXT.matcher(text).find() || privateParts.any { String part -> text.contains(part) }
     }) {

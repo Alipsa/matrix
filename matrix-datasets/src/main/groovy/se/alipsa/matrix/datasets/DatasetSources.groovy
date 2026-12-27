@@ -53,7 +53,8 @@ class DatasetSources {
         if (result.rawAuthority == null || result.rawAuthority.isEmpty()) {
           throw new IllegalArgumentException('HTTP url must have a host')
         }
-        String message = result.rawAuthority.contains('_')
+        String hostAndPort = result.rawAuthority.substring(result.rawAuthority.lastIndexOf('@') + 1)
+        String message = hostAndPort.contains('_')
             ? 'HTTP url must have a valid host; underscore hostnames are not supported'
             : 'HTTP url must have a valid host and port'
         throw new IllegalArgumentException(message)

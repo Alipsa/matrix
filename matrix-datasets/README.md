@@ -240,8 +240,9 @@ messages and suppressed/cyclic chains are copied into bounded diagnostic causes
 that retain class names and stack context without the raw source text. Safe
 transport and parse causes retain their original messages and identity; known
 source components, including native local-file paths, are still redacted. Checks
-cover both exception messages and their rendered text (including localized
-messages), throughout cause and suppressed-exception chains. Raw and decoded
+cover exception messages, localized messages, and rendered text after removing
+the standard exception class prefix, throughout cause and suppressed-exception
+chains. Package names in that prefix do not count as private source fragments. Raw and decoded
 path segments and query values of at least four characters are also matched.
 Shorter standalone fragments are ignored to limit false matches; complete URL
 components are checked regardless of length. This protects URL/source

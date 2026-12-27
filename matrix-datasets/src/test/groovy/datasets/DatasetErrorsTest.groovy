@@ -113,6 +113,18 @@ class DatasetErrorsTest {
   }
 
   @Test
+  void exceptionClassNamesDoNotCountAsPrivateSourceFragments() {
+    [URI.create('https://example.test/java/data.csv'), URI.create('file:/opt/java/data.csv')].each { URI source ->
+      [new ConnectException('Connection refused'), new java.nio.channels.ClosedChannelException()].each { IOException original ->
+        assertSame(original, DatasetErrors.safeCause(original, source))
+        assertSame(original, DatasetErrors.io('Failed to fetch source', original, true, source).cause)
+      }
+      IOException unsafe = new IOException('Cannot read java')
+      assertNotSame(unsafe, DatasetErrors.safeCause(unsafe, source))
+    }
+  }
+
+  @Test
   void localizedAndOverriddenRenderedMessagesAreRedactedThroughoutTheCauseTree() {
     URI source = URI.create('file:/secret/path.csv')
     IOException localized = new IOException('safe') {
@@ -124,7 +136,11 @@ class DatasetErrorsTest {
       @Override
       String toString() { '/secret/path.csv' }
     }
-    [localized, rendered].each { IOException unsafe ->
+    IOException prefixed = new IOException('safe') {
+      @Override
+      String toString() { "${getClass().name}: /secret/path.csv" }
+    }
+    [localized, rendered, prefixed].each { IOException unsafe ->
       [unsafe, new IOException('safe outer', unsafe)].each { IOException original ->
         assertNotSame(original, DatasetErrors.safeCause(original, source))
         assertFalse(render(DatasetErrors.safeCause(original, source)).contains('/secret/path.csv'))

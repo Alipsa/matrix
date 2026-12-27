@@ -1,7 +1,7 @@
 # Release history
 
 ## v3.0.0 (unreleased)
-- Distinguish invalid HTTP hosts/ports from underscore hostnames; redact meaningful path/query fragments and localized or overridden exception text.
+- Distinguish invalid HTTP hosts/ports from underscore hostnames, ignoring userinfo when detecting host underscores. Redact meaningful path/query fragments and localized or overridden exception text without treating exception class names as private source fragments.
 - Keep Rdatasets index/CSV/Doc retrieval HTTP/HTTPS-only; reject file, jar, FTP and other upstream schemes before opening a source. Caller-selected Dataset.fromUrl file URLs remain supported.
 - Reject HTTP hostnames containing underscores (including Docker service names such as `csv_server`), which HttpClient cannot use. Report missing/invalid hosts with specific safe messages rather than the generic encoded-URI message.
 - Preserve safe transport causes and their useful messages, while still sanitizing URL/source-bearing paths and bounded unsafe cause trees.
