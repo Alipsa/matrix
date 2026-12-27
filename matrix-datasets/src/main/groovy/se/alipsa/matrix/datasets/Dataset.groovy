@@ -5,7 +5,10 @@ import groovy.transform.CompileDynamic
 import se.alipsa.matrix.core.Matrix
 import se.alipsa.matrix.core.Stat
 import se.alipsa.matrix.core.util.Logger
+import se.alipsa.matrix.core.util.SourceNameUtil
 import se.alipsa.matrix.datasets.util.FileUtil
+
+import java.nio.charset.Charset
 
 /**
  * Provides access to common datasets in Matrix format.
@@ -221,18 +224,51 @@ class Dataset {
   }
 
   /**
-   * Loads a csv file from a URL into a Matrix with all columns as String. The matrix name is derived from the
-   * file name in the URL.
+   * Loads CSV from an encoded absolute URL into String columns, preserving whitespace
+   * and quoted logical records. The name comes from the decoded final URL path segment.
+   * HTTP charset selection honors Content-Type, falling back to UTF-8. Non-HTTP
+   * sources default to UTF-8. Owned streams/readers are closed on success and failure.
+   * HTTP uses 15-second connect and 120-second whole-response timeouts.
    *
-   * @param url the URL of the csv file
-   * @param delimiter the column delimiter, default ','
-   * @param stringQuote the string quote character, default '' (no quoting)
-   * @return a Matrix containing the csv content
+   * @param url encoded absolute source URL; raw spaces/control characters are rejected
+   * @param delimiter field token, default ','; nonempty, no CR/LF or overlap with quote
+   * @param stringQuote quote token, default ''; null/empty disables quoting
+   * @return the CSV matrix; a header-only source returns zero rows with its schema
+   * @throws IllegalArgumentException for invalid caller options or URL, before retrieval
+   * @throws IllegalStateException if matrix-core lacks whitespace preservation support
+   * @throws IOException for transport/timeout, blank content, or parse failures (safe cause retained)
    */
   static Matrix fromUrl(String url, String delimiter = ',', String stringQuote = '') {
-    Matrix.builder()
-        .data(new URL(url), delimiter, stringQuote)
-        .build()
+    readUrl(url, delimiter, stringQuote, null)
+  }
+
+  /**
+   * Loads CSV with an explicit character encoding that overrides HTTP Content-Type.
+   * Other parsing, naming, ownership, and error behavior matches {@link #fromUrl(String, String, String)}.
+   *
+   * @param url encoded absolute source URL
+   * @param delimiter field token; must be nonempty and contain no CR/LF or quote overlap
+   * @param stringQuote quote token; null/empty disables quoting
+   * @param charset required encoding override (no default)
+   * @return a Matrix with preserved String headers/values
+   * @throws IllegalArgumentException for a null charset or invalid URL/options
+   * @throws IllegalStateException if matrix-core lacks CSV preservation support
+   * @throws IOException on transport, timeout, blank content, or parse failure
+   */
+  static Matrix fromUrl(String url, String delimiter, String stringQuote, Charset charset) throws IOException {
+    if (charset == null) {
+      throw new IllegalArgumentException('charset must not be null')
+    }
+    readUrl(url, delimiter, stringQuote, charset)
+  }
+
+  private static Matrix readUrl(String url, String delimiter, String quote, Charset charset) {
+    DatasetSources.validateFormat(delimiter, quote)
+    URI source = DatasetSources.uri(url)
+    CoreCsvCapability.requireSupport()
+    String body = DatasetSources.text(source, charset)
+    String name = SourceNameUtil.matrixName(source.toURL())
+    DatasetSources.csv(body, name, source, delimiter, quote)
   }
 
   /**

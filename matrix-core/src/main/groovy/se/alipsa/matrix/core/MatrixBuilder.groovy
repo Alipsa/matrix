@@ -43,6 +43,8 @@ import java.time.ZonedDateTime
 @SuppressWarnings(['JavadocMissingParamDescription', 'JavadocEmptyReturnTag'])
 class MatrixBuilder {
 
+  private static final String TRIM_OPTION = 'trim'
+
   private static final Logger log = Logger.getLogger(MatrixBuilder)
 
   private static final List<String> DEFAULT_NULL_STRINGS = ['NULL', 'null', 'NA']
@@ -621,8 +623,17 @@ class MatrixBuilder {
    *   <li>String: all other values</li>
    * </ul>
    *
-   * Supports quoted embedded row delimiters. All cells are trimmed and configured
-   * nullStrings become null, even when quoted. A stray field-start quote closed on a
+   * Supports quoted embedded row delimiters. Cells are trimmed by default; Boolean
+   * {@code trim: false} preserves header/value whitespace inside and outside quotes.
+   * The trimmed value is still used for nullStrings matching, even when quoted.
+   * Non-String/Object #types conversions receive trimmed text; String/Object values
+   * retain whitespace. Index directives trim their names and require exact header
+   * matches, so padded headers cannot be indexed using the current directive syntax.
+   * With default or explicit LF record separators, structural CRLF is removed in
+   * every splitting path. An unmatched CR at EOF remains data with trim disabled;
+   * unlike matrix-csv's automatic CR record detection, CR-only detection is not added.
+   * For example, {@code csvString('" name "\n" Alice "\n', [trim: false])}
+   * preserves both the padded header and value. A stray field-start quote closed on a
    * later line can merge records indistinguishably from an intentional multiline cell.
    * File/Path/URL/InputStream data methods read physical lines and do not support multiline
    * quoted cells or comment directives; their default stringQuote is empty.
@@ -633,15 +644,20 @@ class MatrixBuilder {
    *   - rowDelimiter (String) row delimiter, default '\\n'
    *   - lineComment (String) comment prefix, default '#'
    *   - firstRowAsHeader (boolean) default true
+   *   - trim (Boolean) default true; explicit null, Strings and numbers are rejected
    *   - nullStrings (List<String>) list of strings to treat as null
    * @return this builder
-   * @throws IllegalArgumentException if the CSV content is empty, the header row is missing,
-   *         or an index column does not exist in the resolved column names
+   * @throws IllegalArgumentException if trim is not a Boolean, the CSV content is empty,
+   *         the header row is missing, or an index column does not exist in the resolved column names
    */
   MatrixBuilder csvString(String content, Map options = [:]) {
     if (content == null || content.isEmpty()) {
       throw new IllegalArgumentException('Empty CSV content')
     }
+    if (options.containsKey(TRIM_OPTION) && !(options.trim instanceof Boolean)) {
+      throw new IllegalArgumentException('trim must be a Boolean')
+    }
+    boolean trimValues = options.containsKey(TRIM_OPTION) ? (Boolean) options.trim : true
     String quoteString = options.containsKey('quoteString') ? options.quoteString as String : '"'
     String delimiter = options.containsKey('delimiter') ? options.delimiter as String : ','
     String rowDelimiter = options.containsKey('rowDelimiter')
@@ -661,7 +677,7 @@ class MatrixBuilder {
     while (!lines.isEmpty() && lines.last().isEmpty()) {
       lines.remove(lines.size() - 1)
     }
-    parseDelimitedRows(lines, delimiter, quoteString, firstRowAsHeader, nullStrings, lineComment)
+    parseDelimitedRows(lines, delimiter, quoteString, firstRowAsHeader, nullStrings, lineComment, trimValues)
   }
 
   /**
@@ -676,6 +692,7 @@ class MatrixBuilder {
    *   - rowDelimiter (String) row delimiter, default '\\n'
    *   - lineComment (String) comment prefix, default '#'
    *   - firstRowAsHeader (boolean) default true
+   *   - trim (Boolean) default true; explicit null, Strings and numbers are rejected
    *   - nullStrings (List<String>) list of strings to treat as null
    * @return this builder
    * @throws IllegalArgumentException if the clipboard is empty or the CSV is malformed
@@ -692,8 +709,8 @@ class MatrixBuilder {
     parseDelimitedRows(lines, delimiter, stringQuote, firstRowAsHeader, nullStrings, null)
   }
 
-  private MatrixBuilder parseDelimitedRows(List<String> lines, String delimiter, String stringQuote, boolean firstRowAsHeader, List<String> nullStrings, String lineComment) {
-    Map parsed = readDelimitedContent(lines, delimiter, stringQuote, nullStrings, lineComment)
+  private MatrixBuilder parseDelimitedRows(List<String> lines, String delimiter, String stringQuote, boolean firstRowAsHeader, List<String> nullStrings, String lineComment, boolean trimValues = true) {
+    Map parsed = readDelimitedContent(lines, delimiter, stringQuote, nullStrings, lineComment, trimValues)
     List<List> data = parsed.data as List<List>
     int maxCols = parsed.maxCols as int
     List<Class> parsedTypes = parsed.types as List<Class>
@@ -708,13 +725,13 @@ class MatrixBuilder {
     this
   }
 
-  private static Map readDelimitedContent(List<String> lines, String delimiter, String stringQuote, List<String> nullStrings, String lineComment) {
+  private static Map readDelimitedContent(List<String> lines, String delimiter, String stringQuote, List<String> nullStrings, String lineComment, boolean trimValues) {
     Map directives = [types: null, name: null, index: null, metadata: [:]]
     List<List> data = []
     int maxCols = 0
     lines.each { String line ->
       if (!parseCommentLine(line, lineComment, directives)) {
-        List row = parseDelimitedDataRow(line, delimiter, stringQuote, nullStrings)
+        List row = parseDelimitedDataRow(line, delimiter, stringQuote, nullStrings, trimValues)
         maxCols = Math.max(maxCols, row.size())
         data << row
       }
@@ -764,10 +781,10 @@ class MatrixBuilder {
     }
   }
 
-  private static List parseDelimitedDataRow(String line, String delimiter, String stringQuote, List<String> nullStrings) {
+  private static List parseDelimitedDataRow(String line, String delimiter, String stringQuote, List<String> nullStrings, boolean trimValues) {
     splitDelimitedLine(line, delimiter, stringQuote).collect { String value ->
       String trimmed = value.trim()
-      nullStrings.contains(trimmed) ? null : trimmed
+      nullStrings.contains(trimmed) ? null : (trimValues ? trimmed : value)
     }
   }
 
@@ -802,7 +819,12 @@ class MatrixBuilder {
     data.each { List row ->
       int limit = Math.min(row.size(), parsedTypes.size())
       for (int i = 0; i < limit; i++) {
-        row[i] = ValueConverter.convert(row[i], parsedTypes[i])
+        Object value = row[i]
+        Class type = parsedTypes[i]
+        if (value instanceof String && type != String && type != Object) {
+          value = value.trim()
+        }
+        row[i] = ValueConverter.convert(value, type)
       }
     }
   }

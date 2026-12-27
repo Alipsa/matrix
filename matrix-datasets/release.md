@@ -1,6 +1,14 @@
 # Release history
 
 ## v3.0.0 (unreleased)
+- Require matrix-core 4.0.0 CSV preservation support for URL/Rdatasets downloads. An actual local probe rejects older cores before retrieval; probe exceptions/errors retain their original diagnostics.
+- Parse downloaded CSV as logical records, preserving padded headers/values, doubled quotes and quoted CRLF. Hash-prefixed rows remain data. A lone CR at EOF remains data; automatic CR-only detection is not added. UTF-8 BOM removal remains unsupported.
+- Honor HTTP Content-Type charset (UTF-8 fallback), with UTF-8 for other URLs and a new explicit Charset overload declaring `throws IOException`. Keep null quote equivalent to empty/disabled quoting. Reject raw spaces/control characters in URLs and invalid/overlapping field/quote tokens before I/O.
+- **Behavior change:** Dataset.fromUrl empty/whitespace-only sources and actual CSV parse failures now throw IOException instead of IllegalArgumentException. Retain safe parse causes; index retrieval failures wrap I/O errors in UncheckedIOException, selected-resource failures remain IOException, and absent datasets remain IllegalArgumentException.
+- Preserve empty search schemas and make Item/Title matching null-safe. Search/overview results do not expose the cached index.
+- Treat null/blank/malformed index CSV/Doc URLs as invalid upstream data, with package/item/field context. Include that context on all selected-resource transport, timeout, blank-body and parse errors.
+- **Diagnostic change:** omit URL userinfo, path, query and fragment from module messages/logs. Callers matching full-URL messages must update. Bound and sanitize unsafe cause/suppressed chains while retaining diagnostic types/stack context; safe parse causes retain identity.
+- Update jsoup 1.23.2 → 1.24.1 and verify local HTML conversion. Add opt-in isolated published/local consumers and a forced non-UTF-8 JVM check. Align released/snapshot installation examples and compatibility requirements.
 - Built with Groovy 6.0.2. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.
 
 ## v2.2.1, 2026-09-22

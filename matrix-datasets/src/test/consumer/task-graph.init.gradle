@@ -1,0 +1,5 @@
+gradle.taskGraph.whenReady { graph ->
+  if (graph.allTasks.any { it.name in ['verifyCoreCompatibility', 'verifyReleasedConsumer'] }) {
+    throw new GradleException('Consumer verification must remain opt-in for normal lifecycle tasks')
+  }
+}

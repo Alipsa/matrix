@@ -12,6 +12,7 @@ import java.time.LocalDateTime
  */
 class CsvHelper {
 
+  private static final String LF = '\n'
   private static final int PRESERVE_EMPTY_FIELDS = -1
   private static final Logger log = Logger.getLogger(CsvHelper)
 
@@ -47,7 +48,7 @@ class CsvHelper {
       throw new IllegalArgumentException('CSV delimiters must not be empty')
     }
     if (!quote) {
-      return text.split(java.util.regex.Pattern.quote(separator), PRESERVE_EMPTY_FIELDS) as List<String>
+      return splitUnquoted(text, separator, records)
     }
     List<String> result = []
     StringBuilder current = new StringBuilder()
@@ -62,6 +63,9 @@ class CsvHelper {
         commentLine = true
       }
       if (!inQuotes && text.startsWith(separator, i)) {
+        if (records && separator == LF && !current.isEmpty() && current.charAt(current.length() - 1) == ('\r' as char)) {
+          current.setLength(current.length() - 1)
+        }
         result.add(current.toString())
         current.setLength(0)
         fieldStart = true
@@ -103,12 +107,17 @@ class CsvHelper {
     if (inQuotes) {
       log.warn('Unclosed quote in CSV input; recovering physical lines')
       if (records) {
-        result.addAll(text.substring(recordStart).split(java.util.regex.Pattern.quote(separator), PRESERVE_EMPTY_FIELDS) as List<String>)
+        result.addAll(splitUnquoted(text.substring(recordStart), separator, records))
         return result
       }
     }
     result.add(current.toString())
     result
+  }
+
+  private static List<String> splitUnquoted(String text, String separator, boolean records) {
+    String pattern = records && separator == LF ? '\r?\n' : java.util.regex.Pattern.quote(separator)
+    text.split(pattern, PRESERVE_EMPTY_FIELDS) as List<String>
   }
 
   static String buildCsvRow(List<?> values, String quoteString, String delimiter, String rowDelimiter, List<Class> types, boolean customQuoteString, String lineComment = '#') {
@@ -139,7 +148,7 @@ class CsvHelper {
     if ((lineComment && stringValue.trim().startsWith(lineComment)) || stringValue.contains(quoteString) ||
         (delimiter != null && stringValue.contains(delimiter)) ||
         (rowDelimiter != null && stringValue.contains(rowDelimiter)) ||
-        stringValue.contains('\n') ||
+        stringValue.contains(LF) ||
         stringValue.contains('\r')) {
       shouldQuote = true
     }

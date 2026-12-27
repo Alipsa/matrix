@@ -714,3 +714,42 @@ The `check` task runs all quality gates:
 5. Runs static analysis
 
 By default, CodeNarc is configured with `ignoreFailures = true` in `build.gradle` so that violations do not fail the build. Change this setting to `ignoreFailures = false` if you want the build to fail on code quality violations.
+
+
+## CSV string whitespace preservation
+
+`Matrix.builder().csvString(content, options).build()` accepts `trim` as a
+Boolean (default `true`; null, strings such as `'false'`, and numbers are
+rejected). With `trim: false`, decoded fields and headers preserve whitespace
+inside and outside quotes:
+
+```groovy
+import se.alipsa.matrix.core.Matrix
+
+def data = Matrix.builder()
+    .csvString('" name "\r\n" Alice "\r\n', [trim: false])
+    .build()
+assert data.columnNames() == [' name ']
+assert data[0, ' name '] == ' Alice '
+```
+
+Other options retain their existing defaults: `delimiter: ','`, `quoteString: '"'`
+(null/empty disables quoting), `rowDelimiter: '\n'`, `lineComment: '#'`,
+`firstRowAsHeader: true`, and `nullStrings: ['NULL', 'null', 'NA']`.
+Null matching uses **trimmed** text even when preservation is enabled or the
+field is quoted. String/Object columns preserve whitespace; explicit `#types:`
+non-String/Object conversions trim before using ValueConverter. Existing numeric
+conversion behavior is unchanged: invalid integer text becomes null, while
+out-of-range values fail. Index directives trim their names and require exact
+header matches; `#index: id` cannot index a preserved `' id '` header. Use an
+unpadded header for directive indexes.
+
+With default or explicit LF row separators, structural CRLF is removed in every
+record-splitting path, including quote-disabled and unclosed-quote recovery.
+Quoted CRLF remains content. A lone CR at EOF is data with trimming disabled:
+`'a,b\n1,2\r'` ends in `'2\r'`, whereas matrix-csv/Commons CSV automatic CR
+record detection yields `'2'`. Custom separators retain their existing meaning;
+automatic CR-only detection is not added. File/Path/URL/InputStream `data(...)`
+overloads retain their previous physical-line parsing and trimming; use the
+CSV string path or matrix-csv for quoted logical records. Core parser quote
+recovery is not strict CSV validation.

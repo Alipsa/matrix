@@ -1,21 +1,14 @@
 package se.alipsa.matrix.datasets
 
-import groovy.transform.CompileDynamic
+import groovy.transform.PackageScope
 
 import org.jsoup.Jsoup
 
 import se.alipsa.matrix.core.Matrix
+import se.alipsa.matrix.core.Row
 import se.alipsa.matrix.core.util.Logger
 
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
-import java.net.http.HttpTimeoutException
 import java.time.Duration
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.ExecutionException
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.TimeoutException
 
 /**
  * Convenience wrapper for accessing datasets from the [R datasets repository](https://vincentarelbundock.github.io/Rdatasets/).
@@ -23,7 +16,10 @@ import java.util.concurrent.TimeoutException
  * statistical software environment R and some of its add-on packages.
  * <p>
  * All remote access uses a 15 second connect timeout and a 120 second request timeout that bounds the entire
- * response, headers and body. Two kinds of remote failure
+ * response, headers and body. CSV retrieval requires matrix-core 4.0.0 preservation
+ * support; a failed value probe raises IllegalStateException before retrieval.
+ * Sources use host-only diagnostics with package/item/field context for selected
+ * resources. Unsafe retained causes are bounded diagnostic copies. Two kinds of remote failure
  * are reported, depending on which request failed:
  * <ul>
  *   <li>loading the dataset index — {@link UncheckedIOException} from {@link #overview()} and {@link #search}, and from
@@ -35,22 +31,22 @@ class Rdatasets {
 
   private static final Logger log = Logger.getLogger(Rdatasets)
 
-  private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(15)
-  private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(120)
-  private static final String OVERVIEW_URL = 'https://raw.githubusercontent.com/vincentarelbundock/Rdatasets/master/datasets.csv'
-  private static final String OVERVIEW_NAME = 'datasets'
   private static final String COMMA = ','
   private static final String QUOTE = '"'
+  private static final String ITEM = 'Item'
+  private static final String OVERVIEW_URL = 'https://raw.githubusercontent.com/vincentarelbundock/Rdatasets/master/datasets.csv'
+  private static final String OVERVIEW_NAME = 'datasets'
   private static final String NULL_OR_BLANK_MSG = 'Package name and item name cannot be null or blank'
   private static final int EXPECTED_PARTS = 2
-  private static final int HTTP_OK = 200
 
-  private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
-      .connectTimeout(CONNECT_TIMEOUT)
-      .followRedirects(HttpClient.Redirect.NORMAL)
-      .build()
+  @PackageScope
+  static URI overviewSource = URI.create(OVERVIEW_URL)
 
-  private static volatile Matrix cachedOverview = null
+  @PackageScope
+  static Duration requestTimeout = DatasetSources.REQUEST_TIMEOUT
+
+  @PackageScope
+  static volatile Matrix cachedOverview = null
 
   /**
    * Returns an overview of the datasets available in the R datasets repository.
@@ -59,7 +55,8 @@ class Rdatasets {
    * freely convert, filter or rename columns without affecting later calls. Use {@link #refresh()} to re-fetch.
    *
    * @return a Matrix containing the overview of datasets
-   * @throws UncheckedIOException if the remote data cannot be fetched
+   * @throws UncheckedIOException if the remote data cannot be fetched or parsed
+   * @throws IllegalStateException if core lacks CSV whitespace preservation support
    */
   static Matrix overview() {
     cachedIndex().clone()
@@ -70,18 +67,18 @@ class Rdatasets {
    * Callers must not mutate the returned matrix; use {@link #overview()} for a mutable, independent copy.
    */
   private static Matrix cachedIndex() {
+    CoreCsvCapability.requireSupport()
     Matrix result = cachedOverview
     if (result == null) {
       synchronized (Rdatasets) {
         result = cachedOverview
         if (result == null) {
           try {
-            result = fetchCsv(OVERVIEW_URL, OVERVIEW_NAME)
+            String context = 'Rdatasets index'
+            String body = DatasetSources.text(overviewSource, null, context, requestTimeout)
+            result = DatasetSources.csv(body, OVERVIEW_NAME, overviewSource, COMMA, QUOTE, context)
           } catch (IOException e) {
             throw new UncheckedIOException("Failed to fetch Rdatasets overview: ${e.message}", e)
-          } catch (IllegalArgumentException e) {
-            throw new UncheckedIOException(
-                "Rdatasets overview response could not be parsed: ${e.message}", new IOException(e))
           }
           cachedOverview = result
         }
@@ -104,23 +101,15 @@ class Rdatasets {
    * @return the documentation for the specified dataset
    * @throws IllegalArgumentException if a name is null or blank, or the dataset does not exist
    * @throws UncheckedIOException if the dataset index cannot be fetched
-   * @throws IOException if the documentation page cannot be fetched
+   * @throws IllegalStateException if core lacks CSV whitespace preservation support
+   * @throws IOException if the selected URL is missing/invalid or the documentation cannot be fetched
    */
-  @CompileDynamic
   static String fetchInfo(String packageName, String itemName, boolean toPlainText = false) {
     requireNames(packageName, itemName)
     log.debug("Fetching info for $packageName/$itemName (plainText=$toPlainText)")
-    def urlResult = GQ {
-      from d in cachedIndex()
-      where d.Package == packageName && d.Item == itemName
-      select d.Doc
-    }
-    def resultList = urlResult.toList()
-    if (resultList.isEmpty()) {
-      log.warn("Dataset not found: $packageName/$itemName")
-      throw new IllegalArgumentException("Dataset not found: $packageName/$itemName")
-    }
-    String content = fetchText(resultList[0] as String)
+    String context = "Rdatasets ${packageName}/${itemName} field=Doc"
+    URI source = selectedSource(packageName, itemName, 'Doc', context)
+    String content = DatasetSources.text(source, null, context, requestTimeout)
     if (toPlainText) {
       content = Jsoup.parse(content).wholeText()
     }
@@ -136,23 +125,16 @@ class Rdatasets {
    * @return a Matrix containing the data for the specified dataset
    * @throws IllegalArgumentException if a name is null or blank, or the dataset does not exist
    * @throws UncheckedIOException if the dataset index cannot be fetched
-   * @throws IOException if the csv cannot be fetched
+   * @throws IllegalStateException if core lacks CSV whitespace preservation support
+   * @throws IOException if the selected URL is missing/invalid, CSV cannot be fetched, or parsing fails
    */
-  @CompileDynamic
   static Matrix fetchData(String packageName, String itemName) {
     requireNames(packageName, itemName)
     log.debug("Fetching data for $packageName/$itemName")
-    def urlResult = GQ {
-      from d in cachedIndex()
-      where d.Package == packageName && d.Item == itemName
-      select d.CSV
-    }
-    def resultList = urlResult.toList()
-    if (resultList.isEmpty()) {
-      log.warn("Dataset not found: $packageName/$itemName")
-      throw new IllegalArgumentException("Dataset not found: $packageName/$itemName")
-    }
-    Matrix result = fetchCsv(resultList[0] as String, itemName)
+    String context = "Rdatasets ${packageName}/${itemName} field=CSV"
+    URI source = selectedSource(packageName, itemName, 'CSV', context)
+    String body = DatasetSources.text(source, null, context, requestTimeout)
+    Matrix result = DatasetSources.csv(body, itemName, source, COMMA, QUOTE, context)
     log.debug("Successfully fetched $packageName/$itemName: ${result.rowCount()} rows, ${result.columnCount()} columns")
     result
   }
@@ -164,6 +146,9 @@ class Rdatasets {
    * @param packageSlashItem the package and item name separated by a slash (e.g. {@code "datasets/iris"})
    * @return a Matrix containing the data for the specified dataset
    * @throws IllegalArgumentException if the input is null, blank, missing a slash, has more than one slash, or has blank parts
+   * @throws UncheckedIOException if the dataset index cannot be fetched or parsed
+   * @throws IOException if the selected URL is invalid, retrieval fails, or the CSV cannot be parsed
+   * @throws IllegalStateException if core lacks CSV whitespace preservation support
    */
   static Matrix fetchData(String packageSlashItem) {
     if (packageSlashItem == null || packageSlashItem.isBlank()) {
@@ -190,21 +175,40 @@ class Rdatasets {
    * @param text the text to search for
    * @return a Matrix containing matching rows, or an empty Matrix if no matches are found
    * @throws IllegalArgumentException if the search text is null or blank
+   * @throws UncheckedIOException if the dataset index cannot be fetched or parsed
+   * @throws IllegalStateException if core lacks CSV whitespace preservation support
    */
-  @CompileDynamic
   static Matrix search(String text) {
     if (text == null || text.isBlank()) {
       throw new IllegalArgumentException('search text cannot be null or blank')
     }
-    def searchText = text.toLowerCase(Locale.ROOT)
-    def result = GQ {
-      from d in cachedIndex()
-      where d.Item.toLowerCase(Locale.ROOT).contains(searchText) || d.Title.toLowerCase(Locale.ROOT).contains(searchText)
-      select d
+    String searchText = text.toLowerCase(Locale.ROOT)
+    cachedIndex().subset { Row row ->
+      String item = row[ITEM] as String
+      String title = row['Title'] as String
+      (item != null && item.toLowerCase(Locale.ROOT).contains(searchText)) ||
+          (title != null && title.toLowerCase(Locale.ROOT).contains(searchText))
     }
-    Matrix.builder()
-        .ginqResult(result)
-        .build()
+  }
+
+  private static URI selectedSource(String packageName, String itemName, String field, String context) {
+    // cachedIndex runs the capability probe outside its I/O/parse catch, even on a warm cache.
+    Matrix matches = cachedIndex().subset { Row row ->
+      row['Package'] == packageName && row[ITEM] == itemName
+    }
+    if (matches.rowCount() == 0) {
+      throw new IllegalArgumentException("Dataset not found: ${packageName}/${itemName}")
+    }
+    String value = matches.column(field)[0] as String
+    String message = "Invalid upstream URL (${context})"
+    if (value == null || value.isBlank()) {
+      throw new IOException(message)
+    }
+    try {
+      return DatasetSources.uri(value)
+    } catch (IllegalArgumentException failure) {
+      throw DatasetErrors.io(message, failure, true)
+    }
   }
 
   /** Validates that both names are present. */
@@ -214,61 +218,4 @@ class Rdatasets {
     }
   }
 
-  /**
-   * Downloads a csv document and parses it into a Matrix.
-   *
-   * @param url the csv location
-   * @param name the matrixName to assign
-   * @return the parsed matrix
-   * @throws IOException on any transport error, timeout or non-200 response
-   */
-  private static Matrix fetchCsv(String url, String name) throws IOException {
-    String csv = fetchText(url)
-    Matrix.builder()
-        .matrixName(name)
-        .csvString(csv, [delimiter: COMMA, quoteString: QUOTE, lineComment: ''])
-        .build()
-  }
-
-  /**
-   * Performs a GET request with a connect timeout and a total timeout that bounds the entire response
-   * (headers and body) and returns the body as text.
-   * The body is decoded with the charset from the Content-Type header, falling back to UTF-8.
-   *
-   * @param url the location to fetch
-   * @param timeout the total request timeout including body transfer, default {@link #REQUEST_TIMEOUT}
-   * @return the response body
-   * @throws IOException on transport errors, timeouts, interruption, a non-200 status or an empty body
-   */
-  private static String fetchText(String url, Duration timeout = REQUEST_TIMEOUT) throws IOException {
-    HttpRequest request = HttpRequest.newBuilder(URI.create(url))
-        .GET()
-        .build()
-    CompletableFuture<HttpResponse<String>> future = HTTP_CLIENT.sendAsync(request, HttpResponse.BodyHandlers.ofString())
-    HttpResponse<String> response
-    try {
-      response = future.get(timeout.toMillis(), TimeUnit.MILLISECONDS)
-    } catch (TimeoutException e) {
-      future.cancel(true)
-      throw (HttpTimeoutException) new HttpTimeoutException("Request to $url timed out after ${timeout.toMillis()} ms").initCause(e)
-    } catch (InterruptedException e) {
-      future.cancel(true)
-      Thread.currentThread().interrupt()
-      throw new IOException("Interrupted while fetching $url", e)
-    } catch (ExecutionException e) {
-      Throwable cause = e.cause
-      if (cause instanceof IOException) {
-        throw (IOException) cause
-      }
-      throw new IOException("Failed to fetch $url: ${cause?.message}", cause)
-    }
-    if (response.statusCode() != HTTP_OK) {
-      throw new IOException("HTTP ${response.statusCode()} when fetching $url")
-    }
-    String body = response.body()
-    if (body == null || body.isBlank()) {
-      throw new IOException("Empty response body from $url")
-    }
-    body
-  }
 }
