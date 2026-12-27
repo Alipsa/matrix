@@ -239,8 +239,13 @@ Callers matching full-URL message text must update. Unsafe retained exception
 messages and suppressed/cyclic chains are copied into bounded diagnostic causes
 that retain class names and stack context without the raw source text. Safe
 transport and parse causes retain their original messages and identity; known
-source components, including native local-file paths, are still redacted. This protects URL/source diagnostics, not
-arbitrary dataset-cell secrets or all third-party logs.
+source components, including native local-file paths, are still redacted. Checks
+cover both exception messages and their rendered text (including localized
+messages), throughout cause and suppressed-exception chains. Raw and decoded
+path segments and query values of at least four characters are also matched.
+Shorter standalone fragments are ignored to limit false matches; complete URL
+components are checked regardless of length. This protects URL/source
+diagnostics, not arbitrary dataset-cell secrets or all third-party logs.
 
 ### Verification
 

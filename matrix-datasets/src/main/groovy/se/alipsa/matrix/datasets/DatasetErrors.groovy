@@ -12,7 +12,9 @@ import java.util.regex.Pattern
 class DatasetErrors {
 
   private static final Pattern URL_TEXT = Pattern.compile('(?i)[a-z][a-z0-9+.-]*:/{1,2}')
+  private static final String SLASH = '/'
   private static final int MAX_CAUSES = 32
+  private static final int MIN_PRIVATE_FRAGMENT_LENGTH = 4
 
   private DatasetErrors() { }
 
@@ -79,6 +81,10 @@ class DatasetErrors {
       [uri.rawUserInfo, uri.userInfo].findAll { String info -> info != null }.each { String info ->
         components.addAll(info.split(':', 2).toList())
       }
+      [uri.rawPath, uri.path].findAll { String path -> path != null }.each { String path ->
+        components.addAll(path.split(SLASH).findAll { String segment -> segment.length() >= MIN_PRIVATE_FRAGMENT_LENGTH })
+      }
+      components.addAll(queryValues(uri))
       if (uri.scheme.equalsIgnoreCase('file')) {
         components.addAll([uri.rawSchemeSpecificPart, uri.schemeSpecificPart])
         try {
@@ -89,7 +95,23 @@ class DatasetErrors {
       }
       components
     }
-    parts.findAll { String part -> part != null && !part.isEmpty() && part != '/' }.unique()
+    parts.findAll { String part -> part != null && !part.isEmpty() && part != SLASH }.unique()
+  }
+
+  private static List<String> queryValues(URI uri) {
+    if (uri.rawQuery == null) {
+      return []
+    }
+    uri.rawQuery.split('&').collectMany { String parameter ->
+      int equals = parameter.indexOf('=')
+      if (equals < 0) {
+        return Collections.<String>emptyList()
+      }
+      String value = parameter.substring(equals + 1)
+      [value, URLDecoder.decode(value, java.nio.charset.StandardCharsets.UTF_8)].findAll { String token ->
+        token.length() >= MIN_PRIVATE_FRAGMENT_LENGTH
+      }
+    }
   }
 
   private static boolean safeTree(Throwable failure, Set<Throwable> visited, int[] count, List<String> privateParts) {
@@ -102,8 +124,10 @@ class DatasetErrors {
     if (visited.contains(failure)) {
       return true
     }
-    String message = failure.message ?: ''
-    if (URL_TEXT.matcher(message).find() || privateParts.any { String part -> message.contains(part) }) {
+    List<String> diagnostics = [failure.message ?: '', failure.toString()]
+    if (diagnostics.any { String text ->
+      URL_TEXT.matcher(text).find() || privateParts.any { String part -> text.contains(part) }
+    }) {
       return false
     }
     visited.add(failure)

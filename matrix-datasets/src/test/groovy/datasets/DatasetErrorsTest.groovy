@@ -96,6 +96,45 @@ class DatasetErrorsTest {
     }
   }
 
+  @Test
+  void partialSourceComponentsAreRedactedWithoutDiscardingUnrelatedDiagnostics() {
+    URI source = URI.create('https://example.test/private-segment/data%20file.csv?token=s3cret&encoded=hidden%20value')
+    ['GET data file.csv failed', 'GET data%20file.csv failed', 'private-segment unavailable',
+     'Rejected s3cret', 'Rejected hidden value', 'Rejected hidden%20value'].each { String message ->
+      IOException original = new IOException(message)
+      IOException result = DatasetErrors.io('Failed to fetch https://example.test', original, true, source)
+      assertNotSame(original, result.cause)
+      assertFalse(render(result).contains(message))
+    }
+    IOException safe = new IOException('Connection refused')
+    assertSame(safe, DatasetErrors.safeCause(safe, source))
+    // Short standalone fragments are deliberately ignored to avoid discarding unrelated messages.
+    assertSame(safe, DatasetErrors.safeCause(safe, URI.create('https://example.test/ref?token=ref')))
+  }
+
+  @Test
+  void localizedAndOverriddenRenderedMessagesAreRedactedThroughoutTheCauseTree() {
+    URI source = URI.create('file:/secret/path.csv')
+    IOException localized = new IOException('safe') {
+      @Override
+      @SuppressWarnings('GetterMethodCouldBeProperty')
+      String getLocalizedMessage() { '/secret/path.csv' }
+    }
+    IOException rendered = new IOException('safe') {
+      @Override
+      String toString() { '/secret/path.csv' }
+    }
+    [localized, rendered].each { IOException unsafe ->
+      [unsafe, new IOException('safe outer', unsafe)].each { IOException original ->
+        assertNotSame(original, DatasetErrors.safeCause(original, source))
+        assertFalse(render(DatasetErrors.safeCause(original, source)).contains('/secret/path.csv'))
+      }
+      IOException suppressed = new IOException('safe outer')
+      suppressed.addSuppressed(unsafe)
+      assertFalse(render(DatasetErrors.safeCause(suppressed, source)).contains('/secret/path.csv'))
+    }
+  }
+
   private static String render(Throwable failure) {
     StringWriter output = new StringWriter()
     failure.printStackTrace(new PrintWriter(output))
