@@ -181,17 +181,21 @@ Supported write-time fluent configuration is intentionally limited to options wi
 - `nullString(...)`
 - `recordSeparator(...)`
 - `charset(...)`
+- `trim(...)` (default: `true`; trims field values and headers)
 - `withHeader(...)`
 - preset helpers such as `excel()`, `tsv()`, and `rfc4180()`
 
-Writers expose no `trim(...)` setter. The trim setting inside a format also
-applies on export: ordinary fluent writes trim field values and headers, while
-`excel()` and `rfc4180()` preserve whitespace. Typed and SPI writes always trim
-and offer no option to disable it; use a fluent preset when whitespace matters.
+Fluent, typed, and SPI writes trim field values and headers by default.
+Use `trim(false)` (or the SPI option `trim: false`) to preserve whitespace.
+The `excel()` and `rfc4180()` presets also disable trimming; a later preset
+replaces earlier format settings, while individual overrides affect one setting.
 `ignoreEmptyLines` and `ignoreSurroundingSpaces` remain parse-only options.
 
 ```groovy
 def padded = Matrix.builder().columnNames([' name ']).rows([[' Alice ']]).build()
+String preservedLf = CsvWriter.write(padded).trim(false).asString()
+String typedLf = CsvWriter.writeString(padded, new CsvWriteOptions().trim(false))
+assert preservedLf == typedLf
 String preserved = CsvWriter.write(padded).rfc4180().asString()
 assert CsvReader.read().rfc4180().fromString(preserved).row(0) == [' Alice ']
 
@@ -276,12 +280,13 @@ Supported typed write options are:
 - `delimiter(...)`
 - `quote(...)`
 - `escape(...)`
+- `trim(...)` (default: `true`; trims field values and headers)
 - `withHeader(...)`
 - `charset(...)`
 - `recordSeparator(...)`
 - `nullString(...)`
 
-Parse-only write keys such as `trim`, `ignoreEmptyLines`, `ignoreSurroundingSpaces`, and `commentMarker` are rejected at the typed/SPI boundary instead of being silently ignored.
+Parse-only write keys such as `ignoreEmptyLines`, `ignoreSurroundingSpaces`, and `commentMarker` are rejected at the typed/SPI boundary instead of being silently ignored.
 
 ### `toMap()` / `fromMap(...)`
 
@@ -359,7 +364,7 @@ Deprecated short forms intentionally preserve their published Commons CSV defaul
 | Fluent `CsvReader.read().from(file)` | Trims values and surrounding spaces | Not applicable |
 | Deprecated `CsvWriter.write(matrix, file)` | Preserves field whitespace | CRLF |
 | Fluent `CsvWriter.write(matrix).to(file)` | Trims fields and headers | LF |
-| Typed/SPI writes | Always trim fields and headers; no trim option | LF by default |
+| Typed/SPI writes | Trim fields and headers by default; `trim(false)` preserves whitespace | LF by default |
 | Fluent `excel()` / `rfc4180()` writes | Preserve field whitespace | CRLF |
 
 Typed options must be non-null. Dynamic Groovy calls such as `CsvReader.read(file, null)` remain ambiguous because the typed-options and deprecated `CSVFormat` overloads have the same arity; use the fluent no-options forms instead.
@@ -374,7 +379,7 @@ header-only matrices remain valid. An I/O failure during record emission can
 still leave a partially written file; exports do not provide atomic replacement.
 
 Open, write, flush, and close failures propagate as raw `IOException`, including
-failures previously swallowed by `PrintWriter`. Existing file-open,
+failures previously swallowed by internally used `PrintWriter`s. Existing file-open,
 parent-directory creation, and caller-supplied `CSVPrinter` failures retain their
 exception types. When closing an internally opened writer after another failure,
 the close failure is attached to the original exception as suppressed.
@@ -394,10 +399,14 @@ try {
 }
 ```
 
-A supplied `PrintWriter` is checked after flushing. Its error flag is sticky,
+A directly supplied `PrintWriter` is checked after flushing. Its error flag is sticky,
 so an export also fails if the writer already reported an error before the
 export. The exception says the failure may predate this export. The original
 underlying exception is unavailable through PrintWriter and is not fabricated.
+A `PrintWriter` hidden inside another `Writer`, such as
+`new BufferedWriter(new PrintWriter(destination))`, cannot be inspected and may
+still swallow failures. Supply the `PrintWriter` directly or use a `Writer` that
+propagates exceptions when failure detection is required.
 
 All internally opened file writers preserve the established encoding replacement
 policy. Malformed input, such as an unpaired UTF-16 high surrogate, is replaced
@@ -438,7 +447,7 @@ printer.flush()
 | Method | Default | Notes |
 |--------|---------|-------|
 | `commentMarker(...)` | `null` | Read only |
-| `trim(...)` | `true` | Reader setter only; reader RFC4180/Excel presets disable trimming. Writers have no trim setter; their presets also control export trimming. |
+| `trim(...)` | `true` | Reader and writer setter; RFC4180/Excel presets disable trimming. |
 | `ignoreEmptyLines(...)` | `true` | Read only, except `excel()` changes this to `false` |
 | `ignoreSurroundingSpaces(...)` | `true` | Read only, except `excel()` changes this to `false` |
 | `firstRowAsHeader(...)` | `true` | Read only |

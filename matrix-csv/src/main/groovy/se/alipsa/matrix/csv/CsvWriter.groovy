@@ -38,8 +38,9 @@ import java.nio.file.Path
  *
  * <p>I/O failures propagate as raw {@link IOException}, without checked throws declarations.
  * Java callers may catch {@code Exception} and inspect its type. Caller-owned writers stay open.
- * A supplied PrintWriter with a sticky error flag causes an IOException even if the error
- * predates the export. File encoding replaces malformed and unmappable characters.</p>
+ * A directly supplied PrintWriter with a sticky error flag causes an IOException even if the error
+ * predates the export. PrintWriter instances hidden inside other Writers cannot be checked.
+ * File encoding replaces malformed and unmappable characters.</p>
  *
  * @see CsvReader
  */
@@ -80,6 +81,7 @@ class CsvWriter {
    * @param matrix the matrix to write
    * @param out the destination file
    * @param options typed CSV write options
+   * @throws IOException if output fails; Java callers may catch Exception
    */
   static void write(Matrix matrix, File out, CsvWriteOptions options) {
     CsvWriteOptions writeOptions = requireWriteOptions(options)
@@ -92,6 +94,7 @@ class CsvWriter {
    * @param matrix the matrix to write
    * @param path the destination path
    * @param options typed CSV write options
+   * @throws IOException if output fails; Java callers may catch Exception
    */
   static void write(Matrix matrix, Path path, CsvWriteOptions options) {
     write(matrix, path.toFile(), options)
@@ -105,6 +108,7 @@ class CsvWriter {
    * @param matrix the matrix to write
    * @param writer the destination writer
    * @param options typed CSV write options
+   * @throws IOException if output fails; Java callers may catch Exception
    */
   static void write(Matrix matrix, Writer writer, CsvWriteOptions options) {
     buildWriteBuilder(matrix, requireWriteOptions(options), null).to(writer)
@@ -118,6 +122,7 @@ class CsvWriter {
    * @param matrix the matrix to write
    * @param options typed CSV write options
    * @return the CSV string
+   * @throws IOException if output fails; Java callers may catch Exception
    */
   static String writeString(Matrix matrix, CsvWriteOptions options) {
     buildWriteBuilder(matrix, requireWriteOptions(options), null).asString()
@@ -257,6 +262,7 @@ class CsvWriter {
    * @param matrix the matrix to write
    * @param out the file to write to or a directory to write to
    * @param withHeader whether to include the columns names in the first row (default: true)
+   * @throws IOException if output fails; Java callers may catch Exception
    */
   static void writeExcelCsv(Matrix matrix, File out, boolean withHeader = true) {
     write(matrix).excel().withHeader(withHeader).to(out)
@@ -268,6 +274,7 @@ class CsvWriter {
    * @param matrix the matrix to write
    * @param withHeader whether to include the columns names in the first row (default: true)
    * @return String containing the Excel CSV data
+   * @throws IOException if output fails; Java callers may catch Exception
    */
   static String writeExcelCsvString(Matrix matrix, boolean withHeader = true) {
     write(matrix).excel().withHeader(withHeader).asString()
@@ -281,6 +288,7 @@ class CsvWriter {
    * @param matrix the matrix to write
    * @param out the file to write to or a directory to write to
    * @param withHeader whether to include the columns names in the first row (default: true)
+   * @throws IOException if output fails; Java callers may catch Exception
    */
   static void writeTsv(Matrix matrix, File out, boolean withHeader = true) {
     write(matrix).tsv().withHeader(withHeader).to(out)
@@ -292,6 +300,7 @@ class CsvWriter {
    * @param matrix the matrix to write
    * @param withHeader whether to include the columns names in the first row (default: true)
    * @return String containing the TSV data
+   * @throws IOException if output fails; Java callers may catch Exception
    */
   static String writeTsvString(Matrix matrix, boolean withHeader = true) {
     write(matrix).tsv().withHeader(withHeader).asString()
@@ -421,6 +430,7 @@ class CsvWriter {
         .quoteCharacter(writeOptions.quote)
         .escapeCharacter(writeOptions.escape)
         .withHeader(writeOptions.withHeader)
+        .trim(writeOptions.trim)
         .recordSeparator(writeOptions.recordSeparator)
         .nullString(writeOptions.nullString)
     builder
@@ -521,6 +531,14 @@ class CsvWriter {
     /** Sets the record separator string. */
     WriteBuilder recordSeparator(String s) { recordSeparator = s; this }
 
+    /**
+     * Sets whether to trim whitespace from field values and headers (default: true).
+     *
+     * @param b whether to trim output values
+     * @return this builder
+     */
+    WriteBuilder trim(boolean b) { trimValue = b; this }
+
     // ── Writer-specific methods ───────────────────────────────
 
     /** Sets whether to include column names in the first row (default: true). */
@@ -548,8 +566,8 @@ class CsvWriter {
     /**
      * Writes CSV data to a File.
      *
-     * @throws IOException if output fails; Java callers may catch Exception
      * @param out the file to write to (or a directory)
+     * @throws IOException if output fails; Java callers may catch Exception
      */
     void to(File out) {
       to(out, charset)
@@ -559,6 +577,7 @@ class CsvWriter {
      * Writes CSV data to a Path.
      *
      * @param path the path to write to
+     * @throws IOException if output fails; Java callers may catch Exception
      */
     void to(Path path) {
       to(path.toFile())
@@ -567,9 +586,9 @@ class CsvWriter {
     /**
      * Writes CSV data to a File using the specified character encoding.
      *
-     * @throws IOException if output fails; Java callers may catch Exception
      * @param out the file to write to (or a directory)
      * @param charset the character encoding to use
+     * @throws IOException if output fails; Java callers may catch Exception
      */
     void to(File out, Charset charset) {
       CSVFormat format = exportFormat(matrix, buildFormat().toCSVFormat())
@@ -581,6 +600,7 @@ class CsvWriter {
      *
      * @param path the path to write to
      * @param charset the character encoding to use
+     * @throws IOException if output fails; Java callers may catch Exception
      */
     void to(Path path, Charset charset) {
       to(path.toFile(), charset)
@@ -590,8 +610,8 @@ class CsvWriter {
      * Writes CSV data to a Writer. The writer is flushed before this method returns,
      * and the caller remains responsible for closing it.
      *
-     * @throws IOException if output fails; Java callers may catch Exception
      * @param writer the Writer to write to
+     * @throws IOException if output fails; Java callers may catch Exception
      */
     void to(Writer writer) {
       printRecords(matrix, writer, exportFormat(matrix, buildFormat().toCSVFormat()), withHeaderValue)
@@ -601,8 +621,8 @@ class CsvWriter {
      * Writes CSV data to a PrintWriter. The writer is flushed before this method returns,
      * and the caller remains responsible for closing it.
      *
-     * @throws IOException if the writer reports an I/O error, possibly from an earlier operation
      * @param printWriter the PrintWriter to write to
+     * @throws IOException if the writer reports an I/O error, possibly from an earlier operation
      */
     void to(PrintWriter printWriter) {
       to((Writer) printWriter)
@@ -612,6 +632,7 @@ class CsvWriter {
      * Writes CSV data to a file specified by path string.
      *
      * @param filePath the file path to write to
+     * @throws IOException if output fails; Java callers may catch Exception
      */
     void toFile(String filePath) {
       to(new File(filePath))
@@ -621,6 +642,7 @@ class CsvWriter {
      * Writes CSV data to a String.
      *
      * @return String containing the CSV data
+     * @throws IOException if output fails; Java callers may catch Exception
      */
     String asString() {
       StringWriter stringWriter = new StringWriter()

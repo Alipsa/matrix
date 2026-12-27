@@ -6,43 +6,14 @@ consumer-side version overrides. They exercise Gradle module metadata, Gradle
 POM-only resolution, and Maven's transitive compile/runtime trees.
 Update the version expectations alongside intentional dependency changes.
 
-Use a new temporary directory for each run to avoid cached snapshot artifacts:
+The script creates a fresh publication and Maven cache for each run. CI runs the
+same script for CSV and dependency/build changes:
 
 ```sh
-csv_consumer_dir=$(mktemp -d)
-./gradlew :matrix-csv:publishMavenPublicationToConsumerCheckRepository \
-  -I matrix-csv/src/test/consumer/publish.init.gradle \
-  -Dmatrix.csv.consumer.repo="$csv_consumer_dir/repository" \
-  --no-configuration-cache
-csv_consumer_version=$(cat "$csv_consumer_dir/repository/consumer-version.txt")
-./gradlew -p matrix-csv/src/test/consumer verifyVersions \
-  -Dmatrix.csv.consumer.repo="$csv_consumer_dir/repository" \
-  -PconsumerVersion="$csv_consumer_version" \
-  --no-configuration-cache --refresh-dependencies
-./gradlew -p matrix-csv/src/test/consumer verifyVersions -PpomOnly \
-  -Dmatrix.csv.consumer.repo="$csv_consumer_dir/repository" \
-  -PconsumerVersion="$csv_consumer_version" \
-  --no-configuration-cache --refresh-dependencies
-mvn -f matrix-csv/src/test/consumer/pom.xml \
-  -DconsumerRepository="file://$csv_consumer_dir/repository" \
-  -DconsumerVersion="$csv_consumer_version" \
-  -Dmaven.repo.local="$csv_consumer_dir/m2" \
-  -B -ntp dependency:tree -Dscope=runtime \
-  -DoutputFile="$csv_consumer_dir/maven-runtime-tree.txt"
-mvn -f matrix-csv/src/test/consumer/pom.xml \
-  -DconsumerRepository="file://$csv_consumer_dir/repository" \
-  -DconsumerVersion="$csv_consumer_version" \
-  -Dmaven.repo.local="$csv_consumer_dir/m2" \
-  -B -ntp dependency:tree -Dscope=compile \
-  -DoutputFile="$csv_consumer_dir/maven-compile-tree.txt"
-./gradlew -p matrix-csv/src/test/consumer verifyMavenVersions \
-  -PmavenRuntimeTree="$csv_consumer_dir/maven-runtime-tree.txt" \
-  -PmavenCompileTree="$csv_consumer_dir/maven-compile-tree.txt" \
-  -PconsumerVersion="$csv_consumer_version" \
-  -Dmatrix.csv.consumer.repo="$csv_consumer_dir/repository" \
-  --no-configuration-cache
+bash matrix-csv/src/test/consumer/verify.sh
 ```
 
+The script passes all required properties automatically. For manual invocations,
 `matrix.csv.consumer.repo` is the required absolute path of the isolated
 publication repository (no default). The publication task writes its actual
 artifact version to `consumer-version.txt` in that repository. `consumerVersion`
@@ -50,11 +21,15 @@ is the required artifact version (no default), passed as a Gradle project proper
 or Maven system property; the example reads it from that file so version bumps
 require no fixture edits. `pomOnly` selects POM-only metadata when
 present (default: Gradle module metadata). `consumerRepository` is the required
-file URL of the same repository for Maven. `mavenRuntimeTree` and `mavenCompileTree` are the required paths to
+file URL of the same repository for Maven. `consumerRepoPath` is its required
+absolute filesystem path. Always run `validate dependency:tree` so Maven checks
+that the local POM and JAR exist before resolving dependencies. The script also
+compares Maven’s resolved POM and JAR with the local publication. Gradle uses
+exclusive content for `se.alipsa.matrix`, preventing fallback to Central. `mavenRuntimeTree` and `mavenCompileTree` are the required paths to
 Maven's generated runtime and compile trees when running `verifyMavenVersions`
 (no defaults).
 The temporary Maven local repository isolates downloaded and published artifacts
-from the user's Maven cache. Maven's dependency plugin is used only for the tree;
+from the user's Maven cache. Maven's dependency plugin resolves artifacts and produces the trees;
 its own dependencies do not form part of the consumer's runtime expectations.
 
 Expected selections (no consumer-side overrides):

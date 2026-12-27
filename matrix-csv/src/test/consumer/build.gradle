@@ -1,16 +1,24 @@
 plugins { id 'java' }
+String consumerRepo = providers.systemProperty('matrix.csv.consumer.repo').orNull
+if (!consumerRepo) throw new GradleException('-Dmatrix.csv.consumer.repo=<absolute path> is required')
+String consumerVersion = providers.gradleProperty('consumerVersion').orNull
+if (!consumerVersion) throw new GradleException('-PconsumerVersion=<published version> is required')
 repositories {
-  maven {
-    url = uri(providers.systemProperty('matrix.csv.consumer.repo').get())
-    if (project.hasProperty('pomOnly')) {
-      metadataSources { mavenPom(); ignoreGradleMetadataRedirection() }
+  exclusiveContent {
+    forRepository {
+      maven {
+        url = uri(consumerRepo)
+        if (project.hasProperty('pomOnly')) {
+          metadataSources { mavenPom(); ignoreGradleMetadataRedirection() }
+        }
+      }
     }
-    content { includeGroup 'se.alipsa.matrix' }
+    filter { includeGroup 'se.alipsa.matrix' }
   }
   mavenCentral()
 }
 dependencies {
-  implementation "se.alipsa.matrix:matrix-csv:${providers.gradleProperty('consumerVersion').get()}"
+  implementation "se.alipsa.matrix:matrix-csv:${consumerVersion}"
 }
 def csvVersion = '1.14.1'
 def runtimeVersions = [

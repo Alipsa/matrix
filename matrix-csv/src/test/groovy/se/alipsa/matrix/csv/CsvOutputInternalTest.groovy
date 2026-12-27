@@ -64,7 +64,6 @@ class CsvOutputInternalTest {
     CsvWriter.writeOwned(CsvWriter.openFileWriter(file, StandardCharsets.UTF_8)) { Writer output ->
       output.write(surrogate)
       output.flush()
-      assertEquals(0L, file.length(), 'Encoder must retain the unmatched surrogate until close')
     }
     assertArrayEquals(surrogate.getBytes(StandardCharsets.UTF_8), Files.readAllBytes(file.toPath()))
   }

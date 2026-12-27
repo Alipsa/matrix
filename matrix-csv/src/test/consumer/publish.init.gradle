@@ -10,7 +10,14 @@ gradle.projectsEvaluated {
   }
   csv.tasks.named('publishMavenPublicationToConsumerCheckRepository') {
     doLast {
-      new File(consumerRepository, 'consumer-version.txt').text = csv.publishing.publications.maven.version
+      def publication = csv.publishing.publications.maven
+      new File(consumerRepository, 'consumer-version.txt').text = publication.version
+      // Stable aliases let the fixture validate both releases and timestamped snapshots.
+      File artifactDir = new File(consumerRepository,
+          "${publication.groupId.replace('.', '/')}/${publication.artifactId}/${publication.version}")
+      String artifactName = "${publication.artifactId}-${publication.version}"
+      new File(artifactDir, "${artifactName}.jar").bytes = csv.tasks.named('jar').get().archiveFile.get().asFile.bytes
+      new File(artifactDir, "${artifactName}.pom").bytes = csv.tasks.named('generatePomFileForMavenPublication').get().destination.bytes
     }
   }
 }

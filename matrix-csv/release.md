@@ -5,8 +5,9 @@
   swallowing them in PrintWriter. Retain existing exception types for file-open,
   parent-directory, and supplied-printer failures and existing Java signatures
   without checked throws declarations; Java callers may catch `Exception`.
-- Check caller-supplied PrintWriter error flags, including sticky flags from earlier
-  operations. Caller-owned writers stay open; owned writers use try-with-resources
+- Check directly supplied PrintWriter error flags, including sticky flags from earlier
+  operations. PrintWriter instances wrapped inside another Writer cannot be
+  checked and may still swallow errors. Caller-owned writers stay open; owned writers use try-with-resources
   and retain suppressed close failures. Keep encoding replacement behavior for
   malformed or unmappable characters.
 - Validate export formats and file charsets before filesystem side effects.
@@ -15,8 +16,7 @@
   Deprecated Writer/PrintWriter overloads now reject null/zero-column matrices
   with `IllegalArgumentException`; null file charsets fail before parent creation.
 - Preserve padded headers and values in RFC4180 and Excel exports. Ordinary
-  fluent/typed/SPI writes retain trimming; typed/SPI writes have no disabling
-  option. Correct the README's whitespace contract and preset-ordering examples.
+  fluent/typed/SPI writes retain trimming by default; `trim(false)` disables it. Correct the README's whitespace contract and preset-ordering examples.
 - Track explicit delimiters supplied through Groovy properties and named
   construction so they override TSV/TAB auto-detection and survive option-map
   round trips. Null property delimiters now fail immediately instead of later.
