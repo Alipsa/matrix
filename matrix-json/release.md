@@ -1,9 +1,23 @@
 # Matrix-Json Release history
 
 ## v3.0.0 (unreleased)
+- Preserve jar/classpath URL reads; build decode-error labels lazily, retain raw path escaping without double encoding, and retain paths for unencoded/non-RFC URLs and name the entry path after the first !/ for jar URLs, omitting the outer archive location and credentials; !/ in entry queries cannot replace the entry label. Reject null charsets before opening byte sources.
+- Create temporary files for existing POSIX targets atomically with mode 0600 before owner/group/mode restoration. Resolve new output parents through the filesystem to preserve symlink/.. semantics.
+- Add `allowDuplicateProperties` (default false) to direct readers and typed/SPI options. Trusted callers can opt out of strict duplicate detection for last-value-wins parsing; other validation and concurrent strict reads remain unaffected.
 - Built with Groovy 6.0.2. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.
 - Upgrade dependencies:
-  - tools.jackson:jackson-bom 3.2.2 -> 3.2.4
+  - tools.jackson:jackson-bom 3.2.2 -> 3.3.1
+
+- Require matrix-core 3.9.0 or later; the normal jar built against development core 4.0.0 was verified at runtime with released core 3.9.0 and Groovy 6. No core 4.0.0 release-order dependency is required.
+- Serialize file output to a temporary sibling before replacement, preserving existing contents on preparation/serialization failures, including custom cell errors. Formatter validation/application now happens before directory/file creation and runs once per value.
+- File replacement requires a writable parent as well as a writable target. Preserve POSIX owner/group/mode; attempt to restore ownership/group (including privileged writers), refusing only when preservation fails. New files retain normal creation permissions/umask. ACLs/extended attributes may change and hard-link sharing is broken. Existing symlinks are followed; dangling symlinks are rejected. Windows handles denying delete/rename sharing prevent replacement. Parent directories created before a later failure can remain. Cleanup failures are suppressed on the primary failure.
+- Support Path outputs on other filesystem providers. Attempt atomic replacement, falling back only when unsupported; failed non-atomic moves have provider-dependent target state. Neither path promises crash durability. UTF-8 file output keeps replacement encoding for lone surrogates.
+- SPI File writes use the same replacement policy and have no bypass option. Callers requiring legacy in-place output can explicitly use JsonWriter.to(Writer), accepting opening/truncation risks and caller ownership (see README example).
+- Reject malformed/unmappable encoded input for all byte read entry points, including explicit legacy charsets. Errors identify the configured charset/source and retain decoding causes; URL labels omit user-info/query/fragment. Caller Reader decoding errors identify an unknown charset. Caller-supplied streams/readers are closed on success/failure.
+- Accept one leading decoded U+FEFF for String/Reader and configured-charset inputs, including UTF-8/UTF-16LE/BE/UTF-32LE/BE BOMs. Generic decoders first consume their own signatures. Repeated decoded BOMs and BOMs after whitespace remain invalid; BOM-only input becomes empty input. String parsing remains direct.
+- Reject duplicate JSON property names by default (including escaped equivalents) with StreamReadException before values can be overwritten; allowDuplicateProperties=true opts out; flattened-path collisions remain IllegalArgumentException.
+- Preserve empty-key object segments in flattened paths (for example {"":{"a":1}} produces .a); root empty scalar column names continue round-tripping, and empty-key arrays retain [0]/[1] names.
+- Correct Groovy/setup compatibility, published versus development dependency examples, and memory guidance in README/tutorial/GroovyDoc: incremental reading still retains the complete Matrix plus the largest parsed row; column formatting clones the Matrix.
 
 ## v2.3.2, 2026-09-22
 - Upgrade dependencies:

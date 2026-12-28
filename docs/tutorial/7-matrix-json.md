@@ -4,32 +4,27 @@ The matrix-json module provides functionality for reading JSON data into Matrix 
 
 ## Installation
 
-To use the matrix-json module, you need to add it as a dependency to your project.
+This tutorial targets the unreleased matrix-json 3.0.0-SNAPSHOT, requiring Groovy 6,
+JDK 21, and matrix-core 3.9.0 or later. The core minimum has been verified with the
+normal matrix-json jar on a Groovy 6 runtime. From the Matrix repository root, run
+`./gradlew :matrix-json:publishToMavenLocal` before using the development coordinates
+below. They are not a published Maven Central release. Older published BOMs (including
+2.6.0) select older module releases; these examples use explicit versions instead.
 
 ### Gradle Configuration
 
 ```groovy
+repositories { mavenLocal(); mavenCentral() }
+
 implementation 'org.apache.groovy:groovy:6.0.2'
-implementation platform('se.alipsa.matrix:matrix-bom:2.6.0')
-implementation 'se.alipsa.matrix:matrix-core'
-implementation 'se.alipsa.matrix:matrix-json'
+implementation 'se.alipsa.matrix:matrix-core:3.9.0'
+implementation 'se.alipsa.matrix:matrix-json:3.0.0-SNAPSHOT'
 ```
 
 ### Maven Configuration
 
 ```xml
 <project>
-  <dependencyManagement>
-    <dependencies>
-      <dependency>
-        <groupId>se.alipsa.matrix</groupId>
-        <artifactId>matrix-bom</artifactId>
-        <version>2.5.1</version>
-        <type>pom</type>
-        <scope>import</scope>
-      </dependency>
-    </dependencies>
-  </dependencyManagement>
   <dependencies>
     <dependency>
       <groupId>org.apache.groovy</groupId>
@@ -39,10 +34,12 @@ implementation 'se.alipsa.matrix:matrix-json'
     <dependency>
         <groupId>se.alipsa.matrix</groupId>
         <artifactId>matrix-core</artifactId>
+        <version>3.9.0</version>
     </dependency>  
     <dependency>
         <groupId>se.alipsa.matrix</groupId>
         <artifactId>matrix-json</artifactId>
+        <version>3.0.0-SNAPSHOT</version>
     </dependency>
   </dependencies>
 </project>
@@ -177,7 +174,7 @@ String json = JsonWriter.write(data).asString()
 
 ## Reading JSON into a Matrix
 
-The `JsonReader` class reads JSON arrays into Matrix objects using Jackson's streaming API, which provides constant memory usage regardless of JSON size.
+The `JsonReader` class reads JSON arrays into Matrix objects using Jackson's streaming API, which avoids materializing the entire JSON document. Memory grows with the resulting Matrix and the largest parsed/flattened row.
 
 ### Basic JSON Import
 
@@ -280,6 +277,17 @@ println data.head()
 
 4. **Nested JSON**: Nested objects and arrays are automatically flattened. For deeply nested structures, check the resulting column names after reading.
 
-5. **Memory Efficiency**: Both `JsonReader` and `JsonWriter` use Jackson streaming, keeping memory usage constant regardless of data size.
+5. **Memory Efficiency**: Both use Jackson streaming, but the complete Matrix still occupies memory. Reading also retains the current parsed/flattened row; writer column formatters clone the Matrix, adding data-size-dependent memory.
 
 Go to [previous section](6-matrix-csv.md) | Go to [next section](8-matrix-xchart.md) | Back to [outline](outline.md)
+
+For strict charset decoding, BOM behavior, duplicate property rejection, empty-key
+flattening, stream ownership, and file replacement compatibility costs, see the
+[matrix-json input/output contract](../../matrix-json/README.md#input-validation-and-stream-ownership).
+The file replacement policy applies to SPI `matrix.write(file)` too. A caller-owned
+Writer is the explicit in-place alternative, with the truncation risks documented there.
+
+Trusted-input reads can explicitly skip duplicate detection with
+`Matrix.read([allowDuplicateProperties: true], new File('trusted.json'))` or
+`JsonReader.read(jsonText, true)`. The default is `false`; opting out keeps the last
+property value and leaves decoding, flattening collision, and document validation active.

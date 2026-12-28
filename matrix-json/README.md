@@ -4,15 +4,25 @@
 JSON import and export functionality to and from a Matrix.
 
 ## Setup
-Matrix-json should work with any 5.x version of Groovy.
-It requires version 3.9.0 or later of the Matrix-core package (recommend se.alipsa.matrix:matrix-core:3.9.0).
-Binary builds can be downloaded
-from the [Matrix-json project release page](https://github.com/Alipsa/matrix-json/releases) but if you use a build system that
-handles dependencies via maven central (gradle, maven ivy etc.) you can do the following for Gradle
+This development version (3.0.0-SNAPSHOT) requires Groovy 6 and JDK 21 or higher.
+The minimum matrix-core version is 3.9.0, verified using the normally built matrix-json jar on Groovy 6.
+The snapshot is not a published Maven Central release. From this repository root, publish it locally first:
+
+```sh
+./gradlew :matrix-json:publishToMavenLocal
+```
+
+Then use explicit versions as below. Maven automatically searches its local repository;
+Gradle needs `mavenLocal()` before `mavenCentral()`. These development coordinates do not
+change the runtime requirements of older released versions.
+For Gradle:
+
 ```groovy
+repositories { mavenLocal(); mavenCentral() }
+
 implementation 'org.apache.groovy:groovy:6.0.2'
 implementation 'se.alipsa.matrix:matrix-core:3.9.0'
-implementation 'se.alipsa.matrix:matrix-json:2.3.2'
+implementation 'se.alipsa.matrix:matrix-json:3.0.0-SNAPSHOT'
 ```
 ...and the following for Maven
 ```xml
@@ -30,7 +40,7 @@ implementation 'se.alipsa.matrix:matrix-json:2.3.2'
   <dependency>
       <groupId>se.alipsa.matrix</groupId>
       <artifactId>matrix-json</artifactId>
-      <version>2.3.2</version>
+      <version>3.0.0-SNAPSHOT</version>
   </dependency>
 </dependencies>
 ```
@@ -176,7 +186,8 @@ String json = JsonWriter.write(matrix).asString()         // String
 
 ## Reading JSON with JsonReader
 
-`JsonReader` reads JSON arrays into a Matrix using Jackson's streaming API for constant memory usage:
+`JsonReader` parses one row at a time without retaining the entire JSON document. Memory grows
+with the resulting Matrix and the largest parsed/flattened row:
 
 ```groovy
 import se.alipsa.matrix.core.Matrix
@@ -227,14 +238,9 @@ println m.columnNames()  // [person.name, scores[0], scores[1]]
 
 # Release version compatibility
 
-The simplest way to get compatible versions of all matrix modules is to use the
-[matrix-bom](https://github.com/Alipsa/matrix/tree/main/matrix-bom):
-
-```groovy
-implementation platform('se.alipsa.matrix:matrix-bom:2.6.0')
-implementation 'se.alipsa.matrix:matrix-core'
-implementation 'se.alipsa.matrix:matrix-json'
-```
+Published `matrix-bom` releases manage a released set of Matrix modules; an older BOM
+such as 2.6.0 does not select this unreleased JSON snapshot. Use the explicit Groovy 6,
+core 3.9.0, and locally published JSON snapshot dependencies in Setup for development.
 
 For reference, the following table shows the version compatibility of matrix-json and matrix-core:
 
@@ -250,3 +256,111 @@ For reference, the following table shows the version compatibility of matrix-jso
 |       2.3.0 |          3.8.0 |
 |       2.3.1 |          3.8.0 |
 |       2.3.2 |          3.9.0 |
+
+| 3.0.0-SNAPSHOT | 3.9.0 minimum (Groovy 6 runtime) |
+
+## Input validation and stream ownership
+
+Byte inputs default to UTF-8. An explicit `charset` is always honored, with no
+Jackson byte-encoding autodetection. Malformed **or unmappable** bytes (including, for
+example, undefined windows-1252 bytes) raise `IllegalArgumentException` naming the
+charset and source, with the original decoding failure retained in the cause chain.
+This applies inside and after the JSON array. URL labels preserve raw path escaping and omit user-info, query, and
+fragment. Unencoded/non-RFC URL labels retain their path; jar labels name only
+the entry path after the first `!/` (matching JarURLConnection), omitting the outer
+archive location, credentials, query, and fragment. Nested-jar entry paths retain
+intermediate components such as `BOOT-INF/lib/x.jar!/data.json`. Labels are computed only for decoding errors, so jar/classpath
+resource URLs remain readable. Null charsets are rejected before sources are opened. Reader-originated decoding failures identify `Reader` and an unknown charset.
+Caller-supplied Readers and InputStreams are closed on success and failure.
+
+One decoded `U+FEFF` at absolute offset zero is removed for byte, Reader, and String
+inputs. This accepts matching UTF-8/UTF-16LE/BE/UTF-32LE/BE BOMs. Generic UTF-16/32
+first follow their decoder's signature rules; a consumed signature does not count
+as a decoded character removed by this policy. A second decoded leading BOM, a BOM
+after whitespace, and UTF-8 BOM bytes decoded as ISO-8859-1 remain invalid JSON.
+BOM-only input becomes empty input and raises `Expected JSON array, got null`. BOM
+characters inside string values are preserved.
+
+Duplicate property names within one object, including escaped equivalent names, raise
+Jackson `StreamReadException` by default. Names may repeat in different rows/objects.
+For trusted large inputs, set `allowDuplicateProperties` to `true` (default `false`)
+to skip duplicate detection and keep the last value. Option maps accept a Boolean
+or case-insensitive `true`/`false` text; null retains the default and other values fail.
+Strict charset decoding, array validation, trailing-content checks, and flattened-path
+collision detection remain active. Parser configuration is isolated between reads.
+
+```groovy
+import se.alipsa.matrix.core.Matrix
+import se.alipsa.matrix.json.JsonReader
+import se.alipsa.matrix.json.JsonReadOptions
+import java.nio.charset.StandardCharsets
+
+String json = '[{"a":1,"a":2}]'
+Matrix trusted = JsonReader.read(json, true)
+assert trusted[0, 'a'] == 2
+// Byte sources take the charset before the optional boolean (UTF-8 remains the default).
+File input = new File('trusted.json')
+input.setText(json, 'UTF-8')
+Matrix data = JsonReader.read(input, StandardCharsets.UTF_8, true)
+Matrix viaSpi = Matrix.read(new JsonReadOptions().allowDuplicateProperties(true).toMap(),
+    input)
+```
+
+String/readString/Reader overloads take the optional boolean as their second argument;
+File/Path/URL/InputStream/readFile/readUrl take it after the charset. The default is
+`false` everywhere. The option is also listed by `Matrix.listReadOptions('json')`. Distinct
+keys colliding after flattening still raise `IllegalArgumentException`.
+Empty-key object segments are preserved: `{"":{"a":1}}` produces `.a`, while
+`{"a":{"":1}}` produces `a.`. A root `""` scalar column remains supported and
+round-trips, including null values. `{"":[1,2]}` produces `[0]` and `[1]`.
+Empty containers still produce no leaf columns while retaining their row counts.
+
+## File replacement and in-place output
+
+File, Path (including non-default filesystem providers), String path, and SPI
+`matrix.write(file)` outputs validate/apply column formatters once before creating
+parents or output files. They then write a UTF-8 temporary sibling of the resolved
+target and replace it only after successful serialization/close. Existing files survive
+preparation/serialization failures, including custom cell exceptions/errors. A failed
+write after parent creation can leave those parent directories; temporary files are
+removed when cleanup is permitted, and cleanup failures are suppressed on the original
+failure. File encoding retains replacement of lone UTF-16 surrogates with `?`.
+
+The target must be writable and its parent directory must permit creating/replacing
+files. Existing symlinks are followed and retained; dangling symlinks are rejected.
+For existing POSIX targets the temporary file is created atomically with private
+0600 permissions, preventing another user from opening a permissive temporary file
+before it is tightened. Original ownership and group are restored where the writing
+process has permission (including privileged writers). A failed owner/group restoration
+refuses the export and preserves the original. Final permissions are applied before
+serialization. New output parents are resolved through the filesystem, preserving
+symlink/`..` traversal rather than lexically normalizing it. Successful replacements retain POSIX owner/group/mode. New output
+files use normal creation permissions and the process umask. ACLs/extended attributes
+may change, and replacement breaks hard-link sharing. Windows open handles that deny
+delete/rename sharing cause failure with the original target retained.
+
+Atomic replacement is attempted with a non-atomic fallback when unsupported. A failure
+during the non-atomic move may leave provider-dependent target state. Neither path
+guarantees power-loss durability. Column formatters clone the Matrix and add memory
+proportional to its data size.
+
+If ownership/group checks refuse a write, inspect access with the owner/administrator.
+SPI File writes always use replacement and have no in-place bypass option. To choose
+legacy in-place output explicitly, use JsonWriter with a caller-owned Writer:
+
+```groovy
+import se.alipsa.matrix.core.Matrix
+import se.alipsa.matrix.json.JsonWriter
+
+Matrix data = Matrix.builder().data(name: ['Alice'], count: [1]).build()
+File output = new File('data.json')
+output.withWriter('UTF-8') { Writer writer ->
+  JsonWriter.write(data).to(writer)
+}
+Matrix restored = Matrix.read(output)
+assert restored[0, 'name'] == 'Alice'
+```
+
+Opening this Writer truncates the file in place, retains its inode metadata, and gives
+up failure-preserving replacement. JsonWriter flushes and leaves caller Writers open;
+`withWriter` closes this example's Writer.

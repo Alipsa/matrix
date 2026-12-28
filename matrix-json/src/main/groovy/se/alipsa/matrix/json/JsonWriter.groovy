@@ -37,6 +37,12 @@ import java.time.temporal.TemporalAccessor
  * String json = JsonWriter.write(matrix).asString()
  * </pre>
  *
+ * <p>File/Path outputs serialize to a temporary sibling before replacement. Existing POSIX
+ * owner, group, and permissions are preserved or the write fails. A writable parent directory
+ * is required. ACLs/extended attributes and hard links are not preserved. Atomic replacement
+ * is attempted, with a non-atomic fallback; neither guarantees crash durability. Formatter
+ * closures are applied to a cloned Matrix, so formatting adds data-size-dependent memory.</p>
+ *
  * @see JsonReader
  */
 class JsonWriter {
@@ -418,19 +424,7 @@ class JsonWriter {
       if (file == null) {
         throw new IllegalArgumentException('Output file cannot be null')
       }
-      if (file.isDirectory()) {
-        throw new IOException("Output file '${file.absolutePath}' is a directory, cannot write JSON data")
-      }
-      File parent = file.getParentFile()
-      if (parent != null && !parent.exists()) {
-        if (!parent.mkdirs()) {
-          throw new IOException("Failed to create parent directory '${parent.absolutePath}' for output file '${file.absolutePath}'")
-        }
-      }
-      if (file.exists() && !file.canWrite()) {
-        throw new IOException("Output file '${file.absolutePath}' is not writable")
-      }
-      file.withWriter('UTF-8') { Writer w -> writeTo(w) }
+      to(file.toPath())
     }
 
     /**
@@ -440,7 +434,8 @@ class JsonWriter {
      * @throws IOException if writing fails
      */
     void to(Path path) throws IOException {
-      to(path.toFile())
+      PreparedOutput prepared = prepare()
+      JsonFileOutput.write(path) { Writer output -> writePrepared(output, prepared) }
     }
 
     /**
@@ -450,7 +445,7 @@ class JsonWriter {
      * @throws IOException if writing fails
      */
     void to(String filePath) throws IOException {
-      to(new File(filePath))
+      to(Path.of(filePath))
     }
 
     /**
@@ -480,6 +475,10 @@ class JsonWriter {
     }
 
     private void writeTo(Writer writer) {
+      writePrepared(writer, prepare())
+    }
+
+    private PreparedOutput prepare() {
       if (!columnFormattersValue.isEmpty()) {
         List<String> colNames = matrix.columnNames()
         Set<String> invalidFormatters = columnFormattersValue.keySet().findAll { String it -> !colNames.contains(it) } as Set<String>
@@ -497,8 +496,14 @@ class JsonWriter {
           t.apply(k, v)
         }
       }
-      DateTimeFormatter dateFormatter = DateTimeFormatter.ofPattern(dateFormatValue)
-      DateTimeFormatter dateTimeFormatter = dateTimeFormatValue == null ? null : DateTimeFormatter.ofPattern(dateTimeFormatValue)
+      new PreparedOutput(t, DateTimeFormatter.ofPattern(dateFormatValue),
+          dateTimeFormatValue == null ? null : DateTimeFormatter.ofPattern(dateTimeFormatValue))
+    }
+
+    private void writePrepared(Writer writer, PreparedOutput prepared) {
+      Matrix t = prepared.matrix
+      DateTimeFormatter dateFormatter = prepared.dateFormatter
+      DateTimeFormatter dateTimeFormatter = prepared.dateTimeFormatter
 
       ObjectWriter objectWriter = indentValue
           ? MAPPER.writer().withDefaultPrettyPrinter()
@@ -530,5 +535,19 @@ class JsonWriter {
         gen.writeEndArray()
       }
     }
+
+    /** Serialization state prepared once, before opening any output. */
+    private static class PreparedOutput {
+      final Matrix matrix
+      final DateTimeFormatter dateFormatter
+      final DateTimeFormatter dateTimeFormatter
+
+      private PreparedOutput(Matrix matrix, DateTimeFormatter dateFormatter, DateTimeFormatter dateTimeFormatter) {
+        this.matrix = matrix
+        this.dateFormatter = dateFormatter
+        this.dateTimeFormatter = dateTimeFormatter
+      }
+    }
+
   }
 }
