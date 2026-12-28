@@ -71,6 +71,20 @@ class LillieforsTest {
   }
 
   @Test
+  void testBothMatrixNormalityPathsNameColumnForTooFewObservations() {
+    Matrix data = Matrix.builder().data(reading: [1d, null, Double.NaN, 2d]).types(Double).build()
+    IllegalArgumentException approximate = assertThrows(IllegalArgumentException) {
+      SmileStats.ksTestNormality(data, 'reading')
+    }
+    IllegalArgumentException simulated = assertThrows(IllegalArgumentException) {
+      SmileStats.ksTestNormality(data, 'reading', 99, 42L)
+    }
+    assertEquals(approximate.message, simulated.message)
+    assertTrue(simulated.message.contains('reading'))
+    assertTrue(simulated.message.contains('5'))
+  }
+
+  @Test
   @Tag('slow')
   void testNormalityBenchmark() {
     [1000, 10000, 100000].each { int size ->

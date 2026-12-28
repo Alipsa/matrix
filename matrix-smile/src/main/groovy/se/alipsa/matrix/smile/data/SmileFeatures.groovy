@@ -239,23 +239,46 @@ class SmileFeatures {
   static Matrix binning(Matrix matrix, String column, int bins) {
     validateColumnsExist(matrix, [column])
     if (bins < 1) { throw new IllegalArgumentException("bins must be at least 1: was $bins") }
-    List<Double> values = matrix.column(column).collect { it != null ? it as double : null }
-    values.eachWithIndex { Double value, int row ->
-      if (value != null && !Double.isFinite(value)) {
+    List<?> columnData = matrix.column(column)
+    double[] values = new double[columnData.size()]
+    double min = Double.POSITIVE_INFINITY
+    double max = Double.NEGATIVE_INFINITY
+    for (int row = 0; row < values.length; row++) {
+      Object value = columnData.get(row)
+      if (value == null) {
+        values[row] = Double.NaN // Private sentinel; non-null NaN inputs are rejected below.
+        continue
+      }
+      double numeric = value as double
+      if (!Double.isFinite(numeric)) {
         throw new IllegalArgumentException("Non-finite value $value at row $row in column '$column'")
       }
+      values[row] = numeric
+      min = Math.min(min, numeric)
+      max = Math.max(max, numeric)
     }
-    List<Double> nonNull = values.findAll { it != null }
-    if (nonNull.isEmpty()) {
+    if (min == Double.POSITIVE_INFINITY) {
       throw new IllegalArgumentException("Cannot bin column '$column': no non-null values found")
     }
-    BigDecimal min = nonNull.min() as BigDecimal
-    BigDecimal range = (nonNull.max() as BigDecimal) - min
-    List<Integer> labels = values.collect { Double value ->
-      if (value == null) { return null }
-      if (range == 0) { return 0 }
-      int bin = (((value as BigDecimal) - min) * bins / range) as int
-      Math.min(bin, bins - 1)
+    double range = max - min
+    double scale = 1.0d
+    if (Double.isInfinite(range)) {
+      // Opposite-sign finite extremes can overflow their difference; halving is exact here.
+      scale = 0.5d
+      min *= scale
+      range = max * scale - min
+    }
+    List<Integer> labels = new ArrayList<>(values.length)
+    for (double value : values) {
+      if (Double.isNaN(value)) {
+        labels.add(null)
+      } else if (range == ZERO) {
+        labels.add(0)
+      } else {
+        // Divide before multiplying: a bin width can underflow for subnormal ranges.
+        int bin = (int) ((value * scale - min) / range * bins)
+        labels.add(Math.min(bin, bins - 1))
+      }
     }
     replaceColumn(matrix, column, labels, Integer)
   }

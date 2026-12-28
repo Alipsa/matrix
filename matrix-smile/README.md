@@ -523,3 +523,19 @@ published as direct dependencies for Maven consumers. Gradle compileClasspath
 can still resolve upstream SLF4J 2.0.17; runtimeClasspath resolves 2.0.20. Native
 JavaCPP/OpenBLAS/ARPACK-NG versions remain the Smile 4.4.2 stack; no new native
 platform support is claimed. DuckDB's unused transitive I/O dependency is unchanged.
+
+### Running tests and optional benchmarks
+
+```sh
+./gradlew :matrix-smile:test
+./gradlew :matrix-smile:test -PrunSlowTests=true
+./gradlew :matrix-smile:test --tests SmilePerformanceReviewTest -PrunSlowTests=true --rerun
+```
+
+Tests tagged `slow`, including timing benchmarks, are excluded by default.
+`runSlowTests` is a boolean Gradle property defaulting to `false`; set it to `true`
+to include them. The review performance benchmarks compare with statically
+compiled sources from pre-review commit `90010062`, which must be present in
+local Git history. They warm both implementations, alternate execution order,
+verify identical results on their fixtures, and report medians without timing
+assertions. These are local measurements, not performance guarantees.

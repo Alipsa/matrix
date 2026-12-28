@@ -529,9 +529,7 @@ class SmileStats {
    * @return a KSTest result
    */
   static KSTest ksTestNormality(Matrix matrix, String column) {
-    double[] compacted = compactDoubleArray(toDoubleArray(matrix, column))
-    requireMinimumSamples(compacted, 5, "ksTestNormality on column '$column'")
-    ksTestNormality(compacted)
+    ksTestNormality(normalityColumnData(matrix, column))
   }
 
   /**
@@ -561,7 +559,7 @@ class SmileStats {
    * @throws IllegalArgumentException for invalid observations or resample count
    */
   static KSTest ksTestNormality(Matrix matrix, String column, int resamples, long seed) {
-    ksTestNormality(compactDoubleArray(toDoubleArray(matrix, column)), resamples, seed)
+    ksTestNormality(normalityColumnData(matrix, column), resamples, seed)
   }
 
   /**
@@ -964,6 +962,12 @@ class SmileStats {
       result[i] = val != null ? val as double : Double.NaN
     }
     result
+  }
+
+  private static double[] normalityColumnData(Matrix matrix, String column) {
+    double[] compacted = compactDoubleArray(toDoubleArray(matrix, column))
+    requireMinimumSamples(compacted, Lilliefors.MIN_SAMPLES, "ksTestNormality on column '$column'")
+    compacted
   }
 
   private static double[] compactDoubleArray(double[] data) {

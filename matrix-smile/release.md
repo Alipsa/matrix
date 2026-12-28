@@ -40,7 +40,22 @@
   Trained feature/target names are protected; cluster annotations and silhouette
   require the saved training row count and original row order.
 
+- Equal-width binning uses primitive double arithmetic, scaling only overflowing
+  ranges. This removes per-value BigDecimal work and correctly classifies
+  subnormal midpoints while retaining finite-value/null/constant guards.
+- Both Matrix normality overloads report the column name when fewer than five
+  observations remain; all overloads share the same minimum-sample constant.
+- Lilliefors calibration reads its probability grid from the packaged header and
+  validates numeric values, row dimensions/order and asymptotic coefficient
+  dimensions during loading, reporting malformed resources explicitly.
+
 ### Improvements
+- Silhouette scoring maps row labels to primitive cluster indices once and
+  reuses its distance-sums buffer, avoiding per-pair map lookups and per-point
+  buffer allocation.
+- Timing benchmarks tagged `slow` are excluded from ordinary tests. Include them
+  explicitly with `-PrunSlowTests=true` (default false); performance comparison
+  benchmarks use warmed runs with alternating execution order.
 - Share constant null-filling with core via Column.replaceNulls on a single copied
   Matrix, and delegate dropna to withoutNullRows; retain legacy declared types,
   empty selected-column dropna behavior, and results without index configuration.

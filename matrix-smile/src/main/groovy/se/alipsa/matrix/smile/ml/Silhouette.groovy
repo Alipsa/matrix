@@ -16,29 +16,38 @@ class Silhouette {
    */
   static double score(double[][] data, int[] labels) {
     Map<Integer, Integer> indices = [:]
-    labels.each { int label ->
-      if (label >= 0 && label < Integer.MAX_VALUE && !indices.containsKey(label)) {
-        indices[label] = indices.size()
+    int[] rowClusters = new int[labels.length]
+    Arrays.fill(rowClusters, -1)
+    for (int row = 0; row < labels.length; row++) {
+      int label = labels[row]
+      if (label >= 0 && label < Integer.MAX_VALUE) {
+        Integer index = indices[label]
+        if (index == null) {
+          index = indices.size()
+          indices[label] = index
+        }
+        rowClusters[row] = index
       }
     }
-    if (indices.size() < 2) { return ZERO }
-    int[] counts = new int[indices.size()]
+    int clusterCount = indices.size()
+    if (clusterCount < 2) { return ZERO }
+    int[] counts = new int[clusterCount]
     int valid = 0
-    labels.each { int label ->
-      Integer index = indices[label]
-      if (index != null) {
-        counts[index]++
+    for (int cluster : rowClusters) {
+      if (cluster >= 0) {
+        counts[cluster]++
         valid++
       }
     }
+    double[] sums = new double[clusterCount]
     double total = ZERO
     for (int i = 0; i < data.length; i++) {
-      Integer own = indices[labels[i]]
-      if (own == null || counts[own] == 1) { continue }
-      double[] sums = new double[indices.size()]
+      int own = rowClusters[i]
+      if (own < 0 || counts[own] == 1) { continue }
+      Arrays.fill(sums, ZERO)
       for (int j = 0; j < data.length; j++) {
-        Integer other = indices[labels[j]]
-        if (j != i && other != null) {
+        int other = rowClusters[j]
+        if (j != i && other >= 0) {
           sums[other] += distance(data[i], data[j])
         }
       }

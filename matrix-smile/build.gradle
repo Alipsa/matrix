@@ -41,7 +41,11 @@ dependencies {
 }
 
 test {
-  useJUnitPlatform()
+  useJUnitPlatform {
+    if (!providers.gradleProperty('runSlowTests').map { it.toBoolean() }.getOrElse(false)) {
+      excludeTags 'slow'
+    }
+  }
   testLogging {
     // set options for log level LIFECYCLE
     events TestLogEvent.FAILED,

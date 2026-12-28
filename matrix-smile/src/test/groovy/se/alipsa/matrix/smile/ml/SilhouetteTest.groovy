@@ -21,4 +21,14 @@ class SilhouetteTest {
         Silhouette.score(data, [0, 0, 1, Integer.MAX_VALUE] as int[]), 1e-12d)
   }
 
+  @Test
+  void testSparseClusterLabelsAndReusableBufferDoNotMixPointSums() {
+    double[][] data = [[0d], [1d], [10d], [11d], [20d], [21d], [1000d], [2000d]] as double[][]
+    int[] labels = [42, 42, 99, 99, 15, 15, -1, Integer.MAX_VALUE] as int[]
+    int[] before = labels.clone()
+    double expected = (2d * (1d - 1d / 10.5d) + 4d * (1d - 1d / 9.5d)) / 6d
+    assertEquals(expected, Silhouette.score(data, labels), 1e-12d)
+    assertArrayEquals(before, labels)
+  }
+
 }

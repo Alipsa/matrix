@@ -129,4 +129,16 @@ class SmileFeaturesPolishTest {
     assertEquals([0, null, 1, 1], SmileFeatures.binning(range, 'x', 2).column('x'))
   }
 
+  @Test
+  void testBinningHandlesOverflowingRangeAndSubnormalBoundaries() {
+    double large = Double.MAX_VALUE
+    Matrix wide = Matrix.builder().data(x: [-large, -large / 2d, 0d, large / 2d, large, null])
+        .types(Double).build()
+    assertEquals([0, 1, 2, 3, 3, null], SmileFeatures.binning(wide, 'x', 4).column('x'))
+    double tiny = Double.MIN_VALUE
+    Matrix narrow = Matrix.builder().data(x: [0d, tiny, 2d * tiny, null]).types(Double).build()
+    assertEquals([0, 1, 1, null], SmileFeatures.binning(narrow, 'x', 2).column('x'))
+    assertEquals([-large, -large / 2d, 0d, large / 2d, large, null], wide.column('x'))
+  }
+
 }
