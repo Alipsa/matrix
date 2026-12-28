@@ -2,6 +2,7 @@ package se.alipsa.matrix.json
 
 import tools.jackson.core.JsonParser
 import tools.jackson.core.JsonToken
+import tools.jackson.core.StreamReadFeature
 import tools.jackson.core.exc.StreamReadException
 import tools.jackson.core.json.JsonFactory
 import tools.jackson.databind.DeserializationFeature
@@ -10,15 +11,18 @@ import tools.jackson.databind.json.JsonMapper
 import se.alipsa.matrix.core.Matrix
 import se.alipsa.matrix.core.util.SourceNameUtil
 
+import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
 import java.nio.file.Path
 
 /**
  * Reads JSON arrays into Matrix format using Jackson streaming API.
  *
- * <p>This class uses constant memory regardless of JSON size by processing
- * one row at a time instead of loading the entire document into memory. Each array element must
+ * <p>Processes one row at a time without materializing the entire JSON document. Memory
+ * grows with the resulting Matrix and the largest parsed/flattened row. Each array element must
  * be a JSON object; null and non-object elements are rejected. Content after the closing array is
  * also rejected.</p>
  *
@@ -51,11 +55,17 @@ import java.nio.file.Path
  * {"a.b": 1, "a": {"b": 2}}
  * </pre>
  *
+ * <p>Byte inputs use the configured charset (UTF-8 by default), rejecting malformed or
+ * unmappable input with a contextual IllegalArgumentException. Caller-supplied streams
+ * and readers are closed, including on failure. One leading decoded U+FEFF is removed;
+ * String input retains the direct String parser. Duplicate JSON property names are rejected
+ * with StreamReadException; flattened-path collisions use IllegalArgumentException.</p>
+ *
  * @see JsonWriter
  */
 class JsonReader {
 
-  private static final JsonFactory FACTORY = JsonFactory.builder().build()
+  private static final JsonFactory FACTORY = JsonFactory.builder().enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION).build()
   private static final JsonMapper MAPPER = JsonMapper.builder(FACTORY)
       .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
       // readValue parses one array element at a time; trailing content is checked explicitly below.
@@ -71,11 +81,13 @@ class JsonReader {
    * Read a JSON string containing an array of objects into a Matrix.
    *
    * @param str a JSON string containing a list of rows (JSON objects)
+   * @throws IllegalArgumentException for invalid row shapes, flattened collisions, or decoding errors
+   * @throws StreamReadException for JSON syntax errors or duplicate property names
    * @return a Matrix with columns derived from JSON keys
    */
   static Matrix read(String str) {
-    FACTORY.createParser(str).withCloseable { JsonParser parser ->
-      parseStream(parser)
+    parseSource('String', null) {
+      FACTORY.createParser(str.startsWith('\uFEFF') ? str.substring(1) : str)
     }
   }
 
@@ -84,12 +96,12 @@ class JsonReader {
    *
    * @param is the input stream containing JSON array
    * @param charset character encoding (default UTF-8)
+   * @throws IllegalArgumentException for invalid row shapes, flattened collisions, or decoding errors
+   * @throws StreamReadException for JSON syntax errors or duplicate property names
    * @return a Matrix with columns derived from JSON keys
    */
   static Matrix read(InputStream is, Charset charset = StandardCharsets.UTF_8) {
-    FACTORY.createParser(new InputStreamReader(is, charset)).withCloseable { JsonParser parser ->
-      parseStream(parser)
-    }
+    readBytes(is, charset, 'InputStream')
   }
 
   /**
@@ -97,14 +109,12 @@ class JsonReader {
    *
    * @param file the file containing JSON array
    * @param charset character encoding (default UTF-8)
+   * @throws IllegalArgumentException for invalid row shapes, flattened collisions, or decoding errors
+   * @throws StreamReadException for JSON syntax errors or duplicate property names
    * @return a Matrix with columns derived from JSON keys
    */
   static Matrix read(File file, Charset charset = StandardCharsets.UTF_8) {
-    Matrix result = file.newReader(charset.name()).withCloseable { Reader reader ->
-      FACTORY.createParser(reader).withCloseable { JsonParser parser ->
-        parseStream(parser)
-      }
-    } as Matrix
+    Matrix result = readBytes(new FileInputStream(file), charset, file.toString())
     result.matrixName = SourceNameUtil.matrixName(file)
     result
   }
@@ -113,12 +123,12 @@ class JsonReader {
    * Read JSON from a Reader into a Matrix.
    *
    * @param reader the reader providing JSON content
+   * @throws IllegalArgumentException for invalid row shapes, flattened collisions, or decoding errors
+   * @throws StreamReadException for JSON syntax errors or duplicate property names
    * @return a Matrix with columns derived from JSON keys
    */
   static Matrix read(Reader reader) {
-    FACTORY.createParser(reader).withCloseable { JsonParser parser ->
-      parseStream(parser)
-    }
+    readCharacters(reader, null, 'Reader')
   }
 
   /**
@@ -126,13 +136,14 @@ class JsonReader {
    *
    * @param url URL pointing to JSON content
    * @param charset character encoding (default UTF-8)
+   * @throws IllegalArgumentException for invalid row shapes, flattened collisions, or decoding errors
+   * @throws StreamReadException for JSON syntax errors or duplicate property names
    * @return a Matrix with columns derived from JSON keys
    * @throws IOException if reading the URL fails
    */
   static Matrix read(URL url, Charset charset = StandardCharsets.UTF_8) {
-    Matrix result = url.openStream().withCloseable { InputStream is ->
-      read(is, charset)
-    } as Matrix
+    String source = new URI(url.protocol, null, url.host, url.port, url.path, null, null)
+    Matrix result = readBytes(url.openStream(), charset, source)
     result.matrixName = SourceNameUtil.matrixName(url)
     result
   }
@@ -142,6 +153,8 @@ class JsonReader {
    *
    * @param urlString String URL pointing to JSON content
    * @param charset character encoding (default UTF-8)
+   * @throws IllegalArgumentException for invalid row shapes, flattened collisions, or decoding errors
+   * @throws StreamReadException for JSON syntax errors or duplicate property names
    * @return a Matrix with columns derived from JSON keys
    * @throws IOException if reading the URL fails or URL is invalid
    */
@@ -154,11 +167,15 @@ class JsonReader {
    *
    * @param path Path to the file containing JSON array
    * @param charset character encoding (default UTF-8)
+   * @throws IllegalArgumentException for invalid row shapes, flattened collisions, or decoding errors
+   * @throws StreamReadException for JSON syntax errors or duplicate property names
    * @return a Matrix with columns derived from JSON keys
    * @throws IOException if reading the file fails
    */
   static Matrix read(Path path, Charset charset = StandardCharsets.UTF_8) {
-    read(path.toFile(), charset)
+    Matrix result = readBytes(Files.newInputStream(path), charset, path.toString())
+    result.matrixName = SourceNameUtil.stripExtension(path.fileName.toString())
+    result
   }
 
   /**
@@ -183,10 +200,49 @@ class JsonReader {
    * with other format readers (e.g. CsvReader.readString).</p>
    *
    * @param jsonContent a JSON string containing a list of rows (JSON objects)
+   * @throws IllegalArgumentException for invalid row shapes, flattened collisions, or decoding errors
+   * @throws StreamReadException for JSON syntax errors or duplicate property names
    * @return a Matrix with columns derived from JSON keys
    */
   static Matrix readString(String jsonContent) {
     read(jsonContent)
+  }
+
+  private static Matrix readBytes(InputStream input, Charset charset, String source) {
+    Reader reader = new InputStreamReader(input, charset.newDecoder()
+        .onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT))
+    readCharacters(reader, charset, source)
+  }
+
+  private static Matrix readCharacters(Reader reader, Charset charset, String source) {
+    // Own the wrapper even if look-ahead or parser construction fails.
+    PushbackReader input = new PushbackReader(reader, 1)
+    input.withCloseable {
+      parseSource(source, charset) {
+        int first = input.read()
+        if (first != -1 && first != 0xFEFF) {
+          input.unread(first)
+        }
+        FACTORY.createParser(input)
+      }
+    }
+  }
+
+  private static Matrix parseSource(String source, Charset charset, Closure<JsonParser> createParser) {
+    try {
+      createParser.call().withCloseable { JsonParser parser -> parseStream(parser) }
+    } catch (Exception failure) {
+      Throwable cause = failure
+      while (cause != null) {
+        if (cause instanceof CharacterCodingException) {
+          String encoding = charset == null ? 'unknown (caller-supplied Reader)' : charset.name()
+          throw new IllegalArgumentException("Cannot decode JSON from ${source} using charset ${encoding}", failure)
+        }
+        cause = cause.cause
+      }
+      throw failure
+    }
   }
 
   /**
@@ -225,7 +281,7 @@ class JsonReader {
 
       // Flatten nested structures to dot-notation keys
       Map<String, Object> flatRow = [:]
-      flatten('', rowObj, flatRow)
+      flatten('', rowObj, flatRow, true)
 
       // Track which columns received values in this row
       Set<Integer> columnsUpdated = [] as Set<Integer>
@@ -312,12 +368,13 @@ class JsonReader {
    * @param prefix the current path prefix (empty string at root level)
    * @param node the current node to flatten (Map, List, or leaf value)
    * @param result output map collecting flattened key-value pairs
+   * @param root true only for the document row object (default false)
    * @throws IllegalArgumentException if duplicate keys are detected after flattening
    */
-  private static void flatten(String prefix, Object node, Map<String, Object> result) {
+  private static void flatten(String prefix, Object node, Map<String, Object> result, boolean root = false) {
     if (node instanceof Map) {
       Map<String, Object> mapNode = (Map<String, Object>) node
-      String pathPrefix = prefix.isEmpty() ? '' : prefix + DOT
+      String pathPrefix = root ? '' : prefix + DOT
       for (Map.Entry<String, Object> entry : mapNode.entrySet()) {
         flatten(pathPrefix + entry.getKey(), entry.getValue(), result)
       }

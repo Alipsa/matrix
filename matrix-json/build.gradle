@@ -45,9 +45,22 @@ dependencies {
 }
 
 test {
+  exclude '**/JsonNonUtf8DefaultEncodingTest.class'
   testLogging.showStandardStreams = true
   useJUnitPlatform()
 }
+
+tasks.register('testNonUtf8DefaultEncoding', Test) {
+  description = 'Verifies JSON UTF-8 input/output under a non-UTF-8 JVM default'
+  group = 'verification'
+  testClassesDirs = sourceSets.test.output.classesDirs
+  classpath = sourceSets.test.runtimeClasspath
+  useJUnitPlatform()
+  include '**/JsonNonUtf8DefaultEncodingTest.class'
+  jvmArgs '-Dfile.encoding=ISO-8859-1'
+}
+
+check.dependsOn testNonUtf8DefaultEncoding
 
 //Maven Central uploads
 task javadocJar(type: Jar, dependsOn: groovydoc) {
