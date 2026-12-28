@@ -239,7 +239,8 @@ class JsonReader {
       // getFile retains nested-URL queries before !/; none of that location is a safe label.
       String file = url.file ?: ''
       String separator = '!/'
-      int entry = file.lastIndexOf(separator)
+      // Match JarURLConnection: later !/ sequences may belong to entry paths or queries.
+      int entry = file.indexOf(separator)
       path = entry < 0 ? '' : file.substring(entry + separator.length())
     } else {
       String authority = url.authority

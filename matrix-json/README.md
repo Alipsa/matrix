@@ -267,7 +267,9 @@ example, undefined windows-1252 bytes) raise `IllegalArgumentException` naming t
 charset and source, with the original decoding failure retained in the cause chain.
 This applies inside and after the JSON array. URL labels preserve raw path escaping and omit user-info, query, and
 fragment. Unencoded/non-RFC URL labels retain their path; jar labels name only
-the entry after `!/`, omitting the archive location, credentials, query, and fragment. Labels are computed only for decoding errors, so jar/classpath
+the entry path after the first `!/` (matching JarURLConnection), omitting the outer
+archive location, credentials, query, and fragment. Nested-jar entry paths retain
+intermediate components such as `BOOT-INF/lib/x.jar!/data.json`. Labels are computed only for decoding errors, so jar/classpath
 resource URLs remain readable. Null charsets are rejected before sources are opened. Reader-originated decoding failures identify `Reader` and an unknown charset.
 Caller-supplied Readers and InputStreams are closed on success and failure.
 

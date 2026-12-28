@@ -78,12 +78,19 @@ class JsonReaderFollowupTest {
 
   @Test
   void jarLabelsContainOnlyTheEntryEvenWithCredentialsAndNestedQuery() {
-    URL remote = badBytesUrl(new URL(
-        'jar:https://user:secret@example.test/private/archive.jar?token=secret!/nested/bad file.json?entrySecret=hidden#private'))
-    IllegalArgumentException error = assertThrows(IllegalArgumentException) { JsonReader.read(remote) }
-    assertEquals('Cannot decode JSON from jar:nested/bad file.json using charset UTF-8', error.message)
-    assertFalse(error.message.contains('secret'))
-    assertFalse(error.message.contains('archive.jar'))
+    [
+        'jar:https://user:secret@example.test/private/archive.jar?token=secret!/nested/bad file.json?entrySecret=hidden#private':
+            'nested/bad file.json',
+        'jar:file:/a.jar!/data.json?token=!/secret': 'data.json',
+        'jar:file:/a.jar!/data.json?token=!/secret!/another#hidden': 'data.json',
+        'jar:file:/app.jar!/BOOT-INF/lib/x.jar!/data.json': 'BOOT-INF/lib/x.jar!/data.json'
+    ].each { String spec, String entry ->
+      URL remote = badBytesUrl(new URL(spec))
+      IllegalArgumentException error = assertThrows(IllegalArgumentException) { JsonReader.read(remote) }
+      assertEquals("Cannot decode JSON from jar:${entry} using charset UTF-8", error.message)
+      assertFalse(error.message.contains('secret'))
+      assertFalse(error.message.contains('archive.jar'))
+    }
   }
 
   @Test
