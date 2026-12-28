@@ -354,27 +354,11 @@ class Gsmile {
    * @return a new DataFrame with filtered rows
    */
   static DataFrame filter(DataFrame self, Closure<Boolean> predicate) {
-    List<Integer> keepIndices = []
+    boolean[] mask = new boolean[self.nrow()]
     for (int i = 0; i < self.nrow(); i++) {
-      Map<String, Object> row = getAt(self, i)
-      if (predicate.call(row)) {
-        keepIndices << i
-      }
+      mask[i] = predicate.call(getAt(self, i))
     }
-
-    if (keepIndices.isEmpty()) {
-      // Return empty DataFrame with same schema
-      return sliceRows(self, 0, 0)
-    }
-
-    // Build result by selecting rows via Matrix conversion
-    Matrix matrix = toMatrix(self)
-    Matrix filtered = Matrix.builder()
-        .rows(matrix.rows(keepIndices) as List<List>)
-        .columnNames(matrix.columnNames() as List<String>)
-        .types(matrix.types())
-        .build()
-    SmileUtil.toDataFrame(filtered)
+    self.get(mask)
   }
 
   /**
@@ -414,8 +398,7 @@ class Gsmile {
   // ==================== Private Helper Methods ====================
 
   /**
-   * Slice rows from a DataFrame by converting through Matrix.
-   * This is a workaround since Smile DataFrame doesn't have a direct slice method.
+   * Slice rows with Smile boolean selection, preserving the full column schema.
    *
    * @param df the source DataFrame
    * @param from start index (inclusive)
@@ -424,13 +407,7 @@ class Gsmile {
    */
   private static DataFrame sliceRows(DataFrame df, int from, int to) {
     if (from >= to || from >= df.nrow()) {
-      // Return empty DataFrame - convert through Matrix to preserve schema
-      Matrix matrix = SmileUtil.toMatrix(df)
-      Matrix empty = Matrix.builder()
-          .columnNames(matrix.columnNames() as List<String>)
-          .types(matrix.types())
-          .build()
-      return SmileUtil.toDataFrame(empty)
+      return df.get(new boolean[df.nrow()])
     }
 
     // Clamp indices

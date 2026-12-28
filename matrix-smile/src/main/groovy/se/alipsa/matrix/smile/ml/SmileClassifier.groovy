@@ -1,10 +1,11 @@
 package se.alipsa.matrix.smile.ml
 
+import static se.alipsa.matrix.smile.SmileUtil.PREDICTION_COLUMN
+
 import smile.classification.*
 import smile.data.DataFrame
 import smile.data.formula.Formula
 import smile.validation.metric.Accuracy
-import smile.validation.metric.ConfusionMatrix
 
 import se.alipsa.matrix.core.Matrix
 import se.alipsa.matrix.smile.DataframeConverter
@@ -88,25 +89,17 @@ class SmileClassifier {
    * Predict class labels for new data.
    *
    * @param matrix the data to predict (must have the same feature columns as training data)
-   * @return a Matrix with predictions added as a new column 'prediction'
+   * @return a copied Matrix with 'prediction' appended or an unrelated annotation replaced
+   * @throws IllegalArgumentException if 'prediction' is a trained feature or target
    */
   Matrix predict(Matrix matrix) {
-    List<String> predLabels = predictLabels(matrix)
-
-    // Create result matrix with predictions
-    Map<String, List<?>> data = [:]
-    for (String col : matrix.columnNames()) {
-      data.put(col, matrix.column(col))
+    if (targetColumn == PREDICTION_COLUMN || featureColumns.contains(PREDICTION_COLUMN)) {
+      throw new IllegalArgumentException("Output column 'prediction' is a trained feature or target; use value-only prediction")
     }
-    data.put('prediction', predLabels)
-
-    List<Class<?>> types = new ArrayList<>(matrix.types())
-    types.add(String)
-
-    Matrix.builder()
-        .data(data)
-        .types(types)
-        .build()
+    List<String> predictions = predictLabels(matrix)
+    Matrix result = matrix.clone()
+    result.putAt(PREDICTION_COLUMN, String, predictions)
+    result
   }
 
   /**
@@ -167,8 +160,7 @@ class SmileClassifier {
     int[] actual = extractTargetAsInt(testMatrix, targetColumn, classLabels)
     int[] predicted = predictClasses(testMatrix)
 
-    ConfusionMatrix cm = ConfusionMatrix.of(actual, predicted)
-    int[][] matrix = cm.matrix()
+    int[][] matrix = buildConfusionCounts(actual, predicted, classLabels.length)
 
     // Build result matrix
     Map<String, List<?>> data = [:]
@@ -205,8 +197,7 @@ class SmileClassifier {
     int[] actual = extractTargetAsInt(testMatrix, targetColumn, classLabels)
     int[] predicted = predictClasses(testMatrix)
 
-    ConfusionMatrix cm = ConfusionMatrix.of(actual, predicted)
-    int[][] matrix = cm.matrix()
+    int[][] matrix = buildConfusionCounts(actual, predicted, classLabels.length)
     int numClasses = classLabels.length
 
     List<String> classes = []
@@ -285,6 +276,16 @@ class SmileClassifier {
   }
 
   // Helper methods
+
+  private static int[][] buildConfusionCounts(int[] actual, int[] predicted, int numClasses) {
+    int[][] counts = new int[numClasses][numClasses]
+    for (int i = 0; i < actual.length; i++) {
+      int[] row = counts[actual[i]]
+      int predictedClass = predicted[i]
+      row[predictedClass] = row[predictedClass] + 1
+    }
+    counts
+  }
 
   private static void validateTrainingInput(Matrix matrix, String targetColumn) {
     if (!matrix.columnNames().contains(targetColumn)) {
