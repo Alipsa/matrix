@@ -264,10 +264,56 @@ tasks.register('releaseAuthPreflight', JavaExec) {
   mainClass = 'se.alipsa.matrix.gsheets.preflight.AuthPreflight'
 }
 
+
+/** Writes Java-readable classpaths without expanding worker command-line properties. */
+abstract class GsheetsTestClasspaths extends DefaultTask {
+  @Classpath
+  abstract ConfigurableFileCollection getRuntimeClasspath()
+
+  @Classpath
+  abstract ConfigurableFileCollection getInventoryClasspath()
+
+  @OutputDirectory
+  abstract DirectoryProperty getOutputDirectory()
+
+  // Absolute paths are output data: relocations must invalidate an otherwise identical classpath.
+  @Input
+  Map<String, List<String>> getClasspathEntries() {
+    [runtime: runtimeClasspath.files.collect { it.absolutePath },
+     inventory: inventoryClasspath.files.collect { it.absolutePath }]
+  }
+
+  @TaskAction
+  void writeClasspaths() {
+    def directory = outputDirectory.get().asFile
+    directory.mkdirs()
+    classpathEntries.each { name, entries ->
+      new File(directory, "${name}.json").setText(
+          groovy.json.JsonOutput.toJson(entries), 'UTF-8')
+    }
+  }
+}
+
+/** Supplies only small data-file paths to the test worker. */
+abstract class GsheetsClasspathArguments implements CommandLineArgumentProvider {
+  @InputDirectory
+  @PathSensitive(PathSensitivity.RELATIVE)
+  abstract DirectoryProperty getDirectory()
+
+  @Override
+  Iterable<String> asArguments() {
+    ["-DgsheetsTestRuntimeClasspathFile=${directory.file('runtime.json').get().asFile.absolutePath}".toString(),
+     "-DauthInventoryClasspathFile=${directory.file('inventory.json').get().asFile.absolutePath}".toString()]
+  }
+}
+
+def testClasspaths = tasks.register('writeTestClasspaths', GsheetsTestClasspaths) {
+  runtimeClasspath.from(sourceSets.test.runtimeClasspath)
+  inventoryClasspath.from(sourceSets.main.compileClasspath)
+  outputDirectory.set(layout.buildDirectory.dir('tmp/gsheets-test-classpaths'))
+}
 tasks.named('test', Test) {
-  def inventoryClasspath = sourceSets.main.compileClasspath
-  inputs.files(inventoryClasspath).withPropertyName('authInventoryClasspath').withNormalizer(ClasspathNormalizer)
-  jvmArgumentProviders.add({
-    ["-DauthInventoryClasspath=${inventoryClasspath.asPath}".toString()]
-  } as org.gradle.process.CommandLineArgumentProvider)
+  def arguments = objects.newInstance(GsheetsClasspathArguments)
+  arguments.directory.set(testClasspaths.flatMap { it.outputDirectory })
+  jvmArgumentProviders.add(arguments)
 }

@@ -3,8 +3,11 @@ package se.alipsa.matrix.gsheets
 import static se.alipsa.matrix.gsheets.GsAuthenticator.authenticate
 import static se.alipsa.matrix.gsheets.GsAuthenticator.getSCOPES
 
+import groovy.transform.PackageScope
+
 import com.google.api.client.googleapis.javanet.GoogleNetHttpTransport
 import com.google.api.client.json.gson.GsonFactory
+import com.google.api.client.util.Data
 import com.google.api.services.sheets.v4.Sheets
 import com.google.api.services.sheets.v4.model.BatchUpdateSpreadsheetRequest
 import com.google.api.services.sheets.v4.model.CellData
@@ -17,6 +20,7 @@ import com.google.api.services.sheets.v4.model.Sheet
 import com.google.api.services.sheets.v4.model.SheetProperties
 import com.google.api.services.sheets.v4.model.Spreadsheet
 import com.google.api.services.sheets.v4.model.SpreadsheetProperties
+import com.google.api.services.sheets.v4.model.UpdateValuesResponse
 import com.google.api.services.sheets.v4.model.ValueRange
 import com.google.auth.http.HttpCredentialsAdapter
 import com.google.auth.oauth2.GoogleCredentials
@@ -24,6 +28,7 @@ import com.google.auth.oauth2.GoogleCredentials
 import se.alipsa.matrix.core.Matrix
 import se.alipsa.matrix.core.Row
 
+import java.nio.charset.StandardCharsets
 import java.time.LocalDateTime
 
 /**
@@ -103,7 +108,10 @@ class GsheetsWriter {
   private static final String RAW_INPUT = 'RAW'
   private static final String ZERO_DIGIT = '0'
   private static final String SINGLE_QUOTE = "'"
-  private static final String APPLY_FORMATS_ERROR = 'apply number formats'
+  private static final String RESOLVE_FORMATS_ERROR = 'resolve number formats (values already written)'
+  private static final String APPLY_FORMATS_ERROR = 'apply number formats (values already written)'
+  private static final int FORMAT_BATCH_REQUESTS = 500
+  private static final int FORMAT_BATCH_BYTES = 1 << 20
 
   /**
    * Creates a new Google Spreadsheet and writes the Matrix data to it.
@@ -140,6 +148,17 @@ class GsheetsWriter {
     write(matrix, null, convertNullsToEmptyString, convertDatesToSerial)
   }
 
+  /**
+   * Creates a spreadsheet using caller-selected credentials, scoped only when required.
+   * @param matrix nonempty matrix to write
+   * @param credentials credentials, or null for existing ADC
+   * @param convertNullsToEmptyString convert null data cells to empty strings (default true);
+   *        null headers always become empty strings
+   * @param convertDatesToSerial convert date/time objects to numeric serials (default false)
+   * @return the created spreadsheet ID
+   * @throws IllegalArgumentException for invalid cells or an empty matrix, before any API call
+   * @throws SheetOperationException for API failures, potentially after creation/data writing
+   */
   static String write(Matrix matrix, GoogleCredentials credentials, boolean convertNullsToEmptyString = true, boolean convertDatesToSerial = false) {
     if (matrix == null) {
       throw new IllegalArgumentException(MATRIX_NULL_ERROR)
@@ -203,32 +222,21 @@ class GsheetsWriter {
     // number format drops trailing zeros (e.g. 729.0 displays as "729"), which would
     // otherwise lose scale information whenever the formatted value is read back.
     // Row offset 1 accounts for the header row; column offset 0 since we always start at A1.
-    List<Request> formatRequests = buildNumberFormatRequests(matrix, sheetId, 1, 0)
-    if (formatRequests) {
-      try {
-        sheets.spreadsheets()
-            .batchUpdate(spreadsheetId, new BatchUpdateSpreadsheetRequest().setRequests(formatRequests))
-            .execute()
-      } catch (IOException e) {
-        throw new SheetOperationException(APPLY_FORMATS_ERROR, spreadsheetId, e)
-      }
-    }
+    applyNumberFormats(sheets, spreadsheetId, buildNumberFormatRequests(matrix, sheetId, 1, 0, false, convertNullsToEmptyString))
 
     spreadsheetId
   }
 
   /**
    * Builds one {@code RepeatCellRequest} per maximal run of consecutive rows in a column
-   * that share the same BigDecimal scale, forcing that many decimal places so Sheets
-   * preserves trailing zeros (e.g. 729.0) when the cell is later read as a formatted value.
-   * Columns/cells without a positive-scale BigDecimal value are left with Sheets' default
-   * formatting.
+   * that share a formatting action. Bounded decimal patterns preserve significant digits;
+   * opt-in resets clear other numeric cells to automatic. Text cells are left untouched.
    *
    * @param rowOffset sheet row (0-based) where the matrix's data rows begin (i.e. after
    *        any header row and after the target range's own starting row)
    * @param colOffset sheet column (0-based) where the matrix's first column begins
    */
-  private static List<Request> buildNumberFormatRequests(Matrix matrix, int sheetId, int rowOffset, int colOffset) {
+  private static List<Request> buildNumberFormatRequests(Matrix matrix, int sheetId, int rowOffset, int colOffset, boolean resetNumberFormats, boolean convertNullsToEmptyString) {
     List<Request> requests = []
     int ncol = matrix.columnCount()
     int nrow = matrix.rowCount()
@@ -238,7 +246,10 @@ class GsheetsWriter {
       Integer runScale = null
       for (int r = 0; r <= nrow; r++) {
         Object val = r < nrow ? column.get(r) : null
-        Integer scale = (val instanceof BigDecimal && ((BigDecimal) val).scale() > 0) ? ((BigDecimal) val).scale() : null
+        if (r < nrow && val == null && convertNullsToEmptyString && runStart != null) {
+          continue
+        }
+        Integer scale = val instanceof Number ? numberFormatScale((Number) val, resetNumberFormats) : null
         if (runStart != null && scale == runScale) {
           continue
         }
@@ -252,34 +263,34 @@ class GsheetsWriter {
     requests
   }
 
-  /**
-   * True if the matrix has at least one BigDecimal cell whose scale would need an explicit
-   * number format applied (see {@link #buildNumberFormatRequests}). Used to skip the extra
-   * sheet-metadata lookup in {@link #update} when there's nothing to format.
-   */
-  private static boolean hasScaledDecimalCell(Matrix matrix) {
-    int ncol = matrix.columnCount()
-    for (int c = 0; c < ncol; c++) {
-      for (Object val : matrix.column(c)) {
-        if (val instanceof BigDecimal && ((BigDecimal) val).scale() > 0) {
-          return true
-        }
-      }
-    }
-    false
+  private static Integer numberFormatScale(Number value, boolean resetNumberFormats) {
+    int scale = value instanceof BigDecimal ? GsNumberFormats.displayScale((BigDecimal) value) : 0
+    scale != 0 || resetNumberFormats ? scale : null
+  }
+
+  private static boolean needsNumberFormats(Matrix matrix, boolean resetNumberFormats) {
+    matrix.columns().any { column -> column.any { value -> value instanceof Number && numberFormatScale(value, resetNumberFormats) != null } }
   }
 
   private static List<List<Object>> buildValues(Matrix matrix, boolean convertNullsToEmptyString, boolean convertDatesToSerial) {
     List<String> headers = (List<String>) matrix.columnNames()
-    List<List<Object>> values = [new ArrayList<Object>(headers)]
+    List<List<Object>> values = [headers.collect { it == null ? '' : it } as List<Object>]
     matrix.each { Row it ->
-      values << it.collect { GsUtil.toCell(it, convertNullsToEmptyString, convertDatesToSerial) }
+      values << it.collect { cell ->
+        Object value = GsUtil.toCell(cell, convertNullsToEmptyString, convertDatesToSerial)
+        // Plain null array elements are omitted by Google's JsonGenerator, shifting cells.
+        value == null ? Data.NULL_STRING : value
+      }
     }
     values
   }
 
   private static Request numberFormatRequest(int sheetId, int col, int startRow, int endRow, int scale) {
-    String pattern = ZERO_DIGIT + '.' + (ZERO_DIGIT * scale)
+    NumberFormat format = switch (scale) {
+      case GsNumberFormats.SCIENTIFIC_SCALE -> new NumberFormat().setType('SCIENTIFIC').setPattern(GsNumberFormats.SCIENTIFIC_PATTERN)
+      case 0 -> (NumberFormat) null
+      default -> new NumberFormat().setType('NUMBER').setPattern(ZERO_DIGIT + '.' + (ZERO_DIGIT * scale))
+    }
     new Request().setRepeatCell(
         new RepeatCellRequest()
             .setRange(new GridRange()
@@ -290,9 +301,56 @@ class GsheetsWriter {
                 .setEndColumnIndex(col + 1))
             .setCell(new CellData().setUserEnteredFormat(
                 new CellFormat().setNumberFormat(
-                    new NumberFormat().setType('NUMBER').setPattern(pattern))))
+                    format)))
             .setFields('userEnteredFormat.numberFormat')
     )
+  }
+
+  /** Partitions formatting requests using their actual JSON byte counts and a count budget. */
+  @PackageScope
+  static List<List<Request>> formatBatches(List<Request> requests, int requestLimit = FORMAT_BATCH_REQUESTS,
+                                           int byteLimit = FORMAT_BATCH_BYTES) {
+    def factory = GsonFactory.getDefaultInstance()
+    int overhead = factory.toString(new BatchUpdateSpreadsheetRequest().setRequests([])).getBytes(StandardCharsets.UTF_8).length
+    List<List<Request>> batches = []
+    List<Request> batch = []
+    int bytes = overhead
+    requests.each { Request request ->
+      int size = factory.toString(request).getBytes(StandardCharsets.UTF_8).length
+      if (size + overhead > byteLimit) {
+        throw new IllegalArgumentException('A formatting request exceeds the batch byte budget')
+      }
+      if (batch && (batch.size() >= requestLimit || bytes + size + 1 > byteLimit)) {
+        batches << batch
+        batch = []
+        bytes = overhead
+      }
+      bytes += size + (batch ? 1 : 0)
+      batch << request
+    }
+    if (batch) {
+      batches << batch
+    }
+    batches
+  }
+
+  private static void applyNumberFormats(Sheets sheets, String spreadsheetId, List<Request> requests) {
+    int completed = 0
+    List<List<Request>> batches
+    try {
+      batches = formatBatches(requests)
+    } catch (IllegalArgumentException e) {
+      throw new SheetOperationException(APPLY_FORMATS_ERROR, spreadsheetId, e)
+    }
+    batches.each { List<Request> batch ->
+      try {
+        sheets.spreadsheets().batchUpdate(spreadsheetId,
+            new BatchUpdateSpreadsheetRequest().setRequests(batch)).execute()
+      } catch (IOException e) {
+        throw new SheetOperationException("${APPLY_FORMATS_ERROR}; ${completed} formatting batches completed", spreadsheetId, e)
+      }
+      completed++
+    }
   }
 
   /**
@@ -310,16 +368,22 @@ class GsheetsWriter {
    *
    * <p>Row-only ranges such as {@code Sheet1!1:5} are accepted (the Sheets API writes
    * starting at the first column); a bare sheet name such as {@code Sheet1} is accepted by the
-   * Sheets API but unsupported by this writer. When the matrix contains decimal values that need
-   * number formatting,
-   * the range must have a complete starting cell (e.g. {@code Sheet1!A1}).
+   * Sheets API but unsupported by this writer. Numeric formatting is anchored to the API's
+   * actual updated range, including row-only and
+   * column-only inputs. By default only scaled BigDecimal cells receive fixed/scientific
+   * formats. Other numeric formats (including dates, currency and percent) are preserved.
+   * Set {@code resetNumberFormats=true} to clear other numeric formats to automatic.
+   * A resolution/formatting failure can follow a successful values write; completed formatting
+   * batches are retained. Inspect the sheet and retry the same update after resolving the cause.
    *
    * @param spreadsheetId The ID of the existing spreadsheet
    * @param range The target range in A1 notation (e.g., 'Sheet1!A1')
    * @param matrix The Matrix to write
-   * @param credentials Google Cloud credentials, or null to use ADC
-   * @param convertNullsToEmptyString If true, null values become empty strings
-   * @param convertDatesToSerial If true, date/time types are converted to serial numbers
+   * @param credentials Google Cloud credentials, default null to use existing ADC
+   * @param convertNullsToEmptyString If true (default), null data cells become empty strings; null headers always do
+   * @param convertDatesToSerial If true, date/time types become serial numbers (default false)
+   * @param resetNumberFormats clear other numeric formats to automatic (default false);
+   *        may replace existing date, currency and percent formats
    * @return The spreadsheetId
    * @throws IllegalArgumentException if required input is invalid, before any write occurs
    * @throws SheetOperationException if the update fails
@@ -327,46 +391,58 @@ class GsheetsWriter {
   static String update(String spreadsheetId, String range, Matrix matrix,
                        GoogleCredentials credentials = null,
                        boolean convertNullsToEmptyString = true,
-                       boolean convertDatesToSerial = false) {
-    // Local input validation only (no start-cell/formatting checks): fail fast on bad
-    // input before authenticate() can require Application Default Credentials. updateWithService
-    // performs the full preflight, so this must not call preflightUpdate() here.
+                       boolean convertDatesToSerial = false,
+                       boolean resetNumberFormats = false) {
+    // Validate all cell values before requiring credentials or changing the spreadsheet.
     validateUpdateInputs(spreadsheetId, range, matrix)
+    List<List<Object>> values = buildValues(matrix, convertNullsToEmptyString, convertDatesToSerial)
     Sheets sheets = buildSheetsService(credentials)
-    updateWithService(spreadsheetId, range, matrix, sheets, convertNullsToEmptyString, convertDatesToSerial)
+    updateValues(spreadsheetId, range, matrix, sheets, values, resetNumberFormats, convertNullsToEmptyString)
   }
 
   /**
-   * Updates a spreadsheet using a caller-provided Sheets service. Inputs are validated before
-   * any write occurs, including ensuring a formatted decimal write has a complete start cell.
+   * Updates a spreadsheet using a caller-provided Sheets service. Local input validation
+   * precedes writes. By default only scaled BigDecimal cells receive fixed/scientific formats;
+   * other numeric formats are preserved unless {@code resetNumberFormats=true}.
+   * Number formats follow the API's actual target. A formatting/resolution
+   * exception can follow a successful values write and earlier successful formatting batches.
    *
    * @param spreadsheetId the existing spreadsheet ID
    * @param range target range in A1 notation
    * @param matrix the matrix to write
    * @param sheetsService caller-managed Sheets service
-   * @param convertNullsToEmptyString true to write null values as empty strings
-   * @param convertDatesToSerial true to write date/time values as Sheets serial numbers
+   * @param convertNullsToEmptyString true (default) writes null data as empty strings; headers always do
+   * @param convertDatesToSerial true writes date/time serial numbers (default false)
+   * @param resetNumberFormats clear other numeric formats to automatic (default false);
+   *        may replace existing date, currency and percent formats
    * @return the spreadsheet ID
    * @throws IllegalArgumentException if input is invalid, before any write occurs
    * @throws SheetOperationException if an API operation fails
    */
   static String updateWithService(String spreadsheetId, String range, Matrix matrix, Sheets sheetsService,
-                                  boolean convertNullsToEmptyString = true, boolean convertDatesToSerial = false) {
-    int[] startCell = preflightUpdate(spreadsheetId, range, matrix)
+                                  boolean convertNullsToEmptyString = true, boolean convertDatesToSerial = false,
+                                  boolean resetNumberFormats = false) {
+    validateUpdateInputs(spreadsheetId, range, matrix)
     if (sheetsService == null) {
       throw new IllegalArgumentException('sheetsService must not be null')
     }
 
     // Build data: header row + data rows
     List<List<Object>> values = buildValues(matrix, convertNullsToEmptyString, convertDatesToSerial)
+    updateValues(spreadsheetId, range, matrix, sheetsService, values, resetNumberFormats, convertNullsToEmptyString)
+  }
 
+  private static String updateValues(String spreadsheetId, String range, Matrix matrix,
+                                     Sheets sheetsService, List<List<Object>> values,
+                                     boolean resetNumberFormats, boolean convertNullsToEmptyString) {
     ValueRange vr = new ValueRange()
         .setRange(range)
         .setMajorDimension(ROWS_DIMENSION)
         .setValues(values)
 
+    UpdateValuesResponse response
     try {
-      sheetsService.spreadsheets().values()
+      response = sheetsService.spreadsheets().values()
           .update(spreadsheetId, range, vr)
           .setValueInputOption(RAW_INPUT)
           .execute()
@@ -374,29 +450,24 @@ class GsheetsWriter {
       throw new SheetOperationException('update data', spreadsheetId, e)
     }
 
-    // Same fix as write(): force explicit decimal places on BigDecimal cells so Sheets
-    // doesn't drop trailing zeros. Only resolves the target sheetId (an extra API call)
-    // when the matrix actually has a cell that would need it.
-    if (startCell != null) {
-      int sheetId = resolveSheetId(sheetsService, spreadsheetId, range)
-      List<Request> formatRequests = buildNumberFormatRequests(matrix, sheetId, startCell[0] + 1, startCell[1])
-      if (formatRequests) {
-        try {
-          sheetsService.spreadsheets()
-              .batchUpdate(spreadsheetId, new BatchUpdateSpreadsheetRequest().setRequests(formatRequests))
-              .execute()
-        } catch (IOException e) {
-          throw new SheetOperationException(APPLY_FORMATS_ERROR, spreadsheetId, e)
+    if (needsNumberFormats(matrix, resetNumberFormats)) {
+      int[] startCell
+      int sheetId
+      try {
+        String updatedRange = response?.getUpdatedRange()
+        if (!updatedRange || extractSheetName(updatedRange) == null) {
+          throw new IllegalArgumentException('API response must identify an explicit target sheet and starting cell')
         }
+        startCell = parseStartCell(updatedRange)
+        sheetId = resolveSheetId(sheetsService, spreadsheetId, updatedRange)
+      } catch (IOException | IllegalArgumentException e) {
+        throw new SheetOperationException(RESOLVE_FORMATS_ERROR, spreadsheetId, e)
       }
+      applyNumberFormats(sheetsService, spreadsheetId,
+          buildNumberFormatRequests(matrix, sheetId, startCell[0] + 1, startCell[1], resetNumberFormats, convertNullsToEmptyString))
     }
 
     spreadsheetId
-  }
-
-  private static int[] preflightUpdate(String spreadsheetId, String range, Matrix matrix) {
-    validateUpdateInputs(spreadsheetId, range, matrix)
-    hasScaledDecimalCell(matrix) ? parseStartCell(range) : null
   }
 
   private static void validateUpdateInputs(String spreadsheetId, String range, Matrix matrix) {
@@ -415,23 +486,20 @@ class GsheetsWriter {
 
   /**
    * Resolves the numeric sheetId for the sheet targeted by an A1 range (e.g. {@code
-   * 'My Sheet'!C5:E10}). Ranges without a sheet-name prefix (e.g. {@code A1:D10}) default
-   * to the spreadsheet's first sheet, matching Google's own A1 notation convention.
+   * 'My Sheet'!C5:E10}) returned by the values update. Never guesses a sheet for an
+   * unqualified input range: the API selects the first visible sheet, not necessarily index 0.
    */
   private static int resolveSheetId(Sheets sheets, String spreadsheetId, String range) {
     String sheetName = extractSheetName(range)
     Spreadsheet meta
     try {
-      meta = sheets.spreadsheets().get(spreadsheetId).setFields('sheets.properties').execute()
+      meta = sheets.spreadsheets().get(spreadsheetId).setFields('sheets.properties(sheetId,title)').execute()
     } catch (IOException e) {
-      throw new SheetOperationException('resolve sheet', spreadsheetId, e)
+      throw new SheetOperationException('resolve sheet (values already written)', spreadsheetId, e)
     }
-    List<Sheet> sheetList = meta.getSheets()
-    if (sheetName == null) {
-      return sheetList.get(0).getProperties().getSheetId()
-    }
+    List<Sheet> sheetList = meta?.getSheets() ?: []
     for (Sheet s : sheetList) {
-      if (s.getProperties().getTitle() == sheetName) {
+      if (s.getProperties()?.getTitle() == sheetName && s.getProperties().getSheetId() != null) {
         return s.getProperties().getSheetId()
       }
     }
@@ -462,12 +530,15 @@ class GsheetsWriter {
     String startCell = cellPart.split(':')[0]
     def m = startCell.toUpperCase(Locale.ROOT) =~ /^([A-Z]+)\d+$/
     if (!m.matches()) {
-      throw new IllegalArgumentException("Cannot parse starting cell from range '${range}': a range with a starting row (e.g. Sheet1!A1) is required when the matrix contains decimal values that need number formatting")
+      throw new IllegalArgumentException("API returned an invalid starting cell in '${range}'")
     }
     String colLetters = m.group(1)
     String rowDigits = startCell.substring(colLetters.length())
     int col = GsUtil.asColumnNumber(colLetters) - 1
     int row = Integer.parseInt(rowDigits) - 1
+    if (row < 0) {
+      throw new IllegalArgumentException('API returned an invalid starting row')
+    }
     [row, col] as int[]
   }
 
@@ -476,7 +547,7 @@ class GsheetsWriter {
     new Sheets.Builder(
         GoogleNetHttpTransport.newTrustedTransport(),
         GsonFactory.getDefaultInstance(),
-        new HttpCredentialsAdapter(creds))
+        new HttpCredentialsAdapter(GsAuthUtils.scopeIfRequired(creds, SCOPES)))
         .setApplicationName(APP_NAME)
         .build()
   }

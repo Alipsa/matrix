@@ -304,10 +304,26 @@ class GsUtilTest {
   }
 
   @Test
-  void testToCellWithHighPrecisionBigDecimalThrows() {
-    // Fractional values with 16 significant digits exceed the conservative precision guard.
-    BigDecimal tooPrecise = 123456789012345.6
-    assertThrows(IllegalArgumentException, () -> GsUtil.toCell(tooPrecise, true, false))
+  void testToCellRejectsDecimalsChangedByDoubleConversion() {
+    [1E-400, -1E-400, 1.23456789012345E-310, -1.23456789012345E-310,
+     1.23456789012345678, -1.23456789012345678, 1E309 + 0.1].each { value ->
+      def failure = assertThrows(IllegalArgumentException) { GsUtil.toCell(value, true, false) }
+      assertTrue(failure.message.contains('cannot round-trip'))
+      assertTrue(failure.message.contains('String'))
+    }
+    BigDecimal inexact = 1.23456789012345678
+    assertThrows(IllegalArgumentException) { GsUtil.toCell(inexact.setScale(38), true, false) }
+  }
+
+  @Test
+  void testToCellPreservesDecimalsWithExactShortestDoubleRoundTrip() {
+    [123.450000000000000000, 0.5000000000000000, 1.2345678901234567,
+     123456789012345.6, 1E-20, BigDecimal.valueOf(Double.MIN_NORMAL),
+     BigDecimal.ZERO.setScale(38)].each { value ->
+      Object actual = GsUtil.toCell(value, true, false)
+      assertSame(value, actual)
+      assertEquals(value.scale(), actual.scale())
+    }
   }
 
   @Test

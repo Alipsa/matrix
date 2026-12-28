@@ -13,6 +13,7 @@ import se.alipsa.matrix.core.util.Logger
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.LongAccumulator
 import java.util.concurrent.atomic.LongAdder
@@ -38,9 +39,6 @@ class GsUtil {
   private static final String INVALID_RANGE_ERROR = "Invalid range format: '%s'. Expected A1 notation like 'Sheet1!A1:D10', 'A1:D10', or 'Sheet1!A1'"
   private static final String SINGLE_QUOTE = "'"
   private static final int MAX_SHEET_NAME_LENGTH = 100
-  // Decimal values with more significant digits are outside the conservative precision
-  // envelope we allow for Google Sheets' IEEE-754 double storage.
-  private static final int MAX_DOUBLE_SAFE_PRECISION = 15
   private static final BigInteger MAX_EXACT_DOUBLE_INTEGER = 9007199254740992G
 
   /**
@@ -61,7 +59,7 @@ class GsUtil {
 
     def scopes = [GsAuthenticator.SCOPE_DRIVE_FILE]
     def credentials = GsAuthenticator.authenticate(scopes)
-    HttpRequestInitializer cred = new HttpCredentialsAdapter(credentials)
+    HttpRequestInitializer cred = new HttpCredentialsAdapter(GsAuthUtils.scopeIfRequired(credentials, scopes))
     def transport = GoogleNetHttpTransport.newTrustedTransport()
     def gsonFactory = GsonFactory.getDefaultInstance()
 
@@ -165,6 +163,14 @@ class GsUtil {
     number
   }
 
+  /**
+   * Lists spreadsheet tabs using supplied credentials, scoped read-only only when required.
+   * @param spreadsheetId nonblank spreadsheet ID
+   * @param credentials caller credentials, default null for existing read-only ADC
+   * @return tab titles in spreadsheet order
+   * @throws IllegalArgumentException for a blank spreadsheet ID
+   * @throws IOException when the Sheets request fails
+   */
   static List<String> getSheetNames(String spreadsheetId, GoogleCredentials credentials = null) {
     if (spreadsheetId == null || spreadsheetId.trim().isEmpty()) {
       throw new IllegalArgumentException(SPREADSHEET_ID_ERROR)
@@ -180,7 +186,7 @@ class GsUtil {
     def sheetsService = new Sheets.Builder(
         transport,
         gsonFactory,
-        new HttpCredentialsAdapter(credentials))
+        new HttpCredentialsAdapter(GsAuthUtils.scopeIfRequired(credentials, [GsAuthenticator.SCOPE_SHEETS_READONLY])))
         .setApplicationName('Groovy Sheets Reader')
         .build()
 
@@ -245,8 +251,10 @@ class GsUtil {
 
   /**
    * Converts a matrix value to a Google Sheets cell value. Integral values outside the exact
-   * IEEE-754 range are rejected; other third-party {@link Number} implementations are passed
-   * through unchecked.
+   * IEEE-754 range are rejected. Non-finite values are rejected and mutable/custom numeric
+   * values are snapshotted. Fractional BigDecimals must survive conversion through a finite
+   * double and its shortest decimal representation without a numeric change. Accepted values
+   * retain their original value and scale up to the defensive limit.
    */
   static Object toCell(Object v, boolean convertNullsToEmptyString, boolean convertDatesToSerial) {
     if (v == null) {
@@ -254,18 +262,19 @@ class GsUtil {
     }
     if (v in BigDecimal) {
       BigDecimal bd = (BigDecimal) v
+      GsNumberFormats.validateScale(bd)
       BigDecimal stripped = bd.stripTrailingZeros()
       if (stripped.scale() <= 0) {
         requireExactDouble(stripped.toBigIntegerExact(), v)
         // Preserve the original scale for writer-side number formatting, e.g. 729.0.
         return bd
       }
-      if (bd.precision() > MAX_DOUBLE_SAFE_PRECISION) {
+      double converted = bd.doubleValue()
+      if (!Double.isFinite(converted) || BigDecimal.valueOf(converted) != bd) {
         throw new IllegalArgumentException(
-            "BigDecimal value ${bd} has ${bd.precision()} significant digits, which is outside " +
-            'matrix-gsheets\' conservative exact-write guard for Google Sheets\' IEEE-754 ' +
-            "double storage (${MAX_DOUBLE_SAFE_PRECISION} significant digits). Round the value " +
-            'before writing, or convert it to a String to preserve it verbatim as text.'
+            "BigDecimal value ${bd} cannot round-trip through Google Sheets' IEEE-754 " +
+            'double storage without changing its decimal value. Round it to a representable ' +
+            'value before writing, or convert it to a String to preserve it verbatim as text.'
         )
       }
       return bd
@@ -275,11 +284,22 @@ class GsUtil {
       return v
     }
     if (v instanceof AtomicLong || v instanceof LongAdder || v instanceof LongAccumulator) {
-      requireExactDouble(BigInteger.valueOf(v.longValue()), v)
-      return v.longValue()
+      long snapshot = v.longValue()
+      requireExactDouble(BigInteger.valueOf(snapshot), snapshot)
+      return snapshot
     }
-    if (v in Number || v in Boolean) {
+    if (v instanceof AtomicInteger) {
+      return v.intValue()
+    }
+    if (v instanceof Byte || v instanceof Short || v instanceof Integer || v instanceof Boolean) {
       return v
+    }
+    if (v instanceof Number) {
+      double snapshot = v.doubleValue()
+      if (!Double.isFinite(snapshot)) {
+        throw new IllegalArgumentException('Non-finite numeric cells are unsupported; supply null or explicit text instead')
+      }
+      return (v instanceof Float || v instanceof Double) ? v : snapshot
     }
     // Dates/LocalDates/etc. are written as ISO strings unless you convert them to serial numbers yourself.
     if (convertDatesToSerial) {

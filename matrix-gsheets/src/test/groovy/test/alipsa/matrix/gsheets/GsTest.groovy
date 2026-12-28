@@ -120,26 +120,20 @@ class GsTest {
     ed[2, 'salary'] = null
     ed[4, 'emp_id'] = null
 
-    // println ed.withMatrixName('original').content()
     String spreadsheetId = GsheetsWriter.write(ed, false)
-    // println "Export completed: https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit"
-    Matrix m = GsheetsReader
-        .readAsObject(spreadsheetId, 'empData!A1:D6', true)
-        .withMatrixName(empData.matrixName)
-    // println m.withMatrixName('imported').content()
-    m.moveValue(2, 'start_date', 'salary')
-    m.moveValue(4, 'start_date', 'emp_id')
-    // println m.withMatrixName('imported').content()
-    assertTrue(ed.equals(m, true, true, true))
-    // println 'Data is basically correct'
-    m.convert('emp_id': Integer,
-        'emp_name': String,
-        'salary': BigDecimal,
-        'start_date': LocalDate)
-    // println m.typeNames()
-    // m.row(0).each { println "$it $it.class.simpleName" }
-    assert ed == m
-    GsUtil.deleteSheet(spreadsheetId)
+    try {
+      Matrix m = GsheetsReader
+          .readAsObject(spreadsheetId, 'empData!A1:D6', true, null, true)
+          .withMatrixName(empData.matrixName)
+      assertTrue(ed.equals(m, true, true, true))
+      m.convert('emp_id': Integer,
+          'emp_name': String,
+          'salary': BigDecimal,
+          'start_date': LocalDate)
+      assert ed == m
+    } finally {
+      GsUtil.deleteSheet(spreadsheetId)
+    }
   }
 
 }

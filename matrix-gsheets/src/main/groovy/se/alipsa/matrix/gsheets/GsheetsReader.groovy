@@ -286,7 +286,7 @@ class GsheetsReader {
     new Sheets.Builder(
         GoogleNetHttpTransport.newTrustedTransport(),
         GsonFactory.getDefaultInstance(),
-        new HttpCredentialsAdapter(creds))
+        new HttpCredentialsAdapter(GsAuthUtils.scopeIfRequired(creds, [GsAuthenticator.SCOPE_SHEETS_READONLY])))
         .setApplicationName(APP_NAME)
         .build()
   }
