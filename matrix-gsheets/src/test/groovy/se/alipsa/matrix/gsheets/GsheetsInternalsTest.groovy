@@ -26,26 +26,22 @@ class GsheetsInternalsTest {
 
   @Test
   void pathResolutionIsLazyAndPersistenceReturnsItsOnlyResolvedTarget() {
-    Supplier<String> original = GsAuthenticator.adcPathSupplier
-    try {
-      File first = temporary.resolve('日本 é/adc.json').toFile()
-      int resolutions = 0
-      GsAuthenticator.adcPathSupplier = { ++resolutions == 1 ? first.path : temporary.resolve('wrong.json').toString() } as Supplier<String>
-      File written = GsAuthUtils.persistDefaultAdc('{"client_id":"synthetic"}')
-      assertEquals(1, resolutions)
-      assertEquals(first, written)
-      assertEquals('{"client_id":"synthetic"}', written.getText('UTF-8'))
-      assertEquals(1, resolutions)
-      assertFalse(Modifier.isPublic(GsAuthUtils.getDeclaredMethod('persistDefaultAdc', String).modifiers))
-      GsAuthenticator.adcPathSupplier = { throw new IllegalStateException('missing APPDATA') } as Supplier<String>
-      def failure = assertThrows(SheetOperationException) { GsAuthUtils.persistDefaultAdc('{}') }
-      assertEquals('persist default ADC', failure.operation)
-      assertTrue(failure.message.contains('missing APPDATA'))
-      GoogleCredentials credentials = mock(GoogleCredentials)
-      assertSame(credentials, GsAuthUtils.scopeIfRequired(credentials, [GsAuthenticator.SCOPE_SHEETS]))
-    } finally {
-      GsAuthenticator.adcPathSupplier = original
-    }
+    File first = temporary.resolve('日本 é/adc.json').toFile()
+    int resolutions = 0
+    Supplier<String> resolver = { ++resolutions == 1 ? first.path : temporary.resolve('wrong.json').toString() } as Supplier<String>
+    File written = GsAuthUtils.persistDefaultAdc('{"client_id":"synthetic"}', resolver)
+    assertEquals(1, resolutions)
+    assertEquals(first, written)
+    assertEquals('{"client_id":"synthetic"}', written.getText('UTF-8'))
+    assertEquals(1, resolutions)
+    assertFalse(Modifier.isPublic(GsAuthUtils.getDeclaredMethod('persistDefaultAdc', String).modifiers))
+    Supplier<String> unavailable = { throw new IllegalStateException('missing APPDATA') } as Supplier<String>
+    def failure = assertThrows(SheetOperationException) { GsAuthUtils.persistDefaultAdc('{}', unavailable) }
+    assertEquals('persist default ADC', failure.operation)
+    assertTrue(failure.message.contains('missing APPDATA'))
+    assertEquals(new File(GoogleAuthUtils.getWellKnownCredentialsPath()), GsAuthenticator.defaultAdcFile('test'))
+    GoogleCredentials credentials = mock(GoogleCredentials)
+    assertSame(credentials, GsAuthUtils.scopeIfRequired(credentials, [GsAuthenticator.SCOPE_SHEETS]))
   }
 
   @Test
@@ -203,24 +199,39 @@ class GsheetsInternalsTest {
   }
 
   @Test
-  void creationOnlyFormatsScaledDecimalsAndNegativeDatesConvertThroughWriter() {
-    def method = GsheetsWriter.getDeclaredMethod('buildNumberFormatRequests', Matrix, Integer.TYPE, Integer.TYPE, Integer.TYPE, Boolean.TYPE)
+  void oversizedFormattingBatchReportsApplyRatherThanResolveFailure() {
+    def service = mock(com.google.api.services.sheets.v4.Sheets)
+    def method = GsheetsWriter.getDeclaredMethod('applyNumberFormats', com.google.api.services.sheets.v4.Sheets, String, List)
     method.accessible = true
-    assertTrue(method.invoke(null, Matrix.builder().data(n: [7, 1.5d]).build(), 1, 1, 0, false).isEmpty())
-    def tiny = method.invoke(null, Matrix.builder().data(n: [new BigDecimal('1E-20')]).build(), 1, 1, 0, false)
+    def requests = [new Request().setRepeatCell(new RepeatCellRequest().setFields('x' * (1 << 20)))]
+    def invocation = assertThrows(java.lang.reflect.InvocationTargetException) {
+      method.invoke(null, service, 'id', requests)
+    }
+    assertTrue(invocation.cause instanceof SheetOperationException)
+    assertEquals('apply number formats (values already written)', invocation.cause.operation)
+    assertTrue(invocation.cause.cause.message.contains('batch byte budget'))
+    verifyNoInteractions(service)
+  }
+
+  @Test
+  void creationOnlyFormatsScaledDecimalsAndNegativeDatesConvertThroughWriter() {
+    def method = GsheetsWriter.getDeclaredMethod('buildNumberFormatRequests', Matrix, Integer.TYPE, Integer.TYPE, Integer.TYPE, Boolean.TYPE, Boolean.TYPE)
+    method.accessible = true
+    assertTrue(method.invoke(null, Matrix.builder().data(n: [7, 1.5d]).build(), 1, 1, 0, false, false).isEmpty())
+    def tiny = method.invoke(null, Matrix.builder().data(n: [new BigDecimal('1E-20')]).build(), 1, 1, 0, false, false)
     assertEquals('SCIENTIFIC', tiny[0].repeatCell.cell.userEnteredFormat.numberFormat.type)
     assertEquals(GsNumberFormats.SCIENTIFIC_PATTERN, tiny[0].repeatCell.cell.userEnteredFormat.numberFormat.pattern)
     def valuesBuilder = GsheetsWriter.getDeclaredMethod('buildValues', Matrix, Boolean.TYPE, Boolean.TYPE)
     valuesBuilder.accessible = true
     [14, 15, 16, 18, 38].each { scale ->
-      BigDecimal sql = BigDecimal.ONE.setScale(scale)
+      BigDecimal sql = 123.45.setScale(scale)
       Matrix matrix = Matrix.builder().data(n: [sql]).types(BigDecimal).build()
       def values = valuesBuilder.invoke(null, matrix, true, false)
       assertSame(sql, values[1][0])
       assertEquals(BigDecimal, values[1][0].class)
       assertEquals(scale, values[1][0].scale())
       [false, true].each { updating ->
-        def requests = method.invoke(null, matrix, 1, 1, 0, updating)
+        def requests = method.invoke(null, matrix, 1, 1, 0, updating, false)
         String pattern = '0.' + '0' * Math.min(scale, GsNumberFormats.DISPLAY_DECIMALS)
         assertEquals(pattern, requests[0].repeatCell.cell.userEnteredFormat.numberFormat.pattern)
       }

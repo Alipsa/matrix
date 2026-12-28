@@ -276,13 +276,20 @@ abstract class GsheetsTestClasspaths extends DefaultTask {
   @OutputDirectory
   abstract DirectoryProperty getOutputDirectory()
 
+  // Absolute paths are output data: relocations must invalidate an otherwise identical classpath.
+  @Input
+  Map<String, List<String>> getClasspathEntries() {
+    [runtime: runtimeClasspath.files.collect { it.absolutePath },
+     inventory: inventoryClasspath.files.collect { it.absolutePath }]
+  }
+
   @TaskAction
   void writeClasspaths() {
     def directory = outputDirectory.get().asFile
     directory.mkdirs()
-    [runtime: runtimeClasspath, inventory: inventoryClasspath].each { name, files ->
+    classpathEntries.each { name, entries ->
       new File(directory, "${name}.json").setText(
-          groovy.json.JsonOutput.toJson(files.files.collect { it.absolutePath }), 'UTF-8')
+          groovy.json.JsonOutput.toJson(entries), 'UTF-8')
     }
   }
 }
@@ -306,7 +313,6 @@ def testClasspaths = tasks.register('writeTestClasspaths', GsheetsTestClasspaths
   outputDirectory.set(layout.buildDirectory.dir('tmp/gsheets-test-classpaths'))
 }
 tasks.named('test', Test) {
-  dependsOn testClasspaths
   def arguments = objects.newInstance(GsheetsClasspathArguments)
   arguments.directory.set(testClasspaths.flatMap { it.outputDirectory })
   jvmArgumentProviders.add(arguments)

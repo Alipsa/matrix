@@ -74,17 +74,25 @@ project is no longer applied to workload credentials.
 ### Updating numeric cells and missing values
 
 `update(spreadsheetId, range, matrix, credentials = null,
-convertNullsToEmptyString = true, convertDatesToSerial = false)` writes the header followed
+convertNullsToEmptyString = true, convertDatesToSerial = false, resetNumberFormats = false)` writes the header followed
 by data. `updateWithService` takes a caller-managed `Sheets` service in place of credentials
-and has the same two boolean defaults. Row-only (`Sheet1!1:5`), column-only (`Sheet1!A:D`),
+and has the same three boolean defaults. Row-only (`Sheet1!1:5`), column-only (`Sheet1!A:D`),
 and cell ranges are supported; formatting follows the API's actual updated start cell and
 sheet. Unqualified ranges target the first visible tab.
 
-The writer manages only number formats on numeric data cells. Updating an integer or Double
-resets stale decimal/currency/percentage formats to automatic. Other cell formatting,
-nonnumeric cells, headers, and cells outside the numeric data remain untouched. Date/time
-objects converted to serials retain the existing date/time formatting behavior. Creation
-only sends formats for decimals that need fixed or scientific display; other new cells are automatic.
+By default, updates apply fixed/scientific formats only to positive-scale BigDecimal cells,
+matching the previous writer behavior. Integer, Long, Double and scale-zero/negative-scale
+BigDecimal cells preserve existing number formats, including date serials, currency and percent.
+An update containing only those values performs just the values write, without metadata or
+formatting calls. As before, writing a scaled BigDecimal can replace a custom format.
+
+Set `resetNumberFormats=true` to clear other numeric formats to automatic, for example when
+replacing the writer's previous `0.00` display with an integer. This opt-in can also clear date,
+currency and percentage formats, so use it when the application owns those formats.
+Nonnumeric cells, headers and unrelated formatting (such as backgrounds) are preserved.
+Runs can span nulls written as empty strings (`convertNullsToEmptyString=true`), which clears
+those values and may also format the empty cells. Skipped nulls (`false`) and text break runs.
+Creation applies only fixed/scientific decimal formats and needs no reset flag.
 
 The library's display policy uses at most 15 fixed decimal places. Extra trailing fractional
 zeros may be omitted, including on SQL-style scales 18 or 38, without rescaling the outgoing
@@ -92,8 +100,11 @@ BigDecimal. When significant fractional digits exceed 15 places (for example `1E
 writer uses scientific formatting (`0.##############E+00`) with up to 15 significant digits.
 Live Sheets verification showed that automatic formatting can display these values as zero,
 so scientific formatting is applied on both creation and update.
-This changes formatted-read scale preservation. It does not relax the existing numeric
-precision guards. Original positive scales above 10,000 are rejected before any API call
+This changes formatted-read scale preservation. The numeric precision guard now counts
+significant digits after removing trailing zeros, so fractional SQL-style values such as
+`123.450000000000000000` and `0.5000000000000000` are accepted without changing the outgoing
+BigDecimal's value, type or original scale. Values with more than 15 significant digits after
+stripping zeros still fail the precision guard; integral exactness checks also still apply. Original positive scales above 10,000 are rejected before any API call
 as a resource safeguard. Both constants are library policies, not claimed Google API limits.
 See the polish plan for live boundary and scientific-display verification results.
 
@@ -105,14 +116,17 @@ import se.alipsa.matrix.gsheets.GsheetsWriter
 
 String id = GsheetsWriter.write(Matrix.builder('Amounts').data(amount: [1.50]).build())
 try {
-  GsheetsWriter.update(id, 'Amounts!A:A', Matrix.builder().data(amount: [7]).build())
+  GsheetsWriter.update(id, 'Amounts!A:A', Matrix.builder().data(amount: [7]).build(), null, true, false, true)
   assert GsheetsReader.read(id, 'Amounts!A1:A2', true)[0, 'amount'] == '7'
 } finally {
   GsUtil.deleteSheet(id) // Existing ADC must also grant drive.file for cleanup.
 }
 ```
 
-Numeric updates add a metadata lookup and formatting batch calls after writing values.
+Updates that apply decimal formats or opt into resets add a metadata lookup and formatting
+batch calls after writing values. A sparse 100,000-row numeric column separated by cleared
+nulls uses a single run when the action is constant. Skipped nulls and text still split runs
+and can require many batches; the per-batch budgets do not bound the total request count.
 Batches contain at most 500 requests and 1 MiB of serialized JSON (application budgets).
 A `SheetOperationException` during target resolution or formatting can follow a successful
 values write; earlier formatting batches may also have succeeded. These calls are not

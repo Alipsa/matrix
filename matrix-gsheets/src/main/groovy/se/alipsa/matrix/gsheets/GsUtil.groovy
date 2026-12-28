@@ -62,7 +62,7 @@ class GsUtil {
 
     def scopes = [GsAuthenticator.SCOPE_DRIVE_FILE]
     def credentials = GsAuthenticator.authenticate(scopes)
-    HttpRequestInitializer cred = new HttpCredentialsAdapter(credentials)
+    HttpRequestInitializer cred = new HttpCredentialsAdapter(GsAuthUtils.scopeIfRequired(credentials, scopes))
     def transport = GoogleNetHttpTransport.newTrustedTransport()
     def gsonFactory = GsonFactory.getDefaultInstance()
 
@@ -270,9 +270,9 @@ class GsUtil {
         // Preserve the original scale for writer-side number formatting, e.g. 729.0.
         return bd
       }
-      if (bd.precision() > MAX_DOUBLE_SAFE_PRECISION) {
+      if (stripped.precision() > MAX_DOUBLE_SAFE_PRECISION) {
         throw new IllegalArgumentException(
-            "BigDecimal value ${bd} has ${bd.precision()} significant digits, which is outside " +
+            "BigDecimal value ${bd} has ${stripped.precision()} significant digits, which is outside " +
             'matrix-gsheets\' conservative exact-write guard for Google Sheets\' IEEE-754 ' +
             "double storage (${MAX_DOUBLE_SAFE_PRECISION} significant digits). Round the value " +
             'before writing, or convert it to a String to preserve it verbatim as text.'

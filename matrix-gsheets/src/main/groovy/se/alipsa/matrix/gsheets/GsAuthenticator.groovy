@@ -44,9 +44,6 @@ class GsAuthenticator {
 
   private static final String PROP_USER_HOME = 'user.home'
 
-  @PackageScope
-  static Supplier<String> adcPathSupplier = { GoogleAuthUtils.getWellKnownCredentialsPath() } as Supplier<String>
-
   /**
    * Compatibility snapshot of the upstream default ADC path, or null when unavailable.
    * @deprecated Paths are resolved lazily for each operation; this snapshot is not authoritative.
@@ -54,12 +51,15 @@ class GsAuthenticator {
   @Deprecated
   static final File ADC_FILE_PATH = optionalAdcFile()
 
-  /** Resolves the upstream default ADC location without caching a previous operation's path. */
+  /**
+   * Resolves the upstream default ADC path; an optional per-call resolver supports isolated tests.
+   * No resolver is retained or shared between operations.
+   */
   @SuppressWarnings('CatchRuntimeException')
   @PackageScope
-  static File defaultAdcFile(String operation) {
+  static File defaultAdcFile(String operation, Supplier<String> pathResolver = null) {
     try {
-      new File(adcPathSupplier.get())
+      new File(pathResolver == null ? GoogleAuthUtils.getWellKnownCredentialsPath() : pathResolver.get())
     } catch (RuntimeException e) {
       throw new SheetOperationException(operation, null, e)
     }

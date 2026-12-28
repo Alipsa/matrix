@@ -34,6 +34,7 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
+import java.util.function.Supplier
 
 /**
  * OAuth2 / ADC token utilities for Google Sheets authentication.
@@ -180,8 +181,8 @@ class GsAuthUtils {
 
   /** Persists synthetic or real ADC JSON without authentication, returning the actual written file. */
   @PackageScope
-  static File persistDefaultAdc(String adcJson) {
-    File target = GsAuthenticator.defaultAdcFile('persist default ADC')
+  static File persistDefaultAdc(String adcJson, Supplier<String> pathResolver = null) {
+    File target = GsAuthenticator.defaultAdcFile('persist default ADC', pathResolver)
     writeAdcFile(target, adcJson)
     target
   }

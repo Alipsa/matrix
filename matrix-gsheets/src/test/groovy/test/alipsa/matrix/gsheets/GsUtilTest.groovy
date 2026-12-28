@@ -308,6 +308,7 @@ class GsUtilTest {
     // Fractional values with 16 significant digits exceed the conservative precision guard.
     BigDecimal tooPrecise = 123456789012345.6
     assertThrows(IllegalArgumentException, () -> GsUtil.toCell(tooPrecise, true, false))
+    assertThrows(IllegalArgumentException, () -> GsUtil.toCell(tooPrecise.setScale(38), true, false))
   }
 
   @Test

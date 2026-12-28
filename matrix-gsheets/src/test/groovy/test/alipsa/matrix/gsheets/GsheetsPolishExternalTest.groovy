@@ -75,7 +75,7 @@ class GsheetsPolishExternalTest {
               .setFields('userEnteredFormat.backgroundColor'))
       ])).execute()
       [7, 1.50, 1.5].each { value ->
-        GsheetsWriter.updateWithService(id, 'Scale!A:A', Matrix.builder().data(amount: [value]).build(), service)
+        GsheetsWriter.updateWithService(id, 'Scale!A:A', Matrix.builder().data(amount: [value]).build(), service, true, false, true)
         assertEquals(value.toString(), formatted(id, 'Scale!A2')[0][0])
         def cell = grid(id, 'Scale!A2')[0].values[0]
         if (value instanceof BigDecimal) {
@@ -86,6 +86,63 @@ class GsheetsPolishExternalTest {
         }
       }
       assertEquals(1f, grid(id, 'Scale!A2')[0].values[0].effectiveFormat.backgroundColor.red)
+    } finally {
+      GsUtil.deleteSheet(id)
+    }
+  }
+
+  @Test
+  void readUpdateRoundTripPreservesDateCurrencyAndPercentFormats() {
+    String id = GsheetsWriter.write(Matrix.builder('Template')
+        .data(date: [46384d], currency: [12d], percent: [1d]).types([Double] * 3).build())
+    try {
+      useTestLocale(id)
+      int sheetId = service.spreadsheets().get(id).execute().sheets[0].properties.sheetId
+      def formats = [new NumberFormat().setType('DATE').setPattern('yyyy-mm-dd'),
+                     new NumberFormat().setType('CURRENCY').setPattern('$0.00'),
+                     new NumberFormat().setType('PERCENT').setPattern('0.00%')]
+      service.spreadsheets().batchUpdate(id, new BatchUpdateSpreadsheetRequest().setRequests(
+          formats.withIndex().collect { format, index ->
+            new Request().setRepeatCell(new RepeatCellRequest()
+                .setRange(new GridRange().setSheetId(sheetId).setStartRowIndex(1).setEndRowIndex(2)
+                    .setStartColumnIndex(index).setEndColumnIndex(index + 1))
+                .setCell(new CellData().setUserEnteredFormat(new CellFormat().setNumberFormat(format)))
+                .setFields('userEnteredFormat.numberFormat'))
+          })).execute()
+      def before = formatted(id, 'Template!A2:C2')
+      Matrix readBack = GsheetsReader.readAsObject(id, 'Template!A1:C2', true)
+      GsheetsWriter.update(id, 'Template!A1', readBack)
+      assertEquals(before, formatted(id, 'Template!A2:C2'))
+      assertEquals(formats, grid(id, 'Template!A2:C2')[0].values*.userEnteredFormat*.numberFormat)
+      Matrix fractional = Matrix.builder().data(date: [46384d], currency: [12.5d], percent: [0.5d])
+          .types([Double] * 3).build()
+      GsheetsWriter.update(id, 'Template!A1', fractional)
+      assertEquals([['2026-12-28', '$12.50', '50.00%']], formatted(id, 'Template!A2:C2'))
+      GsheetsWriter.update(id, 'Template!A1', fractional, null, true, false, true)
+      assertTrue(grid(id, 'Template!A2:C2')[0].values.every { it.userEnteredFormat?.numberFormat == null })
+    } finally {
+      GsUtil.deleteSheet(id)
+    }
+  }
+
+  @Test
+  void fractionalSqlScalesAreAcceptedOnCreationAndUpdate() {
+    def values = [123.450000000000000000, 0.5000000000000000,
+                  123.45.setScale(38)]
+    Matrix matrix = Matrix.builder('SqlDecimals').data(amount: values).types(BigDecimal).build()
+    String id = GsheetsWriter.write(matrix)
+    try {
+      useTestLocale(id)
+      [false, true].each { updating ->
+        if (updating) {
+          GsheetsWriter.update(id, 'SqlDecimals!A1', matrix)
+        }
+        def raw = service.spreadsheets().values().get(id, 'SqlDecimals!A2:A4')
+            .setValueRenderOption('UNFORMATTED_VALUE').execute().values
+        values.eachWithIndex { value, index -> assertEquals(value, raw[index][0]) }
+        assertEquals(['123.450000000000000', '0.500000000000000', '123.450000000000000'],
+            formatted(id, 'SqlDecimals!A2:A4').collect { it[0] })
+      }
     } finally {
       GsUtil.deleteSheet(id)
     }

@@ -5,16 +5,23 @@
 ### Polish fixes and behavior changes
 - Apply numeric formats to the actual updated sheet/start cell, including the first visible
   tab for unqualified ranges. Formatted row-only and column-only updates are now supported.
-- Reset stale numeric formats on integer/Double updates; existing currency/percentage
-  formats on numeric data may be replaced. Metadata and bounded formatting calls follow
-  the values write. Failures report partial success; missing target sheets now raise
+- Add opt-in `resetNumberFormats=true` on update/updateWithService (default false) to reset
+  stale formats on integer/Double/other unscaled numeric updates. The default preserves
+  date, currency and percent formats on those cells and makes no formatting/metadata calls.
+  Scaled BigDecimal formats can still replace custom formats, as before. Metadata and bounded
+  formatting calls follow the values write. Failures report partial success; missing target sheets now raise
   `SheetOperationException` rather than `IllegalArgumentException`.
 - Encode skipped data cells as explicit JSON nulls so leading/interior nulls no longer
   shift subsequent values into earlier columns when convertNullsToEmptyString=false.
 - Null headers always become empty strings, independently of the data-null flag. Actual
   null header updates clear previous cells; literal `"null"` names remain text.
 - Resolve ADC paths lazily through Google's helper, including Windows APPDATA and
-  CLOUDSDK_CONFIG. Deprecate `ADC_FILE_PATH`: it is a nullable compatibility snapshot.
+  CLOUDSDK_CONFIG. **Compatibility change:** deprecated public `ADC_FILE_PATH` is now a
+  nullable compatibility snapshot, instead of always pointing to `~/.config/gcloud/...`.
+  On Windows it follows `%APPDATA%/gcloud/...`; `CLOUDSDK_CONFIG` can relocate it on any
+  platform. It is null if the upstream path is unavailable (for example missing Windows
+  APPDATA). Callers must null-check it, e.g. `ADC_FILE_PATH?.exists()`. Production operations
+  resolve the authoritative path lazily instead of using the snapshot.
 - Preserve the quota project from the selected credentials instead of reading an unrelated
   default ADC file. This can change the billed project for GOOGLE_APPLICATION_CREDENTIALS
   users. Explicit interactive login warns that this variable overrides default ADC discovery.
@@ -27,6 +34,13 @@
   can display these tiny values as zero). SQL-style scales 18/38 keep
   their outgoing BigDecimal values. Reject original positive scales above 10,000 as a library
   resource safeguard.
+- Ignore trailing fractional zeros when counting BigDecimal significant digits; SQL-style
+  fractional values such as `123.450000000000000000` retain their original outgoing scale.
+  The 15-significant-digit guard still rejects excessive nonzero precision.
+- Formatting runs span cleared blank cells, including sparse numeric updates, but still stop
+  at skipped nulls and text. ADC resolver injection is per-call, with no mutable global hook.
+- Test classpath files track absolute paths as well as contents/order, so relocation of an
+  unchanged dependency regenerates the JSON. Test task dependencies are inferred from providers.
 - Formatting batches use application budgets of 500 requests and 1 MiB of JSON.
 
 - Built with Groovy 6.0.2. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.

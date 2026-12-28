@@ -19,7 +19,7 @@ class GsheetsWriterPolishTest {
     [[], [sheet('Hidden', 1, true)], [sheet('Hidden', 1, true), sheet('Hidden2', 3, true)]].each { hidden ->
       def f = new Fixture("'Visible'!B2:C2", hidden + [sheet('Visible', 7, false)])
       Matrix m = Matrix.builder().columnNames(['a', 'b']).rows([[1.50, null], [null, 2]]).build()
-      GsheetsWriter.updateWithService('id', 'B2:C10', m, f.service, false)
+      GsheetsWriter.updateWithService('id', 'B2:C10', m, f.service, false, false, true)
       assertEquals([7, 7], f.requests()*.repeatCell*.range*.sheetId)
       def ranges = f.requests()*.repeatCell*.range
       assertEquals([2, 3], ranges*.startRowIndex)
@@ -33,7 +33,7 @@ class GsheetsWriterPolishTest {
     ['Sheet1!1:5', 'Sheet1!A:D', 'Sheet1!A1:D', 'sheet1!b2', 'Sheet1!2:3'].each { range ->
       [1, 1.50].each { amount ->
         def f = new Fixture("'Sheet1'!B2:B3")
-        GsheetsWriter.updateWithService('id', range, Matrix.builder().data(amount: [amount]).build(), f.service)
+        GsheetsWriter.updateWithService('id', range, Matrix.builder().data(amount: [amount]).build(), f.service, true, false, true)
         assertEquals(1, f.requests().size())
         assertEquals(2, f.requests()[0].repeatCell.range.startRowIndex)
         assertEquals(1, f.requests()[0].repeatCell.range.startColumnIndex)
@@ -74,7 +74,7 @@ class GsheetsWriterPolishTest {
   void resetsNumericFormatsAndPreservesNonnumericCells() {
     def values = [1.50, 7, new BigDecimal('7'), 1.5d, new BigDecimal('1E2'), null, 'text', java.time.LocalDate.now(), new BigDecimal('1E-20')]
     def f = new Fixture()
-    GsheetsWriter.updateWithService('id', 'Sheet1!A1', Matrix.builder().data(amount: values).types(Object).build(), f.service)
+    GsheetsWriter.updateWithService('id', 'Sheet1!A1', Matrix.builder().data(amount: values).types(Object).build(), f.service, false, false, true)
     def requests = f.requests()
     assertEquals([1, 2, 9], requests*.repeatCell*.range*.startRowIndex)
     assertEquals([2, 6, 10], requests*.repeatCell*.range*.endRowIndex)
@@ -82,6 +82,49 @@ class GsheetsWriterPolishTest {
     assertNull(requests[1].repeatCell.cell.userEnteredFormat.numberFormat)
     assertEquals('SCIENTIFIC', requests[2].repeatCell.cell.userEnteredFormat.numberFormat.type)
     assertTrue(requests.every { it.repeatCell.fields == 'userEnteredFormat.numberFormat' })
+  }
+
+  @Test
+  void ordinaryNumericUpdatesPreserveTemplateFormatsWithoutExtraCalls() {
+    Matrix matrix = Matrix.builder().data(dateSerial: [46384d], currency: [12.5d],
+        percent: [0.5d], count: [7L], whole: [new BigDecimal('7')]).types([Object] * 5).build()
+    def f = new Fixture()
+    GsheetsWriter.updateWithService('id', 'A1', matrix, f.service)
+    verify(f.update).execute()
+    verify(f.spreadsheets, never()).get(anyString())
+    verify(f.spreadsheets, never()).batchUpdate(anyString(), any(BatchUpdateSpreadsheetRequest))
+    assertTrue(f.batches.isEmpty())
+  }
+
+  @Test
+  void sparseClearedCellsCoalesceWhileSkippedCellsAndTextBreakRuns() {
+    def sparse = (0..<100_000).collect { it % 2 == 0 ? 1 : null }
+    def f = new Fixture()
+    GsheetsWriter.updateWithService('id', 'A1', Matrix.builder().data(n: sparse).build(), f.service, true, false, true)
+    assertEquals(1, f.requests().size())
+    assertEquals(1, f.requests()[0].repeatCell.range.startRowIndex)
+    assertEquals(100_001, f.requests()[0].repeatCell.range.endRowIndex)
+
+    [true, false].each { clearNulls ->
+      def fixture = new Fixture()
+      Matrix matrix = Matrix.builder().data(n: [1.50, null, 2.50, 'text', 3.50, null]).types(Object).build()
+      GsheetsWriter.updateWithService('id', 'A1', matrix, fixture.service, clearNulls)
+      assertEquals(clearNulls ? [1, 5] : [1, 3, 5], fixture.requests()*.repeatCell*.range*.startRowIndex)
+      assertEquals(clearNulls ? [4, 7] : [2, 4, 6], fixture.requests()*.repeatCell*.range*.endRowIndex)
+    }
+  }
+
+  @Test
+  void fractionalSqlDecimalsRetainOutgoingValueTypeAndScale() {
+    [123.450000000000000000, 0.5000000000000000,
+     123.45.setScale(38)].each { value ->
+      def f = new Fixture()
+      Matrix matrix = Matrix.builder().data(amount: [value]).types(BigDecimal).build()
+      GsheetsWriter.updateWithService('id', 'A1', matrix, f.service)
+      assertSame(value, f.writes[0].values[1][0])
+      assertEquals(value.scale(), f.writes[0].values[1][0].scale())
+      assertEquals('0.' + '0' * 15, f.requests()[0].repeatCell.cell.userEnteredFormat.numberFormat.pattern)
+    }
   }
 
   @Test
@@ -97,7 +140,7 @@ class GsheetsWriterPolishTest {
     [null, '', 'A1:B2', 'Sheet1!A0'].each { returned ->
       def f = new Fixture(returned)
       def ex = assertThrows(SheetOperationException) {
-        GsheetsWriter.updateWithService('id', 'A1', Matrix.builder().data(n: [1]).build(), f.service)
+        GsheetsWriter.updateWithService('id', 'A1', Matrix.builder().data(n: [1.50]).build(), f.service)
       }
       assertEquals('id', ex.spreadsheetId)
       assertTrue(ex.message.contains('values already written'))
@@ -105,7 +148,7 @@ class GsheetsWriterPolishTest {
     }
     def f = new Fixture("'Missing'!A1:A2")
     def ex = assertThrows(SheetOperationException) {
-      GsheetsWriter.updateWithService('id', 'A1', Matrix.builder().data(n: [1]).build(), f.service)
+      GsheetsWriter.updateWithService('id', 'A1', Matrix.builder().data(n: [1.50]).build(), f.service)
     }
     assertTrue(ex.message.contains('values already written'))
     assertEquals('id', ex.spreadsheetId)
@@ -116,7 +159,7 @@ class GsheetsWriterPolishTest {
     def f = new Fixture()
     when(f.get.execute()).thenThrow(new IOException('metadata unavailable'))
     def ex = assertThrows(SheetOperationException) {
-      GsheetsWriter.updateWithService('id', 'A1', Matrix.builder().data(n: [1]).build(), f.service)
+      GsheetsWriter.updateWithService('id', 'A1', Matrix.builder().data(n: [1.50]).build(), f.service)
     }
     assertTrue(ex.message.contains('values already written'))
     assertEquals('metadata unavailable', ex.cause.message)
@@ -129,7 +172,7 @@ class GsheetsWriterPolishTest {
       }
       def data = (0..<1200).collect { it % 2 == 0 ? 1 : null }
       def failure = assertThrows(SheetOperationException) {
-        GsheetsWriter.updateWithService('id', 'A1', Matrix.builder().data(n: data).build(), fixture.service)
+        GsheetsWriter.updateWithService('id', 'A1', Matrix.builder().data(n: data).build(), fixture.service, false, false, true)
       }
       assertTrue(failure.message.contains("${successful} formatting batches completed"))
       assertEquals(successful + 1, calls)
@@ -143,7 +186,7 @@ class GsheetsWriterPolishTest {
     ['A1:', 'garbage', null].each { range ->
       Sheets service = mock(Sheets)
       assertThrows(IllegalArgumentException) {
-        GsheetsWriter.updateWithService('id', range, Matrix.builder().data(n: [1]).build(), service)
+        GsheetsWriter.updateWithService('id', range, Matrix.builder().data(n: [1.50]).build(), service)
       }
       verifyNoInteractions(service)
     }
