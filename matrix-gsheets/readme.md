@@ -100,12 +100,17 @@ BigDecimal. When significant fractional digits exceed 15 places (for example `1E
 writer uses scientific formatting (`0.##############E+00`) with up to 15 significant digits.
 Live Sheets verification showed that automatic formatting can display these values as zero,
 so scientific formatting is applied on both creation and update.
-This changes formatted-read scale preservation. The numeric precision guard now counts
-significant digits after removing trailing zeros, so fractional SQL-style values such as
-`123.450000000000000000` and `0.5000000000000000` are accepted without changing the outgoing
-BigDecimal's value, type or original scale. Values with more than 15 significant digits after
-stripping zeros still fail the precision guard; integral exactness checks also still apply. Original positive scales above 10,000 are rejected before any API call
-as a resource safeguard. Both constants are library policies, not claimed Google API limits.
+This changes formatted-read scale preservation. Scientific formatting only controls display
+for accepted stored numbers; it cannot recover a value lost during numeric conversion.
+Fractional BigDecimals must round-trip numerically through a finite `double` and
+`BigDecimal.valueOf(double)` (its shortest decimal representation). This rejects underflow
+such as `1E-400`, rounded tiny values such as `1.23456789012345E-310`, and other decimals
+changed by conversion. It replaces the fixed significant-digit limit: representable decimals
+with 16 or 17 significant digits may pass. SQL-style values such as
+`123.450000000000000000` and `0.5000000000000000` still pass without changing the outgoing
+BigDecimal's value, type or original scale. Integral exactness checks still apply.
+Original positive scales above 10,000 are rejected before any API call as a resource safeguard.
+The 15-place fixed-display cap and input-scale ceiling are library policies, not Google limits.
 See the polish plan for live boundary and scientific-display verification results.
 
 ```groovy

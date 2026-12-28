@@ -190,7 +190,8 @@ class GsheetsWriterPolishTest {
       }
       verifyNoInteractions(service)
     }
-    [Double.NaN, Double.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, BigDecimal.ONE.setScale(100_000)].each { value ->
+    [Double.NaN, Double.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, BigDecimal.ONE.setScale(100_000),
+     1E-400, -1E-400, 1.23456789012345E-310, -1.23456789012345E-310, 1.23456789012345678].each { value ->
       Sheets service = mock(Sheets)
       Matrix matrix = Matrix.builder().data(n: [value]).types(Object).build()
       assertThrows(IllegalArgumentException) { GsheetsWriter.updateWithService('id', 'A1', matrix, service) }

@@ -34,9 +34,11 @@
   can display these tiny values as zero). SQL-style scales 18/38 keep
   their outgoing BigDecimal values. Reject original positive scales above 10,000 as a library
   resource safeguard.
-- Ignore trailing fractional zeros when counting BigDecimal significant digits; SQL-style
-  fractional values such as `123.450000000000000000` retain their original outgoing scale.
-  The 15-significant-digit guard still rejects excessive nonzero precision.
+- Replace the fixed BigDecimal digit-count guard with a finite-double/shortest-decimal
+  round-trip check. Reject underflow (`1E-400`), rounded tiny decimals and other conversion
+  changes before API calls; scientific formatting cannot repair lost stored values.
+  SQL-style fractional values retain their original outgoing value and scale. Representable
+  decimals with 16/17 significant digits may now pass; integral exactness checks are unchanged.
 - Formatting runs span cleared blank cells, including sparse numeric updates, but still stop
   at skipped nulls and text. ADC resolver injection is per-call, with no mutable global hook.
 - Test classpath files track absolute paths as well as contents/order, so relocation of an

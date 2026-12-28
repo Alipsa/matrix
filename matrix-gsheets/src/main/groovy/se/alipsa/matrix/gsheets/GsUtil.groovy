@@ -39,9 +39,6 @@ class GsUtil {
   private static final String INVALID_RANGE_ERROR = "Invalid range format: '%s'. Expected A1 notation like 'Sheet1!A1:D10', 'A1:D10', or 'Sheet1!A1'"
   private static final String SINGLE_QUOTE = "'"
   private static final int MAX_SHEET_NAME_LENGTH = 100
-  // Decimal values with more significant digits are outside the conservative precision
-  // envelope we allow for Google Sheets' IEEE-754 double storage.
-  private static final int MAX_DOUBLE_SAFE_PRECISION = 15
   private static final BigInteger MAX_EXACT_DOUBLE_INTEGER = 9007199254740992G
 
   /**
@@ -255,7 +252,9 @@ class GsUtil {
   /**
    * Converts a matrix value to a Google Sheets cell value. Integral values outside the exact
    * IEEE-754 range are rejected. Non-finite values are rejected and mutable/custom numeric
-   * values are snapshotted. BigDecimal values retain their scale up to the defensive limit.
+   * values are snapshotted. Fractional BigDecimals must survive conversion through a finite
+   * double and its shortest decimal representation without a numeric change. Accepted values
+   * retain their original value and scale up to the defensive limit.
    */
   static Object toCell(Object v, boolean convertNullsToEmptyString, boolean convertDatesToSerial) {
     if (v == null) {
@@ -270,12 +269,12 @@ class GsUtil {
         // Preserve the original scale for writer-side number formatting, e.g. 729.0.
         return bd
       }
-      if (stripped.precision() > MAX_DOUBLE_SAFE_PRECISION) {
+      double converted = bd.doubleValue()
+      if (!Double.isFinite(converted) || BigDecimal.valueOf(converted) != bd) {
         throw new IllegalArgumentException(
-            "BigDecimal value ${bd} has ${stripped.precision()} significant digits, which is outside " +
-            'matrix-gsheets\' conservative exact-write guard for Google Sheets\' IEEE-754 ' +
-            "double storage (${MAX_DOUBLE_SAFE_PRECISION} significant digits). Round the value " +
-            'before writing, or convert it to a String to preserve it verbatim as text.'
+            "BigDecimal value ${bd} cannot round-trip through Google Sheets' IEEE-754 " +
+            'double storage without changing its decimal value. Round it to a representable ' +
+            'value before writing, or convert it to a String to preserve it verbatim as text.'
         )
       }
       return bd
