@@ -535,7 +535,9 @@ platform support is claimed. DuckDB's unused transitive I/O dependency is unchan
 Tests tagged `slow`, including timing benchmarks, are excluded by default.
 `runSlowTests` is a boolean Gradle property defaulting to `false`; set it to `true`
 to include them. The review performance benchmarks compare with statically
-compiled sources from pre-review commit `90010062`, which must be present in
-local Git history. They warm both implementations, alternate execution order,
-verify identical results on their fixtures, and report medians without timing
+compiled sources from pre-review commit `90010062`. These comparisons skip with
+a diagnostic if Git or that commit is unavailable (for example, in source archives
+or shallow clones). They warm both implementations, alternate execution order,
+verify identical results on fractional data including decimal edges and on the
+silhouette fixture, and report medians without timing
 assertions. These are local measurements, not performance guarantees.

@@ -42,7 +42,8 @@
 
 - Equal-width binning uses primitive double arithmetic, scaling only overflowing
   ranges. This removes per-value BigDecimal work and correctly classifies
-  subnormal midpoints while retaining finite-value/null/constant guards.
+  subnormal midpoints and decimal bin edges while retaining finite-value/null/constant
+  guards. Internal edges belong to the upper bin; adjacent lower values stay below it.
 - Both Matrix normality overloads report the column name when fewer than five
   observations remain; all overloads share the same minimum-sample constant.
 - Lilliefors calibration reads its probability grid from the packaged header and
@@ -55,7 +56,8 @@
   buffer allocation.
 - Timing benchmarks tagged `slow` are excluded from ordinary tests. Include them
   explicitly with `-PrunSlowTests=true` (default false); performance comparison
-  benchmarks use warmed runs with alternating execution order.
+  benchmarks use warmed runs with alternating execution order. Baseline comparisons
+  skip with a diagnostic when Git or the pre-review source commit is unavailable.
 - Share constant null-filling with core via Column.replaceNulls on a single copied
   Matrix, and delegate dropna to withoutNullRows; retain legacy declared types,
   empty selected-column dropna behavior, and results without index configuration.

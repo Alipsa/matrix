@@ -16,6 +16,7 @@ class LillieforsTable {
   private static final String TABLE_NAME = 'normal-table.csv'
   private static final String ASYMPTOTIC_NAME = 'normal-asymptotic.csv'
   private static final int COEFFICIENT_COUNT = 3
+  private static final int MIN_HEADER_COLUMNS = 3
 
   private final double[] probabilities
   private final List<double[]> table
@@ -47,7 +48,7 @@ class LillieforsTable {
     List<String> lines = tableReader.readLines()
     if (lines.isEmpty()) { throw new IllegalStateException("$TABLE_NAME: missing probability header") }
     String[] header = lines[0].split(CSV_SEPARATOR, -1)
-    if (header.length < COEFFICIENT_COUNT || header[0].trim() != 'n') {
+    if (header.length < MIN_HEADER_COLUMNS || header[0].trim() != 'n') {
       throw new IllegalStateException("$TABLE_NAME: expected n and at least two probability columns")
     }
     String grid = lines[0].substring(lines[0].indexOf(CSV_SEPARATOR) + 1)

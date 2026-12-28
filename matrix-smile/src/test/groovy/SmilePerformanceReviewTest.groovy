@@ -1,4 +1,5 @@
 import static org.junit.jupiter.api.Assertions.*
+import static org.junit.jupiter.api.Assumptions.assumeTrue
 
 import groovy.transform.CompileStatic
 
@@ -19,13 +20,15 @@ class SmilePerformanceReviewTest {
   @Test
   void testMillionRowBinningBenchmark() {
     List<Double> values = new ArrayList<>(1000000)
-    for (int i = 0; i < 1000000; i++) { values.add((double) i) }
+    values.addAll([0d, 1.4d, 2.8d, 4.2d, 5.6d, 7d])
+    Random random = new Random(42)
+    while (values.size() < 1000000) { values.add(random.nextDouble() * 7d) }
     Matrix data = Matrix.builder().data(x: values).types(Double).build()
     withBaseline('data/SmileFeatures', 'SmileFeatures') { Class<?> previous ->
       Method binning = previous.getMethod('binning', Matrix, String, Integer.TYPE)
-      compare('Binning n=1000000 bins=10',
-          { binning.invoke(null, data, 'x', 10) as Matrix },
-          { SmileFeatures.binning(data, 'x', 10) }) { Matrix before, Matrix after ->
+      compare('Fractional binning n=1000000 bins=5 (including decimal edges)',
+          { binning.invoke(null, data, 'x', 5) as Matrix },
+          { SmileFeatures.binning(data, 'x', 5) }) { Matrix before, Matrix after ->
         assertEquals(before.column('x'), after.column('x'))
       }
     }
@@ -58,9 +61,17 @@ class SmilePerformanceReviewTest {
 
   private static void withBaseline(String relativePath, String name, Closure<?> action) {
     String path = "matrix-smile/src/main/groovy/se/alipsa/matrix/smile/${relativePath}.groovy"
-    Process process = new ProcessBuilder('git', 'show', "90010062:$path").directory(new File('..')).start()
+    Process process
+    try {
+      process = new ProcessBuilder('git', 'show', "90010062:$path")
+          .directory(new File('..')).redirectErrorStream(true).start()
+    } catch (IOException cause) {
+      assumeTrue(false, "Skipping baseline benchmark: cannot start Git: ${cause.message}")
+      return
+    }
     String source = process.inputStream.getText('UTF-8')
-    assertEquals(0, process.waitFor(), 'Benchmark requires pre-review commit 90010062 in local history')
+    assumeTrue(process.waitFor() == 0,
+        "Skipping baseline benchmark: pre-review commit 90010062 unavailable: $source")
     String type = "${name}BenchmarkBaseline"
     source = source.replace("class $name {", "class $type {")
     CompilerConfiguration config = new CompilerConfiguration()

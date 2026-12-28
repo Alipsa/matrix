@@ -229,7 +229,8 @@ class SmileFeatures {
   /**
    * Bin a numeric column into discrete intervals.
    * Rejects non-finite values and empty/all-null columns. Constant values map
-   * to bin 0; nulls are retained. The final bin includes the maximum.
+   * to bin 0; nulls are retained. Internal edges belong to the upper bin;
+   * the final bin includes the maximum.
    *
    * @param matrix the Matrix to transform
    * @param column the column name to bin
@@ -268,6 +269,8 @@ class SmileFeatures {
       min *= scale
       range = max * scale - min
     }
+    // Subnormal widths cannot represent distinct edges accurately; keep the normalized ratio there.
+    boolean checkEdges = range / bins >= Double.MIN_NORMAL
     List<Integer> labels = new ArrayList<>(values.length)
     for (double value : values) {
       if (Double.isNaN(value)) {
@@ -276,11 +279,24 @@ class SmileFeatures {
         labels.add(0)
       } else {
         // Divide before multiplying: a bin width can underflow for subnormal ranges.
-        int bin = (int) ((value * scale - min) / range * bins)
-        labels.add(Math.min(bin, bins - 1))
+        double scaled = value * scale
+        int bin = Math.min((int) ((scaled - min) / range * bins), bins - 1)
+        // Division can round an exact edge down (e.g. 1.4 / 7 * 5). Check actual edges,
+        // rather than adding an epsilon that would also move values just below an edge.
+        if (checkEdges && scaled > min && bin + 1 < bins && scaled >= equalWidthEdge(min, range, bin + 1, bins)) {
+          bin++
+        } else if (checkEdges && bin > 0 && scaled < equalWidthEdge(min, range, bin, bins)) {
+          bin--
+        }
+        labels.add(bin)
       }
     }
     replaceColumn(matrix, column, labels, Integer)
+  }
+
+  private static double equalWidthEdge(double min, double range, int edge, int bins) {
+    double offset = range * edge
+    min + (Double.isInfinite(offset) ? range * ((double) edge / bins) : offset / bins)
   }
 
   /**

@@ -130,6 +130,20 @@ class SmileFeaturesPolishTest {
   }
 
   @Test
+  void testBinningDecimalEdgesBelongToUpperBin() {
+    List<Double> edges = [0d, 1.4d, 2.8d, 4.2d, 5.6d, 7d]
+    Matrix data = Matrix.builder().data(x: edges).types(Double).build()
+    assertEquals([0, 1, 2, 3, 4, 4], SmileFeatures.binning(data, 'x', 5).column('x'))
+    List<Double> neighbors = [0d]
+    edges[1..4].each { double edge -> neighbors.addAll([Math.nextDown(edge), edge, Math.nextUp(edge)]) }
+    neighbors.add(7d)
+    Matrix adjacent = Matrix.builder().data(x: neighbors).types(Double).build()
+    assertEquals([0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4],
+        SmileFeatures.binning(adjacent, 'x', 5).column('x'))
+    assertEquals(edges, data.column('x'))
+  }
+
+  @Test
   void testBinningHandlesOverflowingRangeAndSubnormalBoundaries() {
     double large = Double.MAX_VALUE
     Matrix wide = Matrix.builder().data(x: [-large, -large / 2d, 0d, large / 2d, large, null])
@@ -138,6 +152,7 @@ class SmileFeaturesPolishTest {
     double tiny = Double.MIN_VALUE
     Matrix narrow = Matrix.builder().data(x: [0d, tiny, 2d * tiny, null]).types(Double).build()
     assertEquals([0, 1, 1, null], SmileFeatures.binning(narrow, 'x', 2).column('x'))
+    assertEquals([0, 2, 4, null], SmileFeatures.binning(narrow, 'x', 5).column('x'))
     assertEquals([-large, -large / 2d, 0d, large / 2d, large, null], wide.column('x'))
   }
 
