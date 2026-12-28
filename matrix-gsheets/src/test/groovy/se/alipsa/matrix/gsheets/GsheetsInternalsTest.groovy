@@ -184,6 +184,25 @@ class GsheetsInternalsTest {
   }
 
   @Test
+  void displayPolicyUsesMagnitudeInsteadOfFractionalDigitCount() {
+    [0.3333333333333333, 0.7071067811865476, 1.2345678901234567,
+     BigDecimal.valueOf(1d / 3d)].each { value ->
+      [value, -value].each { signed ->
+        assertSame(signed, GsUtil.toCell(signed, true, false))
+        assertEquals(15, GsNumberFormats.displayScale(signed))
+      }
+    }
+    [1E-15, 1.1E-15, -1E-15, -1.1E-15].each { value ->
+      assertEquals(15, GsNumberFormats.displayScale(value))
+    }
+    [1E-16, 9E-16, -1E-16, -9E-16, 1E-20, 1E-38].each { value ->
+      assertEquals(GsNumberFormats.SCIENTIFIC_SCALE, GsNumberFormats.displayScale(value))
+    }
+    assertEquals(1, GsNumberFormats.displayScale(0.1))
+    assertEquals(15, GsNumberFormats.displayScale(BigDecimal.ZERO.setScale(38)))
+  }
+
+  @Test
   void batchingHonorsExactJsonByteBudgetAndCount() {
     List<Request> requests = (0..<501).collect {
       new Request().setRepeatCell(new RepeatCellRequest().setFields('userEnteredFormat.numberFormat'))
@@ -223,8 +242,11 @@ class GsheetsInternalsTest {
     assertEquals(GsNumberFormats.SCIENTIFIC_PATTERN, tiny[0].repeatCell.cell.userEnteredFormat.numberFormat.pattern)
     def valuesBuilder = GsheetsWriter.getDeclaredMethod('buildValues', Matrix, Boolean.TYPE, Boolean.TYPE)
     valuesBuilder.accessible = true
-    [14, 15, 16, 18, 38].each { scale ->
-      BigDecimal sql = 123.45.setScale(scale)
+    List<BigDecimal> decimals = [14, 15, 16, 18, 38].collect { 123.45.setScale(it) }
+    decimals.addAll([0.3333333333333333, 0.7071067811865476, 1.2345678901234567,
+                     BigDecimal.valueOf(1d / 3d), -0.3333333333333333, -1.2345678901234567])
+    decimals.each { BigDecimal sql ->
+      int scale = sql.scale()
       Matrix matrix = Matrix.builder().data(n: [sql]).types(BigDecimal).build()
       def values = valuesBuilder.invoke(null, matrix, true, false)
       assertSame(sql, values[1][0])
@@ -233,6 +255,7 @@ class GsheetsInternalsTest {
       [false, true].each { updating ->
         def requests = method.invoke(null, matrix, 1, 1, 0, updating, false)
         String pattern = '0.' + '0' * Math.min(scale, GsNumberFormats.DISPLAY_DECIMALS)
+        assertEquals('NUMBER', requests[0].repeatCell.cell.userEnteredFormat.numberFormat.type)
         assertEquals(pattern, requests[0].repeatCell.cell.userEnteredFormat.numberFormat.pattern)
       }
     }

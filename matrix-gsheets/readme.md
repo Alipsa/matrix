@@ -94,12 +94,18 @@ Runs can span nulls written as empty strings (`convertNullsToEmptyString=true`),
 those values and may also format the empty cells. Skipped nulls (`false`) and text break runs.
 Creation applies only fixed/scientific decimal formats and needs no reset flag.
 
-The library's display policy uses at most 15 fixed decimal places. Extra trailing fractional
-zeros may be omitted, including on SQL-style scales 18 or 38, without rescaling the outgoing
-BigDecimal. When significant fractional digits exceed 15 places (for example `1E-20`), the
-writer uses scientific formatting (`0.##############E+00`) with up to 15 significant digits.
-Live Sheets verification showed that automatic formatting can display these values as zero,
-so scientific formatting is applied on both creation and update.
+The library's display policy uses at most 15 fixed decimal places. Scientific formatting
+(`0.##############E+00`, up to 15 significant digits) is reserved for nonzero magnitudes below
+`1E-15`: their first significant digit lies beyond the 15th decimal place. This includes
+`1E-20` and `1E-38`, which automatic formatting can display as zero. Positive and negative
+values use the same size rule on creation and update.
+
+Ordinary decimals with 16–17 fractional digits use the fixed cap. In live `en_US` reads,
+`0.3333333333333333` displays as `0.333333333333333`, and `1.2345678901234567` as
+`1.234567890123460`. Sheets may round significant digits while rendering this pattern. Extra digits are rounded
+**only for display**; SQL-style trailing zeros
+at scales 18 or 38 may also be omitted. The outgoing BigDecimal is never rounded or rescaled
+for formatting, and unformatted reads retain the stored numeric value.
 This changes formatted-read scale preservation. Scientific formatting only controls display
 for accepted stored numbers; it cannot recover a value lost during numeric conversion.
 Fractional BigDecimals must round-trip numerically through a finite `double` and

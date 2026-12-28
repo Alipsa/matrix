@@ -29,11 +29,11 @@
 - Correct pre-epoch LocalDateTime/Date serial exports (1899-12-29 noon becomes -0.5).
 - Reject non-finite numeric cells before API operations; snapshot AtomicInteger to Integer
   and nonstandard non-integral Number values to finite Double.
-- Bound fixed decimal display to 15 places, omitting only trailing fractional zeros; use
-  scientific formats when significant digits exceed that bound (automatic Sheets formatting
-  can display these tiny values as zero). SQL-style scales 18/38 keep
-  their outgoing BigDecimal values. Reject original positive scales above 10,000 as a library
-  resource safeguard.
+- Bound fixed decimal display to 15 places. Ordinary 16–17-digit decimals use the fixed
+  cap and can round for display; scientific formatting is reserved for nonzero magnitudes
+  below `1E-15` (first significant digit beyond the 15th decimal place), on creation and update.
+  SQL-style scales 18/38 and ordinary decimals keep their outgoing BigDecimal values and scales.
+  Reject original positive scales above 10,000 as a library resource safeguard.
 - Replace the fixed BigDecimal digit-count guard with a finite-double/shortest-decimal
   round-trip check. Reject underflow (`1E-400`), rounded tiny decimals and other conversion
   changes before API calls; scientific formatting cannot repair lost stored values.

@@ -20,13 +20,18 @@ class GsNumberFormats {
     }
   }
 
-  /** Returns fixed decimals, SCIENTIFIC_SCALE for tiny fractions, or zero for automatic. */
+  /**
+   * Returns capped fixed decimals, SCIENTIFIC_SCALE when the first significant digit is
+   * beyond the fixed-display cap, or zero for automatic. Fixed display may round digits;
+   * the original outgoing value is never rounded or rescaled here.
+   */
   static int displayScale(BigDecimal value) {
     validateScale(value)
     if (value.scale() <= 0) {
       return 0
     }
-    if (value.stripTrailingZeros().scale() > DISPLAY_DECIMALS) {
+    BigDecimal stripped = value.stripTrailingZeros()
+    if (stripped.signum() != 0 && stripped.scale() - stripped.precision() >= DISPLAY_DECIMALS) {
       return SCIENTIFIC_SCALE
     }
     Math.min(value.scale(), DISPLAY_DECIMALS)

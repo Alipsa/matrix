@@ -181,6 +181,47 @@ class GsheetsPolishExternalTest {
   }
 
   @Test
+  void ordinaryHighPrecisionDecimalsUseFixedDisplayOnCreationAndUpdate() {
+    def values = [0.3333333333333333, 0.7071067811865476, 1.2345678901234567,
+                  -0.3333333333333333, -0.7071067811865476, -1.2345678901234567]
+    def expected = ['0.333333333333333', '0.707106781186548', '1.234567890123460',
+                    '-0.333333333333333', '-0.707106781186548', '-1.234567890123460']
+    Matrix matrix = Matrix.builder('OrdinaryDecimals').data(amount: values).types(BigDecimal).build()
+    String id = GsheetsWriter.write(matrix)
+    try {
+      useTestLocale(id)
+      int sheetId = service.spreadsheets().get(id).execute().sheets[0].properties.sheetId
+      [false, true].each { updating ->
+        if (updating) {
+          service.spreadsheets().batchUpdate(id, new BatchUpdateSpreadsheetRequest().setRequests([
+              new Request().setRepeatCell(new RepeatCellRequest()
+                  .setRange(new GridRange().setSheetId(sheetId).setStartRowIndex(1).setEndRowIndex(7)
+                      .setStartColumnIndex(0).setEndColumnIndex(1))
+                  .setCell(new CellData().setUserEnteredFormat(new CellFormat().setNumberFormat(
+                      new NumberFormat().setType('SCIENTIFIC').setPattern('0.##############E+00'))))
+                  .setFields('userEnteredFormat.numberFormat'))
+          ])).execute()
+          GsheetsWriter.update(id, 'OrdinaryDecimals!A1', matrix)
+        }
+        Matrix displayed = GsheetsReader.read(id, 'OrdinaryDecimals!A1:A7', true)
+        grid(id, 'OrdinaryDecimals!A2:A7').each { row ->
+          assertEquals('NUMBER', row.values[0].effectiveFormat.numberFormat.type)
+          assertEquals('0.' + '0' * 15, row.values[0].effectiveFormat.numberFormat.pattern)
+        }
+        def raw = service.spreadsheets().values().get(id, 'OrdinaryDecimals!A2:A7')
+            .setValueRenderOption('UNFORMATTED_VALUE').execute().values
+        println "Ordinary decimal fixed displays: ${(0..<values.size()).collect { displayed[it, 'amount'] }}; raw: ${raw}"
+        values.eachWithIndex { value, index ->
+          assertEquals(value.doubleValue(), (raw[index][0] as Number).doubleValue())
+        }
+        expected.eachWithIndex { text, index -> assertEquals(text, displayed[index, 'amount']) }
+      }
+    } finally {
+      GsUtil.deleteSheet(id)
+    }
+  }
+
+  @Test
   void negativeSerialHasExpectedSheetsCalendarInterpretation() {
     String id = createSpreadsheet([sheet('Dates', 5, false)])
     try {
