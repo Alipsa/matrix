@@ -186,6 +186,25 @@ class GsheetsPolishExternalTest {
                   -0.3333333333333333, -0.7071067811865476, -1.2345678901234567]
     def expected = ['0.333333333333333', '0.707106781186548', '1.234567890123460',
                     '-0.333333333333333', '-0.707106781186548', '-1.234567890123460']
+    verifyDecimalDisplays(values, expected, ['NUMBER'] * values.size(), ['0.' + '0' * 15] * values.size())
+  }
+
+  @Test
+  void smallDecimalsPreserveSignificantDigitsOnCreationAndUpdate() {
+    def values = [1.23456789E-12, 2.5E-14, 1.23456789E-15, 9.87654321E-16,
+                  3.4567E-10, 0.0333333333333333]
+    def expected = ['1.23456789E-12', '0.000000000000025', '1.23456789E-15',
+                    '9.87654321E-16', '0.00000000034567', '3.33333333333333E-02']
+    def types = ['SCIENTIFIC', 'NUMBER', 'SCIENTIFIC', 'SCIENTIFIC', 'NUMBER', 'SCIENTIFIC']
+    def patterns = types.withIndex().collect { type, index ->
+      type == 'SCIENTIFIC' ? '0.##############E+00' : '0.' + '0' * Math.min(values[index].scale(), 15)
+    }
+    verifyDecimalDisplays(values + values.collect { -it }, expected + expected.collect { "-${it}" },
+        types + types, patterns + patterns)
+  }
+
+  private static void verifyDecimalDisplays(List<BigDecimal> values, List<String> expected,
+                                           List<String> types, List<String> patterns) {
     Matrix matrix = Matrix.builder('OrdinaryDecimals').data(amount: values).types(BigDecimal).build()
     String id = GsheetsWriter.write(matrix)
     try {
@@ -195,7 +214,7 @@ class GsheetsPolishExternalTest {
         if (updating) {
           service.spreadsheets().batchUpdate(id, new BatchUpdateSpreadsheetRequest().setRequests([
               new Request().setRepeatCell(new RepeatCellRequest()
-                  .setRange(new GridRange().setSheetId(sheetId).setStartRowIndex(1).setEndRowIndex(7)
+                  .setRange(new GridRange().setSheetId(sheetId).setStartRowIndex(1).setEndRowIndex(values.size() + 1)
                       .setStartColumnIndex(0).setEndColumnIndex(1))
                   .setCell(new CellData().setUserEnteredFormat(new CellFormat().setNumberFormat(
                       new NumberFormat().setType('SCIENTIFIC').setPattern('0.##############E+00'))))
@@ -203,14 +222,14 @@ class GsheetsPolishExternalTest {
           ])).execute()
           GsheetsWriter.update(id, 'OrdinaryDecimals!A1', matrix)
         }
-        Matrix displayed = GsheetsReader.read(id, 'OrdinaryDecimals!A1:A7', true)
-        grid(id, 'OrdinaryDecimals!A2:A7').each { row ->
-          assertEquals('NUMBER', row.values[0].effectiveFormat.numberFormat.type)
-          assertEquals('0.' + '0' * 15, row.values[0].effectiveFormat.numberFormat.pattern)
+        Matrix displayed = GsheetsReader.read(id, "OrdinaryDecimals!A1:A${values.size() + 1}", true)
+        grid(id, "OrdinaryDecimals!A2:A${values.size() + 1}").eachWithIndex { row, index ->
+          assertEquals(types[index], row.values[0].effectiveFormat.numberFormat.type)
+          assertEquals(patterns[index], row.values[0].effectiveFormat.numberFormat.pattern)
         }
-        def raw = service.spreadsheets().values().get(id, 'OrdinaryDecimals!A2:A7')
+        def raw = service.spreadsheets().values().get(id, "OrdinaryDecimals!A2:A${values.size() + 1}")
             .setValueRenderOption('UNFORMATTED_VALUE').execute().values
-        println "Ordinary decimal fixed displays: ${(0..<values.size()).collect { displayed[it, 'amount'] }}; raw: ${raw}"
+        println "Decimal displays: ${(0..<values.size()).collect { displayed[it, 'amount'] }}; raw: ${raw}"
         values.eachWithIndex { value, index ->
           assertEquals(value.doubleValue(), (raw[index][0] as Number).doubleValue())
         }

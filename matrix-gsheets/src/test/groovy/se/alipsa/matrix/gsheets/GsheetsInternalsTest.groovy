@@ -184,7 +184,7 @@ class GsheetsInternalsTest {
   }
 
   @Test
-  void displayPolicyUsesMagnitudeInsteadOfFractionalDigitCount() {
+  void displayPolicyPreservesSmallSignificantDigitsAndKeepsOrdinaryDecimalsFixed() {
     [0.3333333333333333, 0.7071067811865476, 1.2345678901234567,
      BigDecimal.valueOf(1d / 3d)].each { value ->
       [value, -value].each { signed ->
@@ -192,12 +192,19 @@ class GsheetsInternalsTest {
         assertEquals(15, GsNumberFormats.displayScale(signed))
       }
     }
-    [1E-15, 1.1E-15, -1E-15, -1.1E-15].each { value ->
+    [1E-15, -1E-15, 2.5E-14, -2.5E-14].each { value ->
       assertEquals(15, GsNumberFormats.displayScale(value))
     }
-    [1E-16, 9E-16, -1E-16, -9E-16, 1E-20, 1E-38].each { value ->
-      assertEquals(GsNumberFormats.SCIENTIFIC_SCALE, GsNumberFormats.displayScale(value))
+    [1E-16, 9E-16, 1E-20, 1E-38, 1.1E-15, 1.23456789E-12,
+     1.23456789E-15, 9.87654321E-16, 0.0333333333333333].each { value ->
+      [value, -value].each { signed ->
+        assertSame(signed, GsUtil.toCell(signed, true, false))
+        assertEquals(GsNumberFormats.SCIENTIFIC_SCALE, GsNumberFormats.displayScale(signed))
+      }
     }
+    assertEquals(14, GsNumberFormats.displayScale(3.4567E-10))
+    assertEquals(14, GsNumberFormats.displayScale(-3.4567E-10))
+    assertEquals(15, GsNumberFormats.displayScale((2.5E-14).setScale(38)))
     assertEquals(1, GsNumberFormats.displayScale(0.1))
     assertEquals(15, GsNumberFormats.displayScale(BigDecimal.ZERO.setScale(38)))
   }

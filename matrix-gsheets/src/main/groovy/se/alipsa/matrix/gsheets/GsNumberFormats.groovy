@@ -21,8 +21,8 @@ class GsNumberFormats {
   }
 
   /**
-   * Returns capped fixed decimals, SCIENTIFIC_SCALE when the first significant digit is
-   * beyond the fixed-display cap, or zero for automatic. Fixed display may round digits;
+   * Returns capped fixed decimals, SCIENTIFIC_SCALE when the cap drops significant digits
+   * from a value with leading fractional zeros, or zero for automatic. Fixed display may round digits;
    * the original outgoing value is never rounded or rescaled here.
    */
   static int displayScale(BigDecimal value) {
@@ -31,7 +31,9 @@ class GsNumberFormats {
       return 0
     }
     BigDecimal stripped = value.stripTrailingZeros()
-    if (stripped.signum() != 0 && stripped.scale() - stripped.precision() >= DISPLAY_DECIMALS) {
+    boolean capDropsDigits = stripped.scale() > DISPLAY_DECIMALS
+    boolean leadingFractionZeros = stripped.signum() != 0 && stripped.scale() - stripped.precision() > 0
+    if (capDropsDigits && leadingFractionZeros) {
       return SCIENTIFIC_SCALE
     }
     Math.min(value.scale(), DISPLAY_DECIMALS)

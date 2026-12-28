@@ -95,12 +95,15 @@ those values and may also format the empty cells. Skipped nulls (`false`) and te
 Creation applies only fixed/scientific decimal formats and needs no reset flag.
 
 The library's display policy uses at most 15 fixed decimal places. Scientific formatting
-(`0.##############E+00`, up to 15 significant digits) is reserved for nonzero magnitudes below
-`1E-15`: their first significant digit lies beyond the 15th decimal place. This includes
-`1E-20` and `1E-38`, which automatic formatting can display as zero. Positive and negative
-values use the same size rule on creation and update.
+(`0.##############E+00`, up to 15 significant digits) applies when the fixed cap would
+remove significant digits from a nonzero value with leading fractional zeros. For example,
+`1.23456789E-12`, `1.23456789E-15`, `1E-20` and `0.0333333333333333` use scientific display.
+`2.5E-14` and `3.4567E-10` fit within the cap and retain fixed display with all their digits.
+Trailing zeros alone do not trigger scientific formatting. Positive and negative values use
+the same rule on creation and update.
 
-Ordinary decimals with 16–17 fractional digits use the fixed cap. In live `en_US` reads,
+Decimals without leading fractional zeros, including `0.3333333333333333` and
+`1.2345678901234567`, use the fixed cap even with 16–17 fractional digits. In live `en_US` reads,
 `0.3333333333333333` displays as `0.333333333333333`, and `1.2345678901234567` as
 `1.234567890123460`. Sheets may round significant digits while rendering this pattern. Extra digits are rounded
 **only for display**; SQL-style trailing zeros
