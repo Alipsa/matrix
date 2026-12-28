@@ -1,7 +1,7 @@
 # Matrix-Json Release history
 
 ## v3.0.0 (unreleased)
-- Preserve jar/classpath URL reads; build decode-error labels lazily, retain raw path escaping without double encoding, and use safe protocol labels for opaque/non-RFC URLs. Reject null charsets before opening byte sources.
+- Preserve jar/classpath URL reads; build decode-error labels lazily, retain raw path escaping without double encoding, and retain paths for unencoded/non-RFC URLs and name only the entry for jar URLs, omitting the archive location and its credentials. Reject null charsets before opening byte sources.
 - Create temporary files for existing POSIX targets atomically with mode 0600 before owner/group/mode restoration. Resolve new output parents through the filesystem to preserve symlink/.. semantics.
 - Add `allowDuplicateProperties` (default false) to direct readers and typed/SPI options. Trusted callers can opt out of strict duplicate detection for last-value-wins parsing; other validation and concurrent strict reads remain unaffected.
 - Built with Groovy 6.0.2. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.

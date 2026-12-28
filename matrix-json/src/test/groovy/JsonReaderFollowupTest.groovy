@@ -29,7 +29,7 @@ class JsonReaderFollowupTest {
         putNextEntry(new JarEntry('data.json'))
         write('[{"a":1}]'.getBytes('UTF-8'))
         closeEntry()
-        putNextEntry(new JarEntry('bad.json'))
+        putNextEntry(new JarEntry('nested/bad.json'))
         write([0xFF] as byte[])
         closeEntry()
       }
@@ -40,9 +40,9 @@ class JsonReaderFollowupTest {
       assertEquals(1, JsonReader.read(resource)[0, 'a'])
       assertEquals('data', JsonReader.read(resource).matrixName)
       IllegalArgumentException error = assertThrows(IllegalArgumentException) {
-        JsonReader.read(loader.getResource('bad.json'))
+        JsonReader.read(loader.getResource('nested/bad.json'))
       }
-      assertEquals('Cannot decode JSON from jar: using charset UTF-8', error.message)
+      assertEquals('Cannot decode JSON from jar:nested/bad.json using charset UTF-8', error.message)
       assertNotNull(error.cause)
     }
   }
@@ -56,18 +56,34 @@ class JsonReaderFollowupTest {
     assertEquals("Cannot decode JSON from ${url.toExternalForm()} using charset UTF-8", error.message)
     assertFalse(error.message.contains('%252520'))
     String rawPath = '/a%20space/%25.json'
-    URL remote = new URL(null, "https://user:secret@example.test${rawPath}?token=secret#hidden", new URLStreamHandler() {
-      @Override
-      protected URLConnection openConnection(URL source) {
-        new URLConnection(source) {
-          @Override
-          void connect() { }
-          InputStream getInputStream() { new ByteArrayInputStream([0xFF] as byte[]) }
-        }
-      }
-    })
+    URL remote = badBytesUrl(new URL("https://user:secret@example.test${rawPath}?token=secret#hidden"))
     error = assertThrows(IllegalArgumentException) { JsonReader.read(remote) }
     assertEquals("Cannot decode JSON from https://example.test${rawPath} using charset UTF-8", error.message)
+  }
+
+  @Test
+  void retainsUnencodedFileAndHttpPathsInDecodeErrors() {
+    Path file = directory.resolve('my file.json')
+    Files.write(file, [0xFF] as byte[])
+    // Cover the legacy API explicitly: unlike toURI().toURL(), this leaves spaces unencoded.
+    URL unencoded = file.toFile().toURL()
+    assertThrows(URISyntaxException) { unencoded.toURI() }
+    IllegalArgumentException error = assertThrows(IllegalArgumentException) { JsonReader.read(unencoded) }
+    assertEquals("Cannot decode JSON from ${unencoded.toExternalForm()} using charset UTF-8", error.message)
+
+    URL remote = badBytesUrl(new URL('https://user:secret@example.test/odd path%name.json?token=hidden#private'))
+    error = assertThrows(IllegalArgumentException) { JsonReader.read(remote) }
+    assertEquals('Cannot decode JSON from https://example.test/odd path%name.json using charset UTF-8', error.message)
+  }
+
+  @Test
+  void jarLabelsContainOnlyTheEntryEvenWithCredentialsAndNestedQuery() {
+    URL remote = badBytesUrl(new URL(
+        'jar:https://user:secret@example.test/private/archive.jar?token=secret!/nested/bad file.json?entrySecret=hidden#private'))
+    IllegalArgumentException error = assertThrows(IllegalArgumentException) { JsonReader.read(remote) }
+    assertEquals('Cannot decode JSON from jar:nested/bad file.json using charset UTF-8', error.message)
+    assertFalse(error.message.contains('secret'))
+    assertFalse(error.message.contains('archive.jar'))
   }
 
   @Test
@@ -152,4 +168,25 @@ class JsonReaderFollowupTest {
       executor.shutdownNow()
     }
   }
+
+  private static URL badBytesUrl(URL template) {
+    new URL(null, template.toExternalForm(), new URLStreamHandler() {
+      @Override
+      protected void parseURL(URL target, String spec, int start, int limit) {
+        setURL(target, template.protocol, template.host, template.port, template.authority,
+            template.userInfo, template.path, template.query, template.ref)
+      }
+
+      @Override
+      protected URLConnection openConnection(URL source) {
+        new URLConnection(source) {
+          @Override
+          void connect() { }
+          @Override
+          InputStream getInputStream() { new ByteArrayInputStream([0xFF] as byte[]) }
+        }
+      }
+    })
+  }
+
 }

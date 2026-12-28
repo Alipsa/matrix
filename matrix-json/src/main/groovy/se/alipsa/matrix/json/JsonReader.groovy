@@ -233,21 +233,22 @@ class JsonReader {
   }
 
   private static String urlSource(URL url) {
-    try {
-      URI uri = url.toURI()
-      if (uri.opaque) {
-        return url.protocol + SCHEME_SEPARATOR
+    String path = url.path ?: ''
+    String prefix = url.protocol + SCHEME_SEPARATOR
+    if (url.protocol == 'jar') {
+      // getFile retains nested-URL queries before !/; none of that location is a safe label.
+      String file = url.file ?: ''
+      String separator = '!/'
+      int entry = file.lastIndexOf(separator)
+      path = entry < 0 ? '' : file.substring(entry + separator.length())
+    } else {
+      String authority = url.authority
+      if (authority) {
+        prefix += '//' + authority.substring(authority.lastIndexOf('@') + 1)
       }
-      String authority = uri.rawAuthority
-      if (authority != null) {
-        authority = authority.substring(authority.lastIndexOf('@') + 1)
-      }
-      // Concatenate raw components: URI's multi-argument constructor would encode '%' again.
-      uri.scheme + SCHEME_SEPARATOR + (authority == null ? '' : '//' + authority) + (uri.rawPath ?: '')
-    } catch (URISyntaxException ignored) {
-      // Diagnostics must not reject opaque or non-RFC URLs accepted by URL.openStream().
-      url.protocol + SCHEME_SEPARATOR
     }
+    // URL accessors preserve raw escaping and also support paths rejected by URI parsing.
+    prefix + path.split('[?#]', 2)[0]
   }
 
   private static Matrix readBytes(InputStream input, Charset charset, Closure<String> source, boolean allowDuplicateProperties) {
