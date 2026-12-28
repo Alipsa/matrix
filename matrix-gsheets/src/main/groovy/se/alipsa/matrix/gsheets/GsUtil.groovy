@@ -13,6 +13,7 @@ import se.alipsa.matrix.core.util.Logger
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.LongAccumulator
 import java.util.concurrent.atomic.LongAdder
@@ -165,6 +166,14 @@ class GsUtil {
     number
   }
 
+  /**
+   * Lists spreadsheet tabs using supplied credentials, scoped read-only only when required.
+   * @param spreadsheetId nonblank spreadsheet ID
+   * @param credentials caller credentials, default null for existing read-only ADC
+   * @return tab titles in spreadsheet order
+   * @throws IllegalArgumentException for a blank spreadsheet ID
+   * @throws IOException when the Sheets request fails
+   */
   static List<String> getSheetNames(String spreadsheetId, GoogleCredentials credentials = null) {
     if (spreadsheetId == null || spreadsheetId.trim().isEmpty()) {
       throw new IllegalArgumentException(SPREADSHEET_ID_ERROR)
@@ -180,7 +189,7 @@ class GsUtil {
     def sheetsService = new Sheets.Builder(
         transport,
         gsonFactory,
-        new HttpCredentialsAdapter(credentials))
+        new HttpCredentialsAdapter(GsAuthUtils.scopeIfRequired(credentials, [GsAuthenticator.SCOPE_SHEETS_READONLY])))
         .setApplicationName('Groovy Sheets Reader')
         .build()
 
@@ -245,8 +254,8 @@ class GsUtil {
 
   /**
    * Converts a matrix value to a Google Sheets cell value. Integral values outside the exact
-   * IEEE-754 range are rejected; other third-party {@link Number} implementations are passed
-   * through unchecked.
+   * IEEE-754 range are rejected. Non-finite values are rejected and mutable/custom numeric
+   * values are snapshotted. BigDecimal values retain their scale up to the defensive limit.
    */
   static Object toCell(Object v, boolean convertNullsToEmptyString, boolean convertDatesToSerial) {
     if (v == null) {
@@ -254,6 +263,7 @@ class GsUtil {
     }
     if (v in BigDecimal) {
       BigDecimal bd = (BigDecimal) v
+      GsNumberFormats.validateScale(bd)
       BigDecimal stripped = bd.stripTrailingZeros()
       if (stripped.scale() <= 0) {
         requireExactDouble(stripped.toBigIntegerExact(), v)
@@ -275,11 +285,22 @@ class GsUtil {
       return v
     }
     if (v instanceof AtomicLong || v instanceof LongAdder || v instanceof LongAccumulator) {
-      requireExactDouble(BigInteger.valueOf(v.longValue()), v)
-      return v.longValue()
+      long snapshot = v.longValue()
+      requireExactDouble(BigInteger.valueOf(snapshot), snapshot)
+      return snapshot
     }
-    if (v in Number || v in Boolean) {
+    if (v instanceof AtomicInteger) {
+      return v.intValue()
+    }
+    if (v instanceof Byte || v instanceof Short || v instanceof Integer || v instanceof Boolean) {
       return v
+    }
+    if (v instanceof Number) {
+      double snapshot = v.doubleValue()
+      if (!Double.isFinite(snapshot)) {
+        throw new IllegalArgumentException('Non-finite numeric cells are unsupported; supply null or explicit text instead')
+      }
+      return (v instanceof Float || v instanceof Double) ? v : snapshot
     }
     // Dates/LocalDates/etc. are written as ISO strings unless you convert them to serial numbers yourself.
     if (convertDatesToSerial) {

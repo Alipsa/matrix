@@ -50,3 +50,18 @@ refresh tokens or user ADC as production service credentials. Production
 workloads should use the runtime's ADC mechanism, such as an attached service
 account or workload identity, and should provide their own Google Cloud project
 and OAuth consent configuration when acting on behalf of end users.
+
+## ADC file selection
+
+User ADC persistence uses Google's `GoogleAuthUtils.getWellKnownCredentialsPath()` lazily.
+The defaults are `$HOME/.config/gcloud/application_default_credentials.json` on Linux/macOS
+and `%APPDATA%\gcloud\application_default_credentials.json` on Windows; `CLOUDSDK_CONFIG`
+overrides the configuration directory according to Google's helper. A missing Windows
+`APPDATA` causes a descriptive persistence error instead of breaking class initialization.
+The deprecated `ADC_FILE_PATH` field is a nullable compatibility snapshot only.
+
+When `GOOGLE_APPLICATION_CREDENTIALS` is set, explicit interactive login warns before
+consent: the new user ADC file will not be selected by a later process until that variable
+is unset or changed. The workload file is never overwritten. Quota project selection uses
+the credentials actually loaded, with `GOOGLE_CLOUD_QUOTA_PROJECT`, then
+`GOOGLE_CLOUD_PROJECT`, as explicit environment overrides.

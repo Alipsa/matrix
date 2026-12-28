@@ -169,13 +169,19 @@ class GsConverter {
     days
   }
 
+  /**
+   * Converts local wall-clock date/time to days since 1899-12-30, including negative days.
+   * @param dateTime non-null datetime; subsecond precision is discarded
+   * @return the calendar day offset plus the time-of-day fraction
+   * @throws IllegalArgumentException when dateTime is null
+   */
   static BigDecimal asSerial(LocalDateTime dateTime) {
     if (dateTime == null) {
       throw new IllegalArgumentException('DateTime cannot be null')
     }
 
     // Calculate the number of days since the epoch
-    def days = ChronoUnit.DAYS.between(EPOCH_DATE_TIME, dateTime)
+    def days = ChronoUnit.DAYS.between(EPOCH_DATE, dateTime.toLocalDate())
 
     // Calculate the fraction of the day for the time component
     def secondsSinceMidnight = dateTime.toLocalTime().toSecondOfDay()

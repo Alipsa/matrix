@@ -1,12 +1,43 @@
 # Release history
 
 ## 0.4.0 (unreleased)
+
+### Polish fixes and behavior changes
+- Apply numeric formats to the actual updated sheet/start cell, including the first visible
+  tab for unqualified ranges. Formatted row-only and column-only updates are now supported.
+- Reset stale numeric formats on integer/Double updates; existing currency/percentage
+  formats on numeric data may be replaced. Metadata and bounded formatting calls follow
+  the values write. Failures report partial success; missing target sheets now raise
+  `SheetOperationException` rather than `IllegalArgumentException`.
+- Encode skipped data cells as explicit JSON nulls so leading/interior nulls no longer
+  shift subsequent values into earlier columns when convertNullsToEmptyString=false.
+- Null headers always become empty strings, independently of the data-null flag. Actual
+  null header updates clear previous cells; literal `"null"` names remain text.
+- Resolve ADC paths lazily through Google's helper, including Windows APPDATA and
+  CLOUDSDK_CONFIG. Deprecate `ADC_FILE_PATH`: it is a nullable compatibility snapshot.
+- Preserve the quota project from the selected credentials instead of reading an unrelated
+  default ADC file. This can change the billed project for GOOGLE_APPLICATION_CREDENTIALS
+  users. Explicit interactive login warns that this variable overrides default ADC discovery.
+- Scope explicitly provided credentials only when required, preserving configured credentials.
+- Correct pre-epoch LocalDateTime/Date serial exports (1899-12-29 noon becomes -0.5).
+- Reject non-finite numeric cells before API operations; snapshot AtomicInteger to Integer
+  and nonstandard non-integral Number values to finite Double.
+- Bound fixed decimal display to 15 places, omitting only trailing fractional zeros; use
+  scientific formats when significant digits exceed that bound (automatic Sheets formatting
+  can display these tiny values as zero). SQL-style scales 18/38 keep
+  their outgoing BigDecimal values. Reject original positive scales above 10,000 as a library
+  resource safeguard.
+- Formatting batches use application budgets of 500 requests and 1 MiB of JSON.
+
 - Built with Groovy 6.0.2. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.
 - Upgrade dependencies:
-  - com.google.api-client:google-api-client 2.9.1 -> 2.9.2
-  - com.google.apis:google-api-services-drive v3-rev20260901-2.0.0 -> v3-rev20261011-2.0.0
-  - com.google.apis:google-api-services-sheets v4-rev20260610-2.0.0 -> v4-rev20260930-2.0.0
+  - com.google.api-client:google-api-client 2.9.1 -> 2.9.4
+  - com.google.apis:google-api-services-drive v3-rev20260901-2.0.0 -> v3-rev20261211-2.9.4
+  - com.google.apis:google-api-services-sheets v4-rev20260610-2.0.0 -> v4-rev20261202-2.9.4
   - com.google.auth:google-auth-library-bom 1.52.0 -> 1.61.0
+  - com.google.http-client:google-http-client-gson 2.2.0 -> 2.2.1
+  - com.google.oauth-client:google-oauth-client-jetty 1.39.0 -> 1.40.0
+  - com.google.apis:google-api-services-oauth2 v2-rev20200213-2.0.0 -> v2-rev20200213-2.9.4
 
 ## 0.3.0, 2026-09-22
 ### Behavior Changes

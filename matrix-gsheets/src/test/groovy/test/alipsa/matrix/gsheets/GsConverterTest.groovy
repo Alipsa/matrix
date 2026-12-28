@@ -300,4 +300,21 @@ class GsConverterTest {
     assertEquals([], serials)
   }
 
+  @Test
+  void negativeDatetimeRoundTripsAndDateDelegation() {
+    [-3, -1, 0, 1, 45000].each { day ->
+      [LocalTime.MIDNIGHT, LocalTime.NOON, LocalTime.of(23, 59, 59)].each { time ->
+        def value = LocalDateTime.of(LocalDate.of(1899, 12, 30).plusDays(day), time)
+        assertEquals(value, asLocalDateTime(asSerial(value)))
+      }
+    }
+    def previous = TimeZone.default
+    try {
+      TimeZone.default = TimeZone.getTimeZone('UTC')
+      assertEquals(-0.5, asSerial(Timestamp.valueOf('1899-12-29 12:00:00')))
+    } finally {
+      TimeZone.default = previous
+    }
+  }
+
 }

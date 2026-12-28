@@ -5,6 +5,7 @@ import static se.alipsa.matrix.gsheets.GsAuthenticator.*
 import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
 import groovy.transform.CompileDynamic
+import groovy.transform.PackageScope
 
 import com.google.api.client.auth.oauth2.Credential
 import com.google.api.client.extensions.java6.auth.oauth2.AuthorizationCodeInstalledApp
@@ -132,6 +133,7 @@ class GsAuthUtils {
   }
 
   private static GoogleCredentials loginAndWriteAdc(Reader clientSecretReader, List<String> scopes, String quotaProjectId) {
+    warnDefaultAdcOverride()
     def http = GoogleNetHttpTransport.newTrustedTransport()
     def json = GsonFactory.getDefaultInstance()
     GoogleClientSecrets secrets = GoogleClientSecrets.load(json, clientSecretReader)
@@ -161,8 +163,7 @@ class GsAuthUtils {
     }
 
     // Persist to the standard ADC path
-    File adcFile = GsAuthenticator.ADC_FILE_PATH
-    writeAdcFile(adcFile, JsonOutput.prettyPrint(JsonOutput.toJson(adc)))
+    File adcFile = persistDefaultAdc(JsonOutput.prettyPrint(JsonOutput.toJson(adc)))
     log.info("Wrote ADC to ${adcFile.absolutePath}")
 
     // Return a ready-to-use GoogleCredentials as well
@@ -175,6 +176,28 @@ class GsAuthUtils {
     }
     gc.refresh()
     return gc
+  }
+
+  /** Persists synthetic or real ADC JSON without authentication, returning the actual written file. */
+  @PackageScope
+  static File persistDefaultAdc(String adcJson) {
+    File target = GsAuthenticator.defaultAdcFile('persist default ADC')
+    writeAdcFile(target, adcJson)
+    target
+  }
+
+  /** Scopes only credentials that require it, retaining callers' configured credentials. */
+  @PackageScope
+  static GoogleCredentials scopeIfRequired(GoogleCredentials credentials, List<String> scopes) {
+    credentials.createScopedRequired() ? credentials.createScoped(scopes) : credentials
+  }
+
+  /** Warns explicitly interactive callers that workload credentials take precedence next time. */
+  @PackageScope
+  static void warnDefaultAdcOverride() {
+    if (System.getenv('GOOGLE_APPLICATION_CREDENTIALS')) {
+      log.warn('GOOGLE_APPLICATION_CREDENTIALS is set; future ADC discovery will ignore the default ADC file until that variable is unset or changed')
+    }
   }
 
   static HttpRequestInitializer noUserProjectInitializer(GoogleCredentials creds) {

@@ -111,11 +111,13 @@ class GsAuthenticatorTest {
   }
 
   @Test
+  @SuppressWarnings('CatchRuntimeException')
   void testAdcFilePath() {
-    // Verify ADC_FILE_PATH is set to the correct location
-    assertNotNull(ADC_FILE_PATH)
-    assertTrue(ADC_FILE_PATH.absolutePath.contains('.config/gcloud'))
-    assertTrue(ADC_FILE_PATH.absolutePath.contains('application_default_credentials.json'))
+    try {
+      assertEquals(new File(com.google.auth.oauth2.GoogleAuthUtils.getWellKnownCredentialsPath()), ADC_FILE_PATH)
+    } catch (RuntimeException ignored) {
+      assertNull(ADC_FILE_PATH)
+    }
   }
 
   @Test

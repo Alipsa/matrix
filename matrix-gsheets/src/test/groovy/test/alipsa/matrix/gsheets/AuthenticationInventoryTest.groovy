@@ -43,7 +43,7 @@ class AuthenticationInventoryTest {
 
   private static List<String> calls(String text) {
     CompilerConfiguration configuration = new CompilerConfiguration()
-    configuration.classpath = System.getProperty('authInventoryClasspath', System.getProperty('java.class.path'))
+    configuration.setClasspathList(TestClasspathFiles.read(System.getProperty('authInventoryClasspathFile')))
     SourceUnit unit = new SourceUnit('Inventory.groovy', text, configuration, null, null)
     unit.parse()
     unit.completePhase()

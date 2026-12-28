@@ -1,16 +1,18 @@
 package se.alipsa.matrix.gsheets
 
-import groovy.json.JsonSlurper
+import groovy.transform.PackageScope
 
 import com.google.api.client.googleapis.javanet.GoogleNetHttpTransport
 import com.google.api.client.json.gson.GsonFactory
 import com.google.api.services.oauth2.Oauth2
 import com.google.api.services.sheets.v4.SheetsScopes
+import com.google.auth.oauth2.GoogleAuthUtils
 import com.google.auth.oauth2.GoogleCredentials
 
 import se.alipsa.matrix.core.util.Logger
 
 import java.security.GeneralSecurityException
+import java.util.function.Supplier
 
 /**
  * Obtains Google Cloud Application Default Credentials (ADC) for Google Sheets operations.
@@ -42,8 +44,36 @@ class GsAuthenticator {
 
   private static final String PROP_USER_HOME = 'user.home'
 
-  // The location where gcloud stores Application Default Credentials
-  static final File ADC_FILE_PATH = new File(System.getProperty(PROP_USER_HOME), '.config/gcloud/application_default_credentials.json')
+  @PackageScope
+  static Supplier<String> adcPathSupplier = { GoogleAuthUtils.getWellKnownCredentialsPath() } as Supplier<String>
+
+  /**
+   * Compatibility snapshot of the upstream default ADC path, or null when unavailable.
+   * @deprecated Paths are resolved lazily for each operation; this snapshot is not authoritative.
+   */
+  @Deprecated
+  static final File ADC_FILE_PATH = optionalAdcFile()
+
+  /** Resolves the upstream default ADC location without caching a previous operation's path. */
+  @SuppressWarnings('CatchRuntimeException')
+  @PackageScope
+  static File defaultAdcFile(String operation) {
+    try {
+      new File(adcPathSupplier.get())
+    } catch (RuntimeException e) {
+      throw new SheetOperationException(operation, null, e)
+    }
+  }
+
+  @SuppressWarnings('ReturnNullFromCatchBlock')
+  private static File optionalAdcFile() {
+    try {
+      return defaultAdcFile('resolve default ADC')
+    } catch (SheetOperationException e) {
+      log.debug('Default ADC location is unavailable', e)
+      return null
+    }
+  }
 
   // A caller-registered OAuth 2.0 "Desktop app" client, used in place of gcloud's shared
   // default client. Google blocks sensitive scopes (e.g. spreadsheets, drive) for that
@@ -113,7 +143,7 @@ class GsAuthenticator {
     } catch (IOException e) {
       // This can be thrown if ADC file is not found or if refresh token is invalid.
       if (verbose) {
-        if (ADC_FILE_PATH.exists()) {
+        if (optionalAdcFile()?.exists()) {
           log.info '⚠️ Refresh token is invalid. A new login is required.'
         }
       }
@@ -124,17 +154,16 @@ class GsAuthenticator {
   /**
    * Applies the configured quota project to the credentials, if any: the
    * {@code GOOGLE_CLOUD_QUOTA_PROJECT} env var, then {@code GOOGLE_CLOUD_PROJECT}, then the
-   * {@code quota_project_id} recorded in the ADC file.
+   * quota project already present on the selected credentials.
    */
   private static GoogleCredentials applyQuotaProject(GoogleCredentials credentials, boolean verbose = false) {
-    String qp = System.getenv('GOOGLE_CLOUD_QUOTA_PROJECT') ?: System.getenv(ENV_GOOGLE_CLOUD_PROJECT)
-    if (!qp && ADC_FILE_PATH.exists()) {
-      try {
-        Map json = new JsonSlurper().parseText(ADC_FILE_PATH.getText('UTF-8')) as Map
-        qp = json?.quota_project_id as String
-      } catch (ignored) {
-      }
-    }
+    applyQuotaProject(credentials, System.getenv(), verbose)
+  }
+
+  /** Applies explicit environment overrides without consulting a different credential file. */
+  @PackageScope
+  static GoogleCredentials applyQuotaProject(GoogleCredentials credentials, Map<String, String> environment, boolean verbose = false) {
+    String qp = environment.get('GOOGLE_CLOUD_QUOTA_PROJECT') ?: environment.get(ENV_GOOGLE_CLOUD_PROJECT)
     if (qp) {
       credentials = credentials.createWithQuotaProject(qp)
       if (verbose) {
@@ -156,6 +185,7 @@ class GsAuthenticator {
 
   @SuppressWarnings('UnnecessaryGString')
   private static boolean runGcloudLogin(List<String> requestedScopes, boolean gcloudAvailable) {
+    GsAuthUtils.warnDefaultAdcOverride()
     List<String> scopes = normalizeScopesForGcloud(requestedScopes)
     if (gcloudAvailable) {
       try {
@@ -405,11 +435,12 @@ class GsAuthenticator {
   }
 
   private static GoogleCredentials freshAdcCredentials(List<String> scopes) {
-    if (!ADC_FILE_PATH.exists()) {
+    File adcFile = defaultAdcFile('reload default ADC')
+    if (!adcFile.exists()) {
       return null
     }
     try {
-      GoogleCredentials credentials = ADC_FILE_PATH.withInputStream { InputStream input ->
+      GoogleCredentials credentials = adcFile.withInputStream { InputStream input ->
         GoogleCredentials.fromStream(input).createScoped(scopes)
       } as GoogleCredentials
       credentials = applyQuotaProject(credentials)
@@ -423,8 +454,8 @@ class GsAuthenticator {
 
   private static boolean isCommandAvailable(String command) {
     try {
-      def osName = System.getProperty('os.name').toLowerCase()
-      def processBuilder = osName.contains('win') ?
+      def osName = System.getProperty('os.name').toLowerCase(Locale.US)
+      def processBuilder = osName.contains('windows') ?
           new ProcessBuilder('where', command) :
           new ProcessBuilder('which', command)
       def process = processBuilder.start()
