@@ -14,14 +14,26 @@ class JsonReadOptions {
   private static final String OPT_CHARSET = 'charset'
   private static final String OPT_MATRIX_NAME = 'matrixname'
   private static final String OPT_TYPES = 'types'
+  private static final String OPT_ALLOW_DUPLICATE_PROPERTIES = 'allowDuplicateProperties'
 
+  boolean allowDuplicateProperties = false
   Charset charset = StandardCharsets.UTF_8
   String matrixName = null
   List<Class> types = null
   String dateTimeFormat = null
 
+  /**
+   * Allows repeated JSON property names for trusted input, keeping the last value.
+   * @param value true to disable duplicate detection (default false)
+   * @return this options instance
+   */
+  JsonReadOptions allowDuplicateProperties(boolean value) {
+    this.allowDuplicateProperties = value
+    this
+  }
+
   JsonReadOptions charset(Charset value) {
-    this.charset = value
+    this.charset = Objects.requireNonNull(value, 'charset cannot be null')
     this
   }
 
@@ -76,6 +88,11 @@ class JsonReadOptions {
   static JsonReadOptions fromMap(Map<String, ?> options) {
     JsonReadOptions result = new JsonReadOptions()
     Map<String, Object> normalized = OptionMaps.normalizeKeys(options)
+    Boolean allowDuplicates = OptionMaps.booleanValueOrNull(normalized.get(OPT_ALLOW_DUPLICATE_PROPERTIES.toLowerCase(Locale.ROOT)),
+        OPT_ALLOW_DUPLICATE_PROPERTIES)
+    if (allowDuplicates != null) {
+      result.allowDuplicateProperties(allowDuplicates)
+    }
     if (normalized.containsKey(OPT_CHARSET)) {
       Object value = normalized.get(OPT_CHARSET)
       if (value instanceof Charset) {
@@ -127,7 +144,7 @@ class JsonReadOptions {
   }
 
   Map<String, ?> toMap() {
-    Map<String, Object> m = [charset: (Object) charset]
+    Map<String, Object> m = [charset: (Object) charset, allowDuplicateProperties: allowDuplicateProperties]
     if (matrixName != null) {
       m.matrixName = matrixName
     }
@@ -146,6 +163,7 @@ class JsonReadOptions {
 
   static List<OptionDescriptor> descriptors() {
     [
+        new OptionDescriptor(OPT_ALLOW_DUPLICATE_PROPERTIES, Boolean, String.valueOf(Boolean.FALSE), 'Allow duplicate property names in trusted JSON (last value wins)'),
         new OptionDescriptor(OPT_CHARSET, Charset, 'UTF-8', 'The character encoding to use when reading JSON'),
         new OptionDescriptor('matrixName', String, null, 'Override the name for the resulting Matrix (default: derived from filename). Also accepted as tableName'),
         new OptionDescriptor(OPT_TYPES, List, null, 'List of column types for automatic conversion after parsing'),

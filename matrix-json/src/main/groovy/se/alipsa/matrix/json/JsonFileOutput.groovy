@@ -13,6 +13,7 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFileAttributeView
 import java.nio.file.attribute.PosixFileAttributes
+import java.nio.file.attribute.PosixFilePermissions
 
 /** Serializes JSON file output before replacing its destination. */
 @PackageScope
@@ -29,12 +30,12 @@ final class JsonFileOutput {
   static void write(Path path, Closure<?> serialize) {
     Path target = targetPath(path)
     Files.createDirectories(target.parent)
+    target = target.parent.toRealPath().resolve(target.fileName)
     Path temporary = target.resolveSibling(".matrix-json-${UUID.randomUUID()}.tmp")
     Throwable primary = null
     boolean created = false
     try {
-      SeekableByteChannel outputChannel = Files.newByteChannel(temporary,
-          StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+      SeekableByteChannel outputChannel = openTemporary(target, temporary)
       created = true
       outputChannel.withCloseable { SeekableByteChannel channel ->
         preservePermissions(target, temporary)
@@ -80,7 +81,23 @@ final class JsonFileOutput {
     if (Files.exists(path) && !Files.isWritable(path)) {
       throw new IOException("Output path '${path}' is not writable")
     }
-    Files.exists(path) ? path.toRealPath() : path.toAbsolutePath().normalize()
+    Files.exists(path) ? path.toRealPath() : path.toAbsolutePath()
+  }
+
+  /**
+   * Creates the temporary file with private initial permissions for existing POSIX targets.
+   * @param target final output path
+   * @param temporary temporary sibling to create
+   * @return the owned write channel; its creation is exclusive
+   */
+  @PackageScope
+  static SeekableByteChannel openTemporary(Path target, Path temporary) {
+    Set<StandardOpenOption> options = EnumSet.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+    if (Files.exists(target) && Files.getFileAttributeView(target, PosixFileAttributeView) != null) {
+      return Files.newByteChannel(temporary, options,
+          PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString('rw-------')))
+    }
+    Files.newByteChannel(temporary, options)
   }
 
   private static void preservePermissions(Path target, Path temporary) {
@@ -90,8 +107,12 @@ final class JsonFileOutput {
     PosixFileAttributes original = Files.readAttributes(target, PosixFileAttributes)
     PosixFileAttributes created = Files.readAttributes(temporary, PosixFileAttributes)
     if (original.owner() != created.owner()) {
-      throw new IOException("Cannot replace JSON target '${target}': POSIX owner mismatch " +
-          "(target=${original.owner()}, temporary=${created.owner()})")
+      try {
+        Files.setOwner(temporary, original.owner())
+      } catch (IOException | UnsupportedOperationException failure) {
+        throw new IOException("Cannot replace JSON target '${target}': POSIX owner mismatch " +
+            "(target=${original.owner()}, temporary=${created.owner()}); cannot restore owner", failure)
+      }
     }
     if (original.group() != created.group()) {
       try {
@@ -101,7 +122,10 @@ final class JsonFileOutput {
       }
     }
     PosixFileAttributes restored = Files.readAttributes(temporary, PosixFileAttributes)
-    if (restored.owner() != original.owner() || restored.group() != original.group()) {
+    if (restored.owner() != original.owner()) {
+      throw new IOException("Cannot restore POSIX owner for JSON target '${target}': ${original.owner()}")
+    }
+    if (restored.group() != original.group()) {
       throw new IOException("Cannot preserve POSIX group for JSON target '${target}': ${original.group()}")
     }
     Files.setPosixFilePermissions(temporary, original.permissions())

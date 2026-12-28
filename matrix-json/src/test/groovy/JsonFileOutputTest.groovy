@@ -191,6 +191,20 @@ class JsonFileOutputTest {
   }
 
   @Test
+  @EnabledOnOs([OS.MAC, OS.LINUX])
+  void resolvesNewOutputParentThroughSymlinksBeforeDotDot() {
+    Path logical = Files.createDirectory(directory.resolve('logical'))
+    Path actual = Files.createDirectories(directory.resolve('physical/deep'))
+    Files.createSymbolicLink(logical.resolve('link'), actual)
+    Path requested = logical.resolve('link/../out.json')
+    Path expected = directory.resolve('physical/out.json')
+    assertFalse(Files.exists(requested))
+    JsonWriter.write(Matrix.builder().data(a: [1]).build()).to(requested)
+    assertEquals('[{"a":1}]', Files.readString(expected))
+    assertFalse(Files.exists(logical.resolve('out.json')))
+  }
+
+  @Test
   @EnabledOnOs(OS.WINDOWS)
   void refusesWindowsSharingViolationsAndReadOnlyTargets() {
     Path file = directory.resolve('out.json')

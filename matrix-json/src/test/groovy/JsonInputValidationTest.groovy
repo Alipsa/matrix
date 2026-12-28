@@ -103,7 +103,7 @@ class JsonInputValidationTest {
       [
           [file.toString(), { JsonReader.read(file) }],
           [file.toString(), { JsonReader.read(file.toFile()) }],
-          [file.toUri().path, { JsonReader.read(file.toUri().toURL()) }],
+          [file.toUri().toURL().toExternalForm(), { JsonReader.read(file.toUri().toURL()) }],
           ['InputStream', { JsonReader.read(new ByteArrayInputStream(bytes)) }],
           [file.toString(), { new JsonFormatProvider().read(file.toFile(), [:]) }]
       ].each { List testCase ->

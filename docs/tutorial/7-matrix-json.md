@@ -286,3 +286,8 @@ flattening, stream ownership, and file replacement compatibility costs, see the
 [matrix-json input/output contract](../../matrix-json/README.md#input-validation-and-stream-ownership).
 The file replacement policy applies to SPI `matrix.write(file)` too. A caller-owned
 Writer is the explicit in-place alternative, with the truncation risks documented there.
+
+Trusted-input reads can explicitly skip duplicate detection with
+`Matrix.read([allowDuplicateProperties: true], new File('trusted.json'))` or
+`JsonReader.read(jsonText, true)`. The default is `false`; opting out keeps the last
+property value and leaves decoding, flattening collision, and document validation active.

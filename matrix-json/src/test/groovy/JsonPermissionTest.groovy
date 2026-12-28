@@ -35,7 +35,17 @@ class JsonPermissionTest {
 
   @Test
   void restoresGroupBeforeSerializationAndKeepsSubsequentAccess() {
-    Path target = fixture('group-success')
+    verifySuccessfulReplacement(fixture('group-success'))
+  }
+
+  @Test
+  void restoresOwnerForPrivilegedWriter() {
+    Path target = fixture('owner-success')
+    assertEquals('0', System.getProperty('matrix.json.permissionExpectedUid'))
+    verifySuccessfulReplacement(target)
+  }
+
+  private static void verifySuccessfulReplacement(Path target) {
     def original = metadata(target)
     assertTrue(Files.isWritable(target))
     boolean observed = false

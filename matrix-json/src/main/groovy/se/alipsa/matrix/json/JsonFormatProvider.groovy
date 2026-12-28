@@ -34,21 +34,21 @@ class JsonFormatProvider extends AbstractFormatProvider {
   @Override
   Matrix read(File file, Map<String, ?> options) {
     JsonReadOptions readOptions = JsonReadOptions.fromMap(options)
-    Matrix result = JsonReader.read(file, readOptions.charset)
+    Matrix result = JsonReader.read(file, readOptions.charset, readOptions.allowDuplicateProperties)
     applyReadOptions(result, readOptions)
   }
 
   @Override
   Matrix read(URL url, Map<String, ?> options) {
     JsonReadOptions readOptions = JsonReadOptions.fromMap(options)
-    Matrix result = JsonReader.read(url, readOptions.charset)
+    Matrix result = JsonReader.read(url, readOptions.charset, readOptions.allowDuplicateProperties)
     applyReadOptions(result, readOptions)
   }
 
   @Override
   Matrix read(InputStream is, Map<String, ?> options) {
     JsonReadOptions readOptions = JsonReadOptions.fromMap(options)
-    Matrix result = JsonReader.read(is, readOptions.charset)
+    Matrix result = JsonReader.read(is, readOptions.charset, readOptions.allowDuplicateProperties)
     applyReadOptions(result, readOptions)
   }
 

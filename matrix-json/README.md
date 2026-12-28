@@ -265,8 +265,10 @@ Byte inputs default to UTF-8. An explicit `charset` is always honored, with no
 Jackson byte-encoding autodetection. Malformed **or unmappable** bytes (including, for
 example, undefined windows-1252 bytes) raise `IllegalArgumentException` naming the
 charset and source, with the original decoding failure retained in the cause chain.
-This applies inside and after the JSON array. URL labels omit user-info, query, and
-fragment. Reader-originated decoding failures identify `Reader` and an unknown charset.
+This applies inside and after the JSON array. URL labels preserve raw path escaping and omit user-info, query, and
+fragment; opaque/non-RFC URL failures identify the protocol without reinterpreting
+nested URL components. Labels are computed only for decoding errors, so jar/classpath
+resource URLs remain readable. Null charsets are rejected before sources are opened. Reader-originated decoding failures identify `Reader` and an unknown charset.
 Caller-supplied Readers and InputStreams are closed on success and failure.
 
 One decoded `U+FEFF` at absolute offset zero is removed for byte, Reader, and String
@@ -278,7 +280,33 @@ BOM-only input becomes empty input and raises `Expected JSON array, got null`. B
 characters inside string values are preserved.
 
 Duplicate property names within one object, including escaped equivalent names, raise
-Jackson `StreamReadException`. Names may repeat in different rows/objects. Distinct
+Jackson `StreamReadException` by default. Names may repeat in different rows/objects.
+For trusted large inputs, set `allowDuplicateProperties` to `true` (default `false`)
+to skip duplicate detection and keep the last value. Option maps accept a Boolean
+or case-insensitive `true`/`false` text; null retains the default and other values fail.
+Strict charset decoding, array validation, trailing-content checks, and flattened-path
+collision detection remain active. Parser configuration is isolated between reads.
+
+```groovy
+import se.alipsa.matrix.core.Matrix
+import se.alipsa.matrix.json.JsonReader
+import se.alipsa.matrix.json.JsonReadOptions
+import java.nio.charset.StandardCharsets
+
+String json = '[{"a":1,"a":2}]'
+Matrix trusted = JsonReader.read(json, true)
+assert trusted[0, 'a'] == 2
+// Byte sources take the charset before the optional boolean (UTF-8 remains the default).
+File input = new File('trusted.json')
+input.setText(json, 'UTF-8')
+Matrix data = JsonReader.read(input, StandardCharsets.UTF_8, true)
+Matrix viaSpi = Matrix.read(new JsonReadOptions().allowDuplicateProperties(true).toMap(),
+    input)
+```
+
+String/readString/Reader overloads take the optional boolean as their second argument;
+File/Path/URL/InputStream/readFile/readUrl take it after the charset. The default is
+`false` everywhere. The option is also listed by `Matrix.listReadOptions('json')`. Distinct
 keys colliding after flattening still raise `IllegalArgumentException`.
 Empty-key object segments are preserved: `{"":{"a":1}}` produces `.a`, while
 `{"a":{"":1}}` produces `a.`. A root `""` scalar column remains supported and
@@ -298,9 +326,13 @@ failure. File encoding retains replacement of lone UTF-16 surrogates with `?`.
 
 The target must be writable and its parent directory must permit creating/replacing
 files. Existing symlinks are followed and retained; dangling symlinks are rejected.
-On POSIX, foreign-owned targets are refused. For targets owned by the writing user,
-the temporary file's group is restored to the target group; failure to restore it
-refuses the export. Successful replacements retain POSIX owner/group/mode. New output
+For existing POSIX targets the temporary file is created atomically with private
+0600 permissions, preventing another user from opening a permissive temporary file
+before it is tightened. Original ownership and group are restored where the writing
+process has permission (including privileged writers). A failed owner/group restoration
+refuses the export and preserves the original. Final permissions are applied before
+serialization. New output parents are resolved through the filesystem, preserving
+symlink/`..` traversal rather than lexically normalizing it. Successful replacements retain POSIX owner/group/mode. New output
 files use normal creation permissions and the process umask. ACLs/extended attributes
 may change, and replacement breaks hard-link sharing. Windows open handles that deny
 delete/rename sharing cause failure with the original target retained.
