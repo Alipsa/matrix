@@ -1,6 +1,7 @@
 package spreadsheet
 
 import static org.junit.jupiter.api.Assertions.assertEquals
+import static org.junit.jupiter.api.Assertions.assertThrows
 import static org.junit.jupiter.api.Assertions.assertTrue
 
 import org.junit.jupiter.api.Test
@@ -10,6 +11,78 @@ import se.alipsa.matrix.spreadsheet.SpreadsheetImporter
 import se.alipsa.matrix.spreadsheet.SpreadsheetReader
 
 class FExcelImporterSparseTest {
+
+  @Test
+  void boundedReadTerminatesBeforeUnselectedLaterRows() {
+    File source = XlsxTestUtil.createXlsx { ws ->
+      ws.with {
+        value(0, 0, 'a')
+        value(1, 0, 1)
+        value(2, 0, 2)
+      }
+    }
+    // inject malformed XML at row 4: any full-sheet parse must fail on it
+    String sheetXml = OdsTestUtil.readEntry(source, 'xl/worksheets/sheet1.xml')
+    String broken = sheetXml.replace('</sheetData>',
+        '<row r="4"><c r="A4" t="inlineStr"><is><t>oops</c></row></sheetData>')
+    assertTrue(broken != sheetXml)
+    File file = XlsxTestUtil.rewriteEntries(source, ['xl/worksheets/sheet1.xml': broken])
+
+    // bounded import of rows 1..2 must not parse the broken row
+    Matrix bounded = SpreadsheetImporter.importSpreadsheet(file.absolutePath, 1, 1, 2, 1, 1, true)
+    assertEquals(['a'], bounded.columnNames())
+    assertEquals(['1'], bounded.row(0)*.toPlainString())
+
+    // sanity: importing the broken row still fails, proving the fixture is genuinely invalid
+    assertThrows(Exception) {
+      SpreadsheetImporter.importSpreadsheet(file.absolutePath, 1, 1, 4, 1, 1, true)
+    }
+  }
+
+  @Test
+  void boundedReadPreservesInteriorGapsAndClosesTheStream() {
+    File file = XlsxTestUtil.createXlsx { ws ->
+      ws.with {
+        value(0, 0, 'a')
+        value(1, 0, 1)
+        value(3, 0, 4)
+        value(4, 0, 5)
+      }
+    }
+    CloseTrackingInputStream input = new CloseTrackingInputStream(file)
+    Matrix matrix = se.alipsa.matrix.spreadsheet.fastexcel.FExcelImporter.create()
+        .importSpreadsheet(input, 'Sheet1', 2, 4, 1, 1, false)
+    assertEquals(['1', null, '4'], matrix.column('c1').collect { it == null ? null : it.toPlainString() })
+    assertTrue(input.closed, 'stream must be closed after the bounded import completes')
+  }
+
+  @Test
+  void boundedReadBeyondExistingDataReturnsEmptySelection() {
+    File file = XlsxTestUtil.createXlsx { ws ->
+      ws.with {
+        value(0, 0, 'a')
+        value(1, 0, 1)
+      }
+    }
+    Matrix matrix = SpreadsheetImporter.importSpreadsheet(file.absolutePath, 1, 10, 12, 1, 1, true)
+    assertEquals(0, matrix.rowCount())
+  }
+
+  /** FileInputStream that records whether it has been closed. */
+  private static class CloseTrackingInputStream extends FileInputStream {
+
+    boolean closed = false
+
+    CloseTrackingInputStream(File file) throws FileNotFoundException {
+      super(file)
+    }
+
+    @Override
+    void close() throws IOException {
+      closed = true
+      super.close()
+    }
+  }
 
   @Test
   void blankHeaderCellsAndShortHeadersGetGeneratedNames() {
@@ -58,8 +131,35 @@ class FExcelImporterSparseTest {
   }
 
   @Test
-  void blankFirstRowIsRetainedWhenItIsNotTheHeader() {
+  void blankHeaderNamesAreRelativeToTheSelectedRange() {
     File file = XlsxTestUtil.createXlsx { ws ->
+      ws.value(0, 1, 'b')
+      ws.value(1, 1, 1); ws.value(1, 2, 2); ws.value(1, 3, 3)
+    }
+    Matrix withHeader = SpreadsheetImporter.importSpreadsheet(file.absolutePath, 1, 1, 2, 2, 4, true)
+    assertEquals(['b', 'c2', 'c3'], withHeader.columnNames())
+
+    Matrix headerless = SpreadsheetImporter.importSpreadsheet(file.absolutePath, 1, 1, 2, 2, 4, false)
+    assertEquals(['c1', 'c2', 'c3'], headerless.columnNames())
+  }
+
+  @Test
+  void duplicateHeadersAreUniquifiedWithoutHidingValues() {
+    File file = XlsxTestUtil.createXlsx { ws ->
+      ws.value(0, 0, 'x'); ws.value(0, 1, 'x'); ws.value(0, 2, 'x1')
+      ws.with {
+        value(1, 0, 1)
+        value(1, 1, 2)
+        value(1, 2, 3)
+      }
+    }
+    Matrix matrix = SpreadsheetImporter.importSpreadsheet(file.absolutePath, 1, 1, 2, 1, 3, true)
+    assertEquals(['x', 'x1', 'x11'], matrix.columnNames())
+    assertEquals([1, 2, 3]*.toBigDecimal(), matrix.row(0)*.toBigDecimal())
+  }
+
+  @Test
+  void blankFirstRowIsRetainedWhenItIsNotTheHeader() {    File file = XlsxTestUtil.createXlsx { ws ->
       ws.value(1, 0, 'x'); ws.value(1, 1, 'y')
     }
     Matrix matrix = SpreadsheetImporter.importSpreadsheet(file.absolutePath, 1, 1, 2, 1, 2, false)

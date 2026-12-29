@@ -227,19 +227,43 @@ class FOdsImporter implements Importer {
           .rows([])
           .build()
     }
-    def header = buildHeaderRow(sheet, firstRowAsColNames)
+    int width = sheet.columnCount > 0 ? sheet.columnCount : maxRowWidth(sheet)
+    List<String> header = buildHeaderRow(sheet, firstRowAsColNames, width)
+    List<List> rows = new ArrayList<>(sheet.size())
+    for (List<?> row : sheet) {
+      rows.add(normalizeRow(row, width))
+    }
     Matrix.builder()
     .matrixName(sheet.sheetName)
     .columnNames(header)
-    .rows(sheet as List<List>)
+    .rows(rows)
     .build()
   }
 
-  private static List<String> buildHeaderRow(Sheet sheet, boolean firstRowHasColumnNames) {
-    if (firstRowHasColumnNames) {
-      return ListConverter.toStrings(sheet.remove(0))
+  private static int maxRowWidth(Sheet sheet) {
+    int width = 0
+    for (List<?> row : sheet) {
+      width = Math.max(width, row?.size() ?: 0)
     }
-    SpreadsheetUtil.createColumnNames(sheet.first().size())
+    width
+  }
+
+  private static List<Object> normalizeRow(List<?> row, int width) {
+    List<Object> normalized = new ArrayList<>(width)
+    if (row != null) {
+      normalized.addAll(row.subList(0, Math.min(width, row.size())))
+    }
+    while (normalized.size() < width) {
+      normalized.add(null)
+    }
+    normalized
+  }
+
+  private static List<String> buildHeaderRow(Sheet sheet, boolean firstRowHasColumnNames, int width) {
+    if (firstRowHasColumnNames) {
+      return SpreadsheetUtil.normalizeHeaderNames(ListConverter.toStrings(sheet.remove(0)), width)
+    }
+    SpreadsheetUtil.createColumnNames(width)
   }
 
 }

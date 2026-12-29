@@ -10,25 +10,27 @@ import se.alipsa.matrix.core.Matrix
 import se.alipsa.matrix.core.ValueConverter
 import se.alipsa.matrix.core.util.Logger
 import se.alipsa.matrix.spreadsheet.SpreadsheetUtil
+import se.alipsa.matrix.spreadsheet.SpreadsheetWriteUtil
 
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZonedDateTime
 
-// When compiled statically, Groovy generates direct bytecode for sheet.style(row, col).format(...).set()
-// which triggers an IllegalAccessError at runtime because GenericStyleSetter is
-// package-private inside org.dhatim.fastexcel. Dynamic dispatch uses reflection/
-// metaclass invocation which bypasses this restriction. Re-evaluate if fastexcel
-// ever makes GenericStyleSetter public.
+// The fastexcel style calls (sheet.style(row, col).format(...).set() and
+// sheet.range(...).style().format(...).set()) are compiled dynamically: when compiled
+// statically, Groovy generates direct bytecode for those calls which triggers an
+// IllegalAccessError at runtime because GenericStyleSetter is package-private inside
+// org.dhatim.fastexcel. Dynamic dispatch uses reflection/metaclass invocation which
+// bypasses this restriction. Re-evaluate if fastexcel ever makes GenericStyleSetter public.
 /**
  * Exports Matrix data to Excel (.xlsx) files using the FastExcel library.
  */
-@CompileDynamic
 class FExcelExporter {
 
   private static final Logger log = Logger.getLogger(FExcelExporter)
   private static final String DEFAULT_START = 'A1'
+  private static final String DATE_FORMAT = 'yyyy-MM-dd'
   private static final String DATETIME_FORMAT = 'yyyy-MM-dd HH:mm:ss.SSS'
   private static final String APPEND_NOT_SUPPORTED = 'Appending to an existing Excel file is not supported by FExcelExporter. Use FExcelAppender or SpreadsheetWriter for append/replace operations.'
   static final String APP_NAME = 'matrix-spreadsheet'
@@ -157,16 +159,29 @@ class FExcelExporter {
     int colOffset = startPosition.column - 1
     def names = data.columnNames()
     for (int i = 0; i < names.size(); i++) {
-      sheet.value(rowOffset, colOffset + i, names[i])
+      sheet.value(rowOffset, colOffset + i, SpreadsheetUtil.dropForbiddenXmlChars(names[i]))
     }
 
     data.columns().eachWithIndex { Column column, int c ->
       Class type = column.type
       int col = colOffset + c
+      boolean concreteType = SpreadsheetWriteUtil.isConcreteCellType(type)
       column.eachWithIndex { Object entry, int r ->
         int row = rowOffset + r + 1
         if (entry == null) {
           // do nothing
+          return
+        }
+        if (!concreteType) {
+          // Object/mixed column: classify the actual value so numbers, booleans and
+          // dates keep their cell representation instead of becoming text
+          SpreadsheetWriteUtil.ValueClassification classification = SpreadsheetWriteUtil.classifyValue(entry)
+          writeClassifiedValue(sheet, row, col, entry, classification)
+          String cellFormat = SpreadsheetWriteUtil.formatFor(classification, DATE_FORMAT, DATETIME_FORMAT)
+          if (cellFormat != null) {
+            // per-cell date style: numeric and text cells in the same column stay unformatted
+            applyCellFormat(sheet, row, col, cellFormat)
+          }
         } else if (Number.isAssignableFrom(type)) {
           sheet.value(row, col, ValueConverter.asNumber(entry))
         } else if (type in [byte, Byte]) {
@@ -184,19 +199,46 @@ class FExcelExporter {
         } else if (Date.isAssignableFrom(type)) {
           sheet.value(row, col, SpreadsheetUtil.toLocalDateTime(entry as Date))
         } else {
-          sheet.value(row, col, String.valueOf(entry))
+          sheet.value(row, col, SpreadsheetUtil.dropForbiddenXmlChars(String.valueOf(entry)))
         }
       }
       String format = columnFormat(type)
       if (format != null && data.rowCount() > 0) {
-        sheet.range(rowOffset + 1, col, rowOffset + data.rowCount(), col).style().format(format).set()
+        applyColumnFormat(sheet, rowOffset + 1, col, rowOffset + data.rowCount(), col, format)
       }
     }
   }
 
+  private static void writeClassifiedValue(Worksheet sheet, int row, int col, Object entry,
+                                           SpreadsheetWriteUtil.ValueClassification classification) {
+    switch (classification) {
+      case SpreadsheetWriteUtil.ValueClassification.NUMBER ->
+          sheet.value(row, col, ValueConverter.asNumber(entry))
+      case SpreadsheetWriteUtil.ValueClassification.BOOLEAN ->
+          sheet.value(row, col, ValueConverter.asBoolean(entry))
+      case SpreadsheetWriteUtil.ValueClassification.DATE ->
+          sheet.value(row, col, ValueConverter.asLocalDate(entry))
+      case SpreadsheetWriteUtil.ValueClassification.DATETIME ->
+          sheet.value(row, col, SpreadsheetWriteUtil.toLocalDateTime(entry))
+      default -> sheet.value(row, col, SpreadsheetUtil.dropForbiddenXmlChars(String.valueOf(entry)))
+    }
+  }
+
+  // Dynamic dispatch is required for the chained style call, see class-level comment
+  @CompileDynamic
+  private static void applyCellFormat(Worksheet sheet, int row, int col, String format) {
+    sheet.style(row, col).format(format).set()
+  }
+
+  // Dynamic dispatch is required for the chained style call, see class-level comment
+  @CompileDynamic
+  private static void applyColumnFormat(Worksheet sheet, int r1, int c1, int r2, int c2, String format) {
+    sheet.range(r1, c1, r2, c2).style().format(format).set()
+  }
+
   private static String columnFormat(Class type) {
     if (LocalDate.isAssignableFrom(type)) {
-      return 'yyyy-MM-dd'
+      return DATE_FORMAT
     }
     if (LocalDateTime.isAssignableFrom(type) || OffsetDateTime.isAssignableFrom(type)
         || ZonedDateTime.isAssignableFrom(type) || Date.isAssignableFrom(type)) {

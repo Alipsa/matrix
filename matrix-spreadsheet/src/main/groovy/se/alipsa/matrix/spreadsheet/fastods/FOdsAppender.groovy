@@ -214,7 +214,8 @@ class FOdsAppender {
 
   private static boolean handleTableStart(XMLStreamReader reader, XMLStreamWriter writer, Map<String, Matrix> requested,
                                            Map<String, String> positions, Set<String> replaced, Map<String, String> renamed, BaseTemplateCapture capture) {
-    String name = reader.getAttributeValue(TABLE_URN, 'name')?.trim()
+    // Keep the exact stored name: significant whitespace is part of the sheet identity
+    String name = reader.getAttributeValue(TABLE_URN, 'name')
     List<OdsXmlWriter.TableAttribute> tableAttributes = readAttributes(reader)
     capture.maybeStartCapturing(tableAttributes)
     String requestedName = name == null ? null : requested.keySet().find { String requestedKey -> requestedKey.equalsIgnoreCase(name) }

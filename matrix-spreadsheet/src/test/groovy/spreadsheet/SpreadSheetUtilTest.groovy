@@ -87,6 +87,67 @@ class SpreadSheetUtilTest {
     }
 
     @Test
+    void testCreateValidSheetNameDropsForbiddenControlChars() {
+        assertEquals('xy', SpreadsheetUtil.createValidSheetName('x\u0001y'))
+        // U+0000 and U+0003 are dropped like other forbidden chars, not replaced with a space
+        assertEquals('ab', SpreadsheetUtil.createValidSheetName('a\u0000b'))
+        assertEquals('ab', SpreadsheetUtil.createValidSheetName('a\u0003b'))
+        assertEquals('empty', SpreadsheetUtil.createValidSheetName('\u0001\u0002'))
+        assertEquals('empty', SpreadsheetUtil.createValidSheetName('\u0000'))
+        assertEquals('empty', SpreadsheetUtil.createValidSheetName('\u0003'))
+        // whitespace-only names are significant and preserved
+        assertEquals(' ', SpreadsheetUtil.createValidSheetName(' '))
+        assertEquals('   ', SpreadsheetUtil.createValidSheetName('   '))
+        // permitted XML characters (tab, newline, carriage return) are kept
+        assertEquals('a\tb\nc\rd', SpreadsheetUtil.createValidSheetName('a\tb\nc\rd'))
+    }
+
+    @Test
+    void testCreateValidSheetNameCleaningBeforeTruncationAndBoundaryRepair() {
+        // two forbidden controls followed by 40 a's -> 31 a's
+        assertEquals('a' * 31, SpreadsheetUtil.createValidSheetName('\u0001\u0002' + 'a' * 40))
+        // 30 a's, apostrophe, bbb: truncate to 31 exposes the apostrophe at the end -> space
+        assertEquals(('a' * 30) + ' ', SpreadsheetUtil.createValidSheetName(('a' * 30) + '\'' + 'bbb'))
+        // control followed by apostrophe: after removal the apostrophe is at both ends -> single space
+        assertEquals(' ', SpreadsheetUtil.createValidSheetName('\u0001\''))
+        // apostrophe exposed at the start by control removal
+        assertEquals(' ab', SpreadsheetUtil.createValidSheetName('\u0001\'ab'))
+        // truncation must not split a surrogate pair at the cut point
+        String emoji = '😀'
+        String truncated = SpreadsheetUtil.createValidSheetName('a' * 30 + emoji)
+        assertEquals(30, truncated.length())
+        String kept = SpreadsheetUtil.createValidSheetName('a' * 29 + emoji)
+        assertEquals(31, kept.length())
+        assertTrue(Character.isLowSurrogate(kept.charAt(30)))
+    }
+
+    @Test
+    void testCreateUniqueSheetNamesHandlesControlCleanedCollisions() {
+        assertEquals(['empty', 'empty1'], SpreadsheetUtil.createUniqueSheetNames(['\u0001', 'empty']))
+        // collision after truncation to reserve suffix room, surrogate-safe
+        String emoji = '😀'
+        String base = 'a' * 29 + emoji
+        List<String> names = SpreadsheetUtil.createUniqueSheetNames([base, base])
+        assertEquals(2, names.size())
+        names.each { String name ->
+            assertTrue(name.length() <= 31, "name exceeds 31 code units: ${name.length()}")
+            assertFalse(Character.isHighSurrogate(name.charAt(name.length() - 1)),
+                'name ends with an unpaired high surrogate')
+        }
+        assertEquals(base, names[0])
+        assertTrue(names[1].endsWith('1'))
+        assertNotEquals(names[0], names[1])
+        // duplicate long names where truncation exposes an apostrophe before the suffix
+        String apos = 'b' * 30 + '\''
+        List<String> aposNames = SpreadsheetUtil.createUniqueSheetNames([apos, apos])
+        assertEquals(('b' * 30) + ' ', aposNames[0])
+        aposNames.each { String name ->
+            assertFalse(name.endsWith('\''), 'name ends with an apostrophe')
+            assertFalse(name.startsWith('\''), 'name starts with an apostrophe')
+        }
+    }
+
+    @Test
     void testToLocalDateTimeHandlesSqlDates() {
         long millis = 1_700_000_000_000L
         def expected = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDateTime()

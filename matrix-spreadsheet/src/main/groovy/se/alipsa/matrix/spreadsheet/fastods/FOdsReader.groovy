@@ -101,13 +101,15 @@ class FOdsReader implements SpreadsheetReader {
 
   @Override
   int findLastRow(int sheetNum) {
-    Sheet sheet = readSheet(sheetNum, 1, Integer.MAX_VALUE, 1, 1)
+    // Scan all columns: a row with content in any column counts, even if column A is empty
+    Sheet sheet = readSheet(sheetNum, 1, Integer.MAX_VALUE, 1, Integer.MAX_VALUE)
     return sheet?.size() ?: 0
   }
 
   @Override
   int findLastRow(String sheetName) {
-    Sheet sheet = readSheet(sheetName, 1, Integer.MAX_VALUE, 1, 1)
+    // Scan all columns: a row with content in any column counts, even if column A is empty
+    Sheet sheet = readSheet(sheetName, 1, Integer.MAX_VALUE, 1, Integer.MAX_VALUE)
     return sheet?.size() ?: 0
   }
 
@@ -170,7 +172,7 @@ class FOdsReader implements SpreadsheetReader {
             if (xmlReader.isStartElement() && xmlReader.localName == 'table') {
               String name = xmlReader.getAttributeValue(TABLE_URN, 'name')
               if (name != null) {
-                names.add(name.trim())
+                names.add(name)
               }
             }
           }

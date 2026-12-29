@@ -5,12 +5,14 @@ import static se.alipsa.matrix.core.ListConverter.*
 
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
+import org.xml.sax.InputSource
 
 import se.alipsa.matrix.core.Matrix
 import se.alipsa.matrix.spreadsheet.SpreadsheetImporter
 import se.alipsa.matrix.spreadsheet.SpreadsheetReader
 import se.alipsa.matrix.spreadsheet.SpreadsheetUtil
 import se.alipsa.matrix.spreadsheet.SpreadsheetWriter
+import se.alipsa.matrix.spreadsheet.XmlSecurityUtil
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -22,6 +24,8 @@ import java.util.regex.Pattern
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
+
+import javax.xml.parsers.DocumentBuilderFactory
 
 class SpreadsheetWriterTest {
 
@@ -677,4 +681,75 @@ class SpreadsheetWriterTest {
     return styleMatcher.find() ? styleMatcher.group(1) : null
   }
 
+  @Test
+  void testWriteDropsForbiddenControlCharsFromCellAndHeaderText() {
+    Matrix dirty = Matrix.builder()
+        .rows([['x\u0002y', 'keep'], ['c\u0001d', 'a\tb\nc']])
+        .columnNames(['a\u0001b', 'ok'])
+        .types([Object, String])
+        .build()
+    ['.xlsx', '.ods'].each { String extension ->
+      File file = File.createTempFile('matrix-clean', extension)
+      file.delete()
+      file.deleteOnExit()
+      SpreadsheetWriter.write(dirty, file, 'Sheet1')
+
+      Matrix back = SpreadsheetImporter.importSpreadsheet(file, 'Sheet1')
+      assertEquals(['ab', 'ok'], back.columnNames())
+      assertEquals(['xy', 'keep'], back.row(0).toList())
+      assertEquals(['cd', 'a\tb\nc'], back.row(1).toList(), 'tab/newline/carriage return must be preserved')
+      assertWorkbookXmlValid(file)
+    }
+  }
+
+  @Test
+  void testWriteSanitizesSheetNameAndReturnedNameMatchesEnumeration() {
+    Matrix data = Matrix.builder().data(a: [1]).build()
+    ['.xlsx', '.ods'].each { String extension ->
+      File file = File.createTempFile('matrix-name', extension)
+      file.delete()
+      file.deleteOnExit()
+      String returned = SpreadsheetWriter.write(data, file, 'x\u0001y')
+      assertEquals('xy', returned)
+      SpreadsheetReader.Factory.create(file).withCloseable { SpreadsheetReader reader ->
+        assertEquals(['xy'], reader.sheetNames)
+      }
+      assertEquals(1, SpreadsheetImporter.importSpreadsheet(file, 'xy').rowCount())
+      assertWorkbookXmlValid(file)
+    }
+  }
+
+  @Test
+  void testWriteSanitizesAllControlSheetNameToEmptyFallback() {
+    Matrix data = Matrix.builder().data(a: [1]).build()
+    ['.xlsx', '.ods'].each { String extension ->
+      File file = File.createTempFile('matrix-name2', extension)
+      file.delete()
+      file.deleteOnExit()
+      String returned = SpreadsheetWriter.write(data, file, '\u0001\u0002')
+      assertEquals('empty', returned)
+      assertEquals(1, SpreadsheetImporter.importSpreadsheet(file, 'empty').rowCount())
+    }
+  }
+
+  private static void assertWorkbookXmlValid(File file) {
+    if (file.name.endsWith('.ods')) {
+      assertXmlValid(OdsTestUtil.readEntry(file, 'content.xml'))
+      return
+    }
+    new ZipFile(file).withCloseable { ZipFile zip ->
+      zip.entries().each { ZipEntry entry ->
+        if (entry.name.startsWith('xl/worksheets/') && entry.name.endsWith('.xml')) {
+          assertXmlValid(new String(zip.getInputStream(entry).bytes, StandardCharsets.UTF_8))
+        }
+      }
+    }
+  }
+
+  private static void assertXmlValid(String xml) {
+    DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance()
+    factory.setNamespaceAware(true)
+    XmlSecurityUtil.configureDocumentBuilderFactory(factory)
+    factory.newDocumentBuilder().parse(new InputSource(new StringReader(xml)))
+  }
 }

@@ -14,7 +14,7 @@ v_commons-text = "1.15.0"
 v_data-utils = "2.0.6"
 v_dom4j = "2.2.0"
 v_ejml = "0.46.1"
-v_fast-excel = "0.20.2"
+v_fast-excel = "0.20.4"
 v_fxsvgimage = "1.5.1"
 v_gi-swing = "0.4.1"
 v_google-api-client = "2.9.4"
@@ -52,6 +52,7 @@ v_pebble = "2.4.0"
 v_poi-ooxml = "6.0.0"
 v_progressbar = "0.10.2"
 v_slf4j = "2.0.20"
+v_stax2-api = "4.3.2"
 v_smile = "4.4.2"
 v_sods = "1.10.1"
 v_spotless-plugin = "8.10.4"
@@ -138,6 +139,7 @@ slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "v_slf4j" }
 slf4j-bom = { module = "org.slf4j:slf4j-bom", version.ref = "v_slf4j" }
 slf4j-jdk-platform-logging = { module = "org.slf4j:slf4j-jdk-platform-logging" }
 slf4j-simple = { module = "org.slf4j:slf4j-simple" }
+stax2-api = { module = "org.codehaus.woodstox:stax2-api", version.ref = "v_stax2-api" }
 smile-core = { module = "com.github.haifengl:smile-core", version.ref = "v_smile" }
 smile-plot = { module = "com.github.haifengl:smile-plot", version.ref = "v_smile" }
 sods = { module = "com.github.miachm.sods:SODS", version.ref = "v_sods" }

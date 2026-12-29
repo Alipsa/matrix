@@ -227,7 +227,7 @@ class OdsXmlWriter {
 
   private static void writeText(XMLStreamWriter writer, String value) {
     writer.writeStartElement(NS_TEXT, 'p', TEXT_URN)
-    writer.writeCharacters(value == null ? '' : value)
+    writer.writeCharacters(value == null ? '' : SpreadsheetUtil.dropForbiddenXmlChars(value))
     writer.writeEndElement()
   }
 

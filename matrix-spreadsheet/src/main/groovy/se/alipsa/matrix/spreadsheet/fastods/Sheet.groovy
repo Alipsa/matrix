@@ -7,6 +7,12 @@ class Sheet extends ArrayList<List<?>> {
 
   String name
 
+  /**
+   * The number of columns in the requested selection, or the width derived from the
+   * widest row for unbounded column reads. Used by importers to normalize sparse rows.
+   */
+  int columnCount = -1
+
   String getName() {
     name
   }

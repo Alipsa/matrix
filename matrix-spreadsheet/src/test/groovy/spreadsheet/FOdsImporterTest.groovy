@@ -179,6 +179,24 @@ class FOdsImporterTest {
   }
 
   @Test
+  void testStringValueAttributeThroughFacadeImport() {
+    File file = OdsTestUtil.createOds(OdsTestUtil.contentXml('''
+      <table:table table:name="Sheet1">
+        <table:table-row>
+          <table:table-cell office:value-type="string"><text:p>h1</text:p></table:table-cell>
+          <table:table-cell office:value-type="string"><text:p>h2</text:p></table:table-cell>
+        </table:table-row>
+        <table:table-row>
+          <table:table-cell office:value-type="string" office:string-value="stored"/>
+          <table:table-cell office:value-type="string"><text:p>plain</text:p></table:table-cell>
+        </table:table-row>
+      </table:table>'''))
+    Matrix m = FOdsImporter.create().importSpreadsheet(file.absolutePath, 'Sheet1', 1, 2, 1, 2, true)
+    assertEquals('stored', m[0, 0])
+    assertEquals('plain', m[0, 1])
+  }
+
+  @Test
   void testInvalidSheetNumberThrows() {
     URL url = this.getClass().getResource('/Book1.ods')
 

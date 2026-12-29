@@ -24,24 +24,21 @@ import javax.xml.stream.XMLStreamReader
  * Minimal stream reader that discards styles and only reads the content
  * into a list of rows. It is the default reader for fastods.
  *
- * <h2>Trailing Empty Row Handling</h2>
- * <p>ODS files often encode trailing empty rows with a large {@code table:number-rows-repeated}
- * attribute (e.g., 1048576 rows) to represent the "rest of the sheet". Without special handling,
- * this would cause massive memory consumption and slow processing.</p>
+ * <h2>Empty Row Handling</h2>
+ * <p>ODS files often encode blank regions with a {@code table:number-rows-repeated} attribute,
+ * frequently with a huge repeat count (e.g., 1048576 rows) to represent the "rest of the sheet".</p>
  *
- * <p>This reader uses a {@link #TRAILING_EMPTY_ROW_THRESHOLD} of 1000 rows. When an empty row
- * (all null values) has a repeat count exceeding this threshold, the reader stops processing
- * additional rows. This effectively treats such rows as "end of data" markers.</p>
- *
- * <p>This threshold was chosen to:</p>
+ * <p>This reader tracks empty rows as a pending logical count instead of materializing them
+ * eagerly:</p>
  * <ul>
- *   <li>Allow legitimate use cases with up to 1000 intentional empty rows</li>
- *   <li>Prevent runaway memory usage from ODS files with massive repeat counts</li>
- *   <li>Provide consistent, predictable behavior across different ODS generators</li>
+ *   <li>Interior empty rows (followed by populated rows inside the requested range) are
+ *   materialized as null rows so positional integrity is preserved, regardless of the gap size.</li>
+ *   <li>Trailing empty rows are omitted from unbounded reads, keeping memory and work bounded
+ *   regardless of the repeat count.</li>
+ *   <li>Bounded reads materialize exactly the requested {@code startRow}..{@code endRow} range,
+ *   clipping repeated blocks arithmetically; a range requesting only blank rows returns null rows.</li>
+ *   <li>Bounded reads terminate as soon as the requested end row has been passed.</li>
  * </ul>
- *
- * <p>If you have a valid use case requiring more than 1000 consecutive empty rows,
- * consider using explicit row ranges in your import call.</p>
  */
 final class OdsStreamDataReader extends OdsDataReader {
   private static final Logger log = Logger.getLogger(OdsStreamDataReader)
@@ -53,13 +50,6 @@ final class OdsStreamDataReader extends OdsDataReader {
   private static final ProfileStats PROFILE_STATS = Boolean.parseBoolean(System.getProperty('matrix.spreadsheet.ods.profile'))
       ? new RealProfileStats()
       : new NoOpProfileStats()
-
-  /**
-   * Maximum number of consecutive empty rows to expand before stopping.
-   * ODS files often encode trailing empty rows with huge repeat counts (e.g., 1048576).
-   * This threshold prevents runaway memory usage while allowing reasonable padding.
-   */
-  private static final int TRAILING_EMPTY_ROW_THRESHOLD = 1000
 
   private static final int DEFAULT_ROW_CAPACITY = 16
 
@@ -95,16 +85,17 @@ final class OdsStreamDataReader extends OdsDataReader {
       while (reader.hasNext()) {
         reader.next()
         if (reader.isStartElement() && reader.localName == EL_TABLE) {
-          String sheetName = reader.getAttributeValue(TABLE_URN, 'name').trim()
-          if (sheet == sheetName || sheet == sheetCount) {
+          // Keep the exact stored name: significant whitespace is part of the sheet identity
+          String sheetName = reader.getAttributeValue(TABLE_URN, 'name')
+          if (sheetName != null && (sheet == sheetName || sheet == sheetCount)) {
             // Reset rowCapacity for each sheet to learn its specific width
             rowCapacity = DEFAULT_ROW_CAPACITY
             Sheet s = processSheet(reader, startRow, endRow, startCol, endCol)
             if (s == null) {
               throw new FastOdsException("Failed to process '$sheet' in the ODS file")
             }
-            s.name = String.valueOf(sheet)
-            PROFILE_STATS.log(String.valueOf(sheet))
+            s.name = sheetName
+            PROFILE_STATS.log(sheetName)
             return s
           }
           sheetCount++
@@ -122,11 +113,21 @@ final class OdsStreamDataReader extends OdsDataReader {
 
     Sheet sheet = new Sheet()
     long sheetStart = System.nanoTime()
-    int rowCount = 1
+    // Logical position (1-indexed) of the first row of the current physical block.
+    long rowCount = 1
+    // Empty rows seen since the last populated row; not yet materialized.
+    long pendingEmptyRows = 0
+    // Logical position (1-indexed) of the first pending empty row.
+    long pendingStartRow = 1
+    int maxRowWidth = 0
+    boolean boundedColumns = endColumn != Integer.MAX_VALUE
+    boolean boundedRows = endRow != Integer.MAX_VALUE
+    // Width of materialized empty rows: null-padded to the requested slice when bounded
+    int emptyRowWidth = boundedColumns ? endColumn - startColumn + 1 : 0
     while (reader.hasNext() && !(reader.isEndElement() && reader.localName == EL_TABLE)) {
       if (reader.isStartElement() && reader.localName == EL_TABLE_ROW) {
         PROFILE_STATS.incrementPhysicalRows()
-        int repeatRows = asInteger(reader.getAttributeValue(tableUrn, 'number-rows-repeated') ?: 1)
+        int repeatRows = parseRepeatCount(reader.getAttributeValue(tableUrn, 'number-rows-repeated'))
 
         // Parse this physical row ONCE (consumes until </table-row>), using learned capacity
         List<Object> rowValues = processRow(reader, startColumn, endColumn, rowCapacity)
@@ -134,32 +135,40 @@ final class OdsStreamDataReader extends OdsDataReader {
         // Learn from actual row size for future rows
         rowCapacity = Math.max(rowCapacity, rowValues.size())
 
-        boolean isUnbounded = endRow == Integer.MAX_VALUE
-        boolean exceedsRequested = !isUnbounded && endRow > rowCount + repeatRows
-        if (repeatRows > TRAILING_EMPTY_ROW_THRESHOLD && (isUnbounded || exceedsRequested)) {
-          boolean isEmptyRow = rowValues == null || rowValues.isEmpty() || rowValues.every { it == null }
-          if (isEmptyRow) {
-            // ODS files often encode trailing empty rows with a huge repeat count.
-            // Stop here to avoid inflating row counts and memory usage.
+        long blockEnd = rowCount + repeatRows - 1
+        boolean isEmptyRow = rowValues.isEmpty() || rowValues.every { it == null }
+
+        if (isEmptyRow) {
+          if (boundedRows && blockEnd > endRow) {
+            // Block extends past the requested end: materialize the in-range part, then stop
+            flushEmptyRows(sheet, pendingEmptyRows, pendingStartRow, startRow, emptyRowWidth)
+            addEmptyRows(sheet, Math.max(0, endRow - Math.max(rowCount, startRow) + 1), emptyRowWidth)
+            pendingEmptyRows = 0
+            break
+          }
+          // Defer materialization: the block may be trailing padding that is never needed
+          if (pendingEmptyRows == 0) {
+            pendingStartRow = rowCount
+          }
+          pendingEmptyRows += repeatRows
+        } else {
+          flushEmptyRows(sheet, pendingEmptyRows, pendingStartRow, startRow, emptyRowWidth)
+          pendingEmptyRows = 0
+          long inRangeCount = boundedRows
+              ? Math.max(0, Math.min(blockEnd, endRow) - Math.max(rowCount, startRow) + 1)
+              : Math.max(0, repeatRows - (Math.max(rowCount, startRow) - rowCount))
+          for (int i = 0; i < inRangeCount; i++) {
+            sheet.add(new ArrayList<>(rowValues))
+            PROFILE_STATS.incrementLogicalRows()
+          }
+          maxRowWidth = Math.max(maxRowWidth, rowValues.size())
+          if (boundedRows && blockEnd > endRow) {
             break
           }
         }
-
-        // Replicate logically according to repeatRows
-        if (repeatRows == 1) {
-          if (rowCount >= startRow && rowCount <= endRow) {
-            sheet.add(rowValues)
-            PROFILE_STATS.incrementLogicalRows()
-          }
-          rowCount++
-        } else {
-          for (int i = 0; i < repeatRows; i++) {
-            if (rowCount >= startRow && rowCount <= endRow) {
-              sheet.add(new ArrayList<>(rowValues))
-              PROFILE_STATS.incrementLogicalRows()
-            }
-            rowCount++
-          }
+        rowCount = blockEnd + 1
+        if (boundedRows && rowCount > endRow) {
+          break
         }
         // don't call processRow again for the same physical row
       }
@@ -169,8 +178,60 @@ final class OdsStreamDataReader extends OdsDataReader {
         break
       }
     }
+    if (pendingEmptyRows > 0 && boundedRows && rowCount <= endRow) {
+      // Bounded read: trailing blank rows inside the requested range must be honored
+      flushEmptyRows(sheet, pendingEmptyRows, pendingStartRow, startRow, emptyRowWidth)
+    }
     PROFILE_STATS.addProcessSheetTime(System.nanoTime() - sheetStart)
+    // Thread the requested column width into the sheet so importers can normalize
+    // sparse rows to the full schema instead of letting trailing absent cells shrink it.
+    sheet.columnCount = boundedColumns ? endColumn - startColumn + 1 : maxRowWidth
     return sheet
+  }
+
+  /**
+   * Materialize pending empty rows, skipping rows that lie before the requested start row.
+   *
+   * @param sheet the sheet to add rows to
+   * @param pendingEmptyRows number of deferred empty rows
+   * @param pendingStartRow logical position of the first pending empty row
+   * @param startRow first row of the requested range
+   * @param rowWidth width of materialized rows, or 0 to add empty lists (unbounded column reads)
+   */
+  private static void flushEmptyRows(Sheet sheet, long pendingEmptyRows, long pendingStartRow, int startRow, int rowWidth) {
+    if (pendingEmptyRows <= 0) {
+      return
+    }
+    long skippedBeforeStart = Math.max(0, Math.min(pendingEmptyRows, startRow - pendingStartRow))
+    addEmptyRows(sheet, pendingEmptyRows - skippedBeforeStart, rowWidth)
+  }
+
+  private static void addEmptyRows(Sheet sheet, long count, int rowWidth) {
+    for (long i = 0; i < count; i++) {
+      if (rowWidth > 0) {
+        sheet.add(new ArrayList<>(Collections.nCopies(rowWidth, null)))
+      } else {
+        sheet.add([])
+      }
+      PROFILE_STATS.incrementLogicalRows()
+    }
+  }
+
+  private static int parseRepeatCount(String raw) {
+    if (raw == null) {
+      return 1
+    }
+    long value
+    try {
+      value = Long.parseLong(raw)
+    } catch (NumberFormatException e) {
+      throw new IllegalArgumentException("Invalid table:number-rows-repeated value '$raw'", e)
+    }
+    if (value < 1 || value > Integer.MAX_VALUE) {
+      throw new IllegalArgumentException(
+          "Invalid table:number-rows-repeated value '$raw': must be between 1 and ${Integer.MAX_VALUE}")
+    }
+    value as int
   }
 
   final static List<Object> processRow(final XMLStreamReader reader, final int startColumn, final int endColumn, final int initialCapacity) {
@@ -284,6 +345,8 @@ final class OdsStreamDataReader extends OdsDataReader {
           return extractDateValue(reader, officeUrn)
         case 'time':
           return extractTimeValue(reader, officeUrn)
+        case 'string':
+          return extractStringValue(reader, officeUrn, textUrn)
         default:
           // fall through to text extraction for unknown types
           break
@@ -342,6 +405,19 @@ final class OdsStreamDataReader extends OdsDataReader {
         throw new IllegalArgumentException("Invalid office:date-value '$v'", e)
       }
     }
+  }
+
+  /**
+   * Extract string value from the office:string-value attribute (ODF 1.3 §19.911), which
+   * holds the stored value and takes precedence over displayed paragraph text. When the
+   * attribute is absent, fall back to the text content of the cell (paragraphs/headings).
+   */
+  private static String extractStringValue(final XMLStreamReader reader, final String officeUrn, final String textUrn) {
+    String v = reader.getAttributeValue(officeUrn, 'string-value')
+    if (v != null) {
+      return v
+    }
+    extractTextContent(reader, textUrn)
   }
 
   /**

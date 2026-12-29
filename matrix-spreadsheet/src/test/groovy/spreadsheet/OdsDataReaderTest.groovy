@@ -70,6 +70,225 @@ class OdsDataReaderTest {
     }
   }
 
+  private static File odsWithGap(int gapRepeat) {
+    OdsTestUtil.createOds(OdsTestUtil.contentXml("""
+      <table:table table:name="Sheet1">
+        <table:table-row>
+          <table:table-cell office:value-type="string"><text:p>h1</text:p></table:table-cell>
+        </table:table-row>
+        <table:table-row table:number-rows-repeated="${gapRepeat}"/>
+        <table:table-row>
+          <table:table-cell office:value-type="string"><text:p>d1</text:p></table:table-cell>
+        </table:table-row>
+        <table:table-row>
+          <table:table-cell office:value-type="string"><text:p>d2</text:p></table:table-cell>
+        </table:table-row>
+      </table:table>"""))
+  }
+
+  @Test
+  void testDataAfterThousandAndOneBlankRowsIsRetained() {
+    // logical rows: 1 = header, 2..1002 empty (1001 rows), 1003 = d1, 1004 = d2
+    File file = odsWithGap(1001)
+    Sheet sheet = OdsDataReader.create().readOds(new FileInputStream(file), 'Sheet1', 1, Integer.MAX_VALUE, 1, 1)
+    Assertions.assertEquals(1004, sheet.size())
+    Assertions.assertNull(sheet[1001][0])
+    Assertions.assertEquals('d1', sheet[1002][0])
+    Assertions.assertEquals('d2', sheet[1003][0])
+  }
+
+  @Test
+  void testDataAfterThousandBlankRowsIsRetained() {
+    File file = odsWithGap(1000)
+    Sheet sheet = OdsDataReader.create().readOds(new FileInputStream(file), 'Sheet1', 1, Integer.MAX_VALUE, 1, 1)
+    Assertions.assertEquals(1003, sheet.size())
+    Assertions.assertEquals('d1', sheet[1001][0])
+    Assertions.assertEquals('d2', sheet[1002][0])
+  }
+
+  @Test
+  void testExplicitRangeInsideRepeatedBlankBlock() {
+    File file = odsWithGap(1001)
+    Sheet sheet = OdsDataReader.create().readOds(new FileInputStream(file), 'Sheet1', 500, 600, 1, 1)
+    Assertions.assertEquals(101, sheet.size())
+    Assertions.assertNull(sheet[0][0])
+    Assertions.assertNull(sheet[100][0])
+  }
+
+  @Test
+  void testExplicitRangeSpanningBlankBlockEnd() {
+    File file = odsWithGap(1001)
+    Sheet sheet = OdsDataReader.create().readOds(new FileInputStream(file), 'Sheet1', 1002, 1003, 1, 1)
+    Assertions.assertEquals(2, sheet.size())
+    Assertions.assertNull(sheet[0][0])
+    Assertions.assertEquals('d1', sheet[1][0])
+  }
+
+  @Test
+  void testExplicitRangeOnlyBlankRows() {
+    File file = odsWithGap(1001)
+    Sheet sheet = OdsDataReader.create().readOds(new FileInputStream(file), 'Sheet1', 1003, 1004, 1, 1)
+    Assertions.assertEquals(2, sheet.size())
+    Assertions.assertEquals('d1', sheet[0][0])
+    Assertions.assertEquals('d2', sheet[1][0])
+  }
+
+  @Test
+  void testHugeTrailingBlankBlockIsBoundedAndDropped() {
+    File file = OdsTestUtil.createOds(OdsTestUtil.contentXml('''
+      <table:table table:name="Sheet1">
+        <table:table-row>
+          <table:table-cell office:value-type="string"><text:p>h1</text:p></table:table-cell>
+        </table:table-row>
+        <table:table-row>
+          <table:table-cell office:value-type="string"><text:p>d1</text:p></table:table-cell>
+        </table:table-row>
+        <table:table-row table:number-rows-repeated="1048576"/>
+      </table:table>'''))
+    Sheet sheet = OdsDataReader.create().readOds(new FileInputStream(file), 'Sheet1', 1, Integer.MAX_VALUE, 1, 1)
+    Assertions.assertEquals(2, sheet.size())
+    Assertions.assertEquals('d1', sheet[1][0])
+  }
+
+  @Test
+  void testGapBetweenPopulatedRowsIsRetained() {
+    File file = OdsTestUtil.createOds(OdsTestUtil.contentXml('''
+      <table:table table:name="Sheet1">
+        <table:table-row>
+          <table:table-cell office:value-type="string"><text:p>a</text:p></table:table-cell>
+        </table:table-row>
+        <table:table-row table:number-rows-repeated="1500"/>
+        <table:table-row>
+          <table:table-cell office:value-type="string"><text:p>b</text:p></table:table-cell>
+        </table:table-row>
+      </table:table>'''))
+    Sheet sheet = OdsDataReader.create().readOds(new FileInputStream(file), 'Sheet1', 1, Integer.MAX_VALUE, 1, 1)
+    Assertions.assertEquals(1502, sheet.size())
+    Assertions.assertEquals('a', sheet[0][0])
+    Assertions.assertNull(sheet[750][0])
+    Assertions.assertEquals('b', sheet[1501][0])
+  }
+
+  @Test
+  void testFindLastRowAfterLargeGap() {
+    File file = odsWithGap(1001)
+    Assertions.assertEquals(1004, new se.alipsa.matrix.spreadsheet.fastods.FOdsReader(file).findLastRow('Sheet1'))
+  }
+
+  @Test
+  void testRepeatedRowsWithEmptyAButPopulatedBCountAsContent() {
+    File file = OdsTestUtil.createOds(OdsTestUtil.contentXml('''
+      <table:table table:name="Sheet1">
+        <table:table-row>
+          <table:table-cell office:value-type="string"><text:p>h1</text:p></table:table-cell>
+          <table:table-cell office:value-type="string"><text:p>h2</text:p></table:table-cell>
+        </table:table-row>
+        <table:table-row table:number-rows-repeated="2000">
+          <table:table-cell/>
+          <table:table-cell office:value-type="string"><text:p>b</text:p></table:table-cell>
+        </table:table-row>
+      </table:table>'''))
+    Assertions.assertEquals(2001, new se.alipsa.matrix.spreadsheet.fastods.FOdsReader(file).findLastRow('Sheet1'))
+  }
+
+  @Test
+  void testBoundedReadSkipsConversionFailuresInUnselectedLaterRows() {
+    File file = OdsTestUtil.createOds(OdsTestUtil.contentXml('''
+      <table:table table:name="Sheet1">
+        <table:table-row>
+          <table:table-cell office:value-type="string"><text:p>h1</text:p></table:table-cell>
+        </table:table-row>
+        <table:table-row>
+          <table:table-cell office:value-type="float" office:value="1"/>
+        </table:table-row>
+        <table:table-row>
+          <table:table-cell office:value-type="date" office:date-value="not-a-date"/>
+        </table:table-row>
+      </table:table>'''))
+    // bounded read of rows 1..2 must not extract the invalid date at row 3
+    Sheet sheet = OdsDataReader.create().readOds(new FileInputStream(file), 'Sheet1', 1, 2, 1, 1)
+    Assertions.assertEquals(2, sheet.size())
+    Assertions.assertEquals('h1', sheet[0][0])
+
+    // sanity: reading the invalid row still fails, proving the fixture is genuinely invalid
+    Assertions.assertThrows(java.time.format.DateTimeParseException) {
+      OdsDataReader.create().readOds(new FileInputStream(file), 'Sheet1', 1, 3, 1, 1)
+    }
+  }
+
+  @Test
+  void testBoundedReadBeyondExistingDataReturnsEmptySelection() {
+    File file = OdsTestUtil.createOds(OdsTestUtil.contentXml('''
+      <table:table table:name="Sheet1">
+        <table:table-row>
+          <table:table-cell office:value-type="string"><text:p>h1</text:p></table:table-cell>
+        </table:table-row>
+        <table:table-row>
+          <table:table-cell office:value-type="float" office:value="1"/>
+        </table:table-row>
+      </table:table>'''))
+    Sheet sheet = OdsDataReader.create().readOds(new FileInputStream(file), 'Sheet1', 10, 12, 1, 1)
+    Assertions.assertEquals(0, sheet.size())
+  }
+
+  @Test
+  void testRangeWhollyInsideRepeatedBlockSkipsPrecedingRepetitionsArithmetically() {
+    File file = OdsTestUtil.createOds(OdsTestUtil.contentXml('''
+      <table:table table:name="Sheet1">
+        <table:table-row>
+          <table:table-cell office:value-type="string"><text:p>h1</text:p></table:table-cell>
+        </table:table-row>
+        <table:table-row table:number-rows-repeated="5000">
+          <table:table-cell/>
+        </table:table-row>
+        <table:table-row>
+          <table:table-cell office:value-type="string"><text:p>tail</text:p></table:table-cell>
+        </table:table-row>
+      </table:table>'''))
+    // range inside the repeated block: 3 null rows, no giant allocation
+    Sheet inside = OdsDataReader.create().readOds(new FileInputStream(file), 'Sheet1', 100, 102, 1, 1)
+    Assertions.assertEquals(3, inside.size())
+
+    // reading the tail after the block positions it correctly
+    Sheet tail = OdsDataReader.create().readOds(new FileInputStream(file), 'Sheet1', 1, Integer.MAX_VALUE, 1, 1)
+    Assertions.assertEquals(5002, tail.size())
+    Assertions.assertEquals('tail', tail[5001][0])
+  }
+
+  @Test
+  void testStringValueAttributeTakesPrecedenceOverParagraphText() {
+    // ODF 1.3 §19.911: office:string-value holds the stored value; text:p is display text
+    File file = OdsTestUtil.createOds(OdsTestUtil.contentXml('''
+      <table:table table:name="Sheet1">
+        <table:table-row>
+          <table:table-cell office:value-type="string" office:string-value="stored"/>
+          <table:table-cell office:value-type="string" office:string-value=""><text:p>displayed</text:p></table:table-cell>
+          <table:table-cell office:value-type="string"><text:p>fallback</text:p></table:table-cell>
+          <table:table-cell office:value-type="string" office:string-value="attr"><text:p>other display</text:p></table:table-cell>
+          <table:table-cell office:value-type="string"><text:p>next</text:p></table:table-cell>
+        </table:table-row>
+      </table:table>'''))
+    Sheet sheet = OdsDataReader.create().readOds(new FileInputStream(file), 'Sheet1', 1, 1, 1, 5)
+    Assertions.assertEquals('stored', sheet[0][0])
+    Assertions.assertEquals('', sheet[0][1])
+    Assertions.assertEquals('fallback', sheet[0][2])
+    Assertions.assertEquals('attr', sheet[0][3])
+    Assertions.assertEquals('next', sheet[0][4])
+  }
+
+  @Test
+  void testMalformedRepeatCountRejected() {    File file = OdsTestUtil.createOds(OdsTestUtil.contentXml('''
+      <table:table table:name="Sheet1">
+        <table:table-row table:number-rows-repeated="lots">
+          <table:table-cell office:value-type="string"><text:p>a</text:p></table:table-cell>
+        </table:table-row>
+      </table:table>'''))
+    IllegalArgumentException e = Assertions.assertThrows(IllegalArgumentException) {
+      OdsDataReader.create().readOds(new FileInputStream(file), 'Sheet1', 1, Integer.MAX_VALUE, 1, 1)
+    }
+    Assertions.assertTrue(e.message.contains('number-rows-repeated'), e.message)
+  }
+
   @Test
   @Tag('slow')
   void testHugeFile() throws IOException {
