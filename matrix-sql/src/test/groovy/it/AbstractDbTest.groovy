@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals
 import groovy.grape.Grape
 
 import org.junit.jupiter.api.Test
+import support.TestDbVersions
 
 import se.alipsa.groovy.datautil.ConnectionInfo
 import se.alipsa.groovy.datautil.DataBaseProvider
@@ -36,12 +37,12 @@ abstract class AbstractDbTest {
   protected AbstractDbTest(DataBaseProvider db, String dbName, String mode, String... additionalSettings) {
     ci = new ConnectionInfo()
     if (db == DataBaseProvider.DERBY) {
-      ci.setDependency('org.apache.derby:derby:10.17.1.0;org.apache.derby:derbytools:10.17.1.0;org.apache.derby:derbyshared:10.17.1.0')
+      ci.setDependency(TestDbVersions.derbyEmbeddedDependency())
       ci.setUrl("jdbc:derby:memory:$dbName;create=true")
       ci.setDriver('org.apache.derby.jdbc.EmbeddedDriver')
       // Grape.grab(ci.dependency) // does not work since junit is not running in a groovy class loader
     } else {
-      ci.setDependency('com.h2database:h2:2.4.240')
+      ci.setDependency(TestDbVersions.h2Dependency())
       String uniqueName = "${dbName}_${System.nanoTime()}"
       String settings = ''
       if (mode != null && db != DataBaseProvider.H2) {

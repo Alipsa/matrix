@@ -12,6 +12,8 @@ v_commons-io = "2.22.0"
 v_commons-math3 = "3.6.1"
 v_commons-text = "1.15.0"
 v_data-utils = "2.0.6"
+v_db2_jcc = "11.5.9.0"
+v_derby = "10.17.1.0"
 v_dom4j = "2.2.0"
 v_ejml = "0.46.1"
 v_fast-excel = "0.20.4"
@@ -29,7 +31,7 @@ v_groovier-junit = "0.3.2"
 v_groovy = "6.0.2"
 v_gsvg = "1.2.0"
 v_jjava = "1.0-a8"
-v_h2 = "2.5.252"
+v_h2 = "2.6.260"
 v_hadoop = "3.5.0"
 v_jackson = "3.3.1"
 v_jackson2 = "2.23.1"
@@ -42,14 +44,19 @@ v_jsvg = "2.2.0"
 v_junit = "6.1.3"
 v_logback = "1.6.10"
 v_log4j = "2.26.1"
+v_mariadb_jdbc = "3.5.11"
 v_maven-utils = "1.4.1"
 v_mockito = "5.25.0"
+v_mssql_jdbc = "13.6.3.jre11"
+v_mysql_connector = "8.4.0"
+v_ojdbc11 = "23.26.0.0.0"
 v_opentest4j = "1.3.0"
 v_parquet = "1.18.1"
 v_pdfbox = "3.0.8"
 v_pdfbox-graphics2d = "3.0.5"
 v_pebble = "2.4.0"
 v_poi-ooxml = "6.0.0"
+v_postgresql = "42.7.15"
 v_progressbar = "0.10.2"
 v_slf4j = "2.0.20"
 v_smile = "4.4.2"
@@ -71,6 +78,7 @@ commons-io = { module = "commons-io:commons-io", version.ref = "v_commons-io" }
 commons-math3 = { module = "org.apache.commons:commons-math3", version.ref = "v_commons-math3" }
 commons-text = { module = "org.apache.commons:commons-text", version.ref = "v_commons-text" }
 data-utils = { module = "se.alipsa.groovy:data-utils", version.ref = "v_data-utils" }
+db2-jcc = { module = "com.ibm.db2:jcc", version.ref = "v_db2_jcc" }
 dom4j = { module = "org.dom4j:dom4j", version.ref = "v_dom4j" }
 ejml-simple = { module = "org.ejml:ejml-simple", version.ref = "v_ejml" }
 fast-excel = { module = "org.dhatim:fastexcel", version.ref = "v_fast-excel" }
@@ -123,10 +131,14 @@ junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher
 logback-classic = { module = "ch.qos.logback:logback-classic", version.ref = "v_logback" }
 log4j-api = { module = "org.apache.logging.log4j:log4j-api", version.ref = "v_log4j" }
 log4j-to-slf4j = { module = "org.apache.logging.log4j:log4j-to-slf4j", version.ref = "v_log4j" }
+mariadb-java-client = { module = "org.mariadb.jdbc:mariadb-java-client", version.ref = "v_mariadb_jdbc" }
 maven-utils = { module = "se.alipsa:maven-utils", version.ref = "v_maven-utils" }
 mockito-bom = { module = "org.mockito:mockito-bom", version.ref = "v_mockito" }
 mockito-core = { module = "org.mockito:mockito-core" }
 mockito-junit-jupiter = { module = "org.mockito:mockito-junit-jupiter" }
+mssql-jdbc = { module = "com.microsoft.sqlserver:mssql-jdbc", version.ref = "v_mssql_jdbc" }
+mysql-connector-j = { module = "com.mysql:mysql-connector-j", version.ref = "v_mysql_connector" }
+ojdbc11 = { module = "com.oracle.database.jdbc:ojdbc11", version.ref = "v_ojdbc11" }
 opentest4j = { module = "org.opentest4j:opentest4j", version.ref = "v_opentest4j" }
 parquet-column = { module = "org.apache.parquet:parquet-column", version.ref = "v_parquet" }
 parquet-hadoop = { module = "org.apache.parquet:parquet-hadoop", version.ref = "v_parquet" }
@@ -134,6 +146,7 @@ pdfbox = { module = "org.apache.pdfbox:pdfbox", version.ref = "v_pdfbox" }
 pdfbox-graphics2d = { module = "de.rototor.pdfbox:graphics2d", version.ref = "v_pdfbox-graphics2d" }
 pebble = { module = "com.mitchellbosecke:pebble", version.ref = "v_pebble" }
 poi-ooxml = { module = "org.apache.poi:poi-ooxml", version.ref = "v_poi-ooxml" }
+postgresql-jdbc = { module = "org.postgresql:postgresql", version.ref = "v_postgresql" }
 progressbar = { module = "me.tongfei:progressbar", version.ref = "v_progressbar" }
 slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "v_slf4j" }
 slf4j-bom = { module = "org.slf4j:slf4j-bom", version.ref = "v_slf4j" }
@@ -148,8 +161,12 @@ tablesaw-core = { module = "tech.tablesaw:tablesaw-core", version.ref = "v_table
 tablesaw-excel = { module = "tech.tablesaw:tablesaw-excel", version.ref = "v_tablesaw" }
 tablesaw-json = { module = "tech.tablesaw:tablesaw-json", version.ref = "v_tablesaw" }
 testcontainers-bom = { module = "org.testcontainers:testcontainers-bom", version.ref = "v_testcontainers" }
+testcontainers-core = { module = "org.testcontainers:testcontainers" }
 testcontainers-gcloud = { module = "org.testcontainers:testcontainers-gcloud" }
 testcontainers-junit-jupiter = { module = "org.testcontainers:testcontainers-junit-jupiter" }
+testcontainers-mariadb = { module = "org.testcontainers:testcontainers-mariadb" }
+testcontainers-mysql = { module = "org.testcontainers:testcontainers-mysql" }
+testcontainers-postgresql = { module = "org.testcontainers:testcontainers-postgresql" }
 vectorgraphics2d = { module = "de.erichseifert.vectorgraphics2d:VectorGraphics2D", version.ref = "v_vectorgraphics2d" }
 xchart = { module = "org.knowm.xchart:xchart", version.ref = "v_xchart" }
 
