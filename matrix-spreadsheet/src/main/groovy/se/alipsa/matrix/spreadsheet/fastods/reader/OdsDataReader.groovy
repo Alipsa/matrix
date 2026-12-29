@@ -75,12 +75,18 @@ abstract class OdsDataReader {
   }
 
   /**
-   * Counting-only implementation of {@link #readLastRow}.
+   * Counting-only implementation of {@link #readLastRow}. The default implementation
+   * delegates to {@link #processContent} so existing custom subclasses that only implement
+   * {@code processContent} keep working; {@link OdsStreamDataReader} overrides it with a
+   * non-materializing scan. Subclasses may override for a more memory-efficient scan.
    *
    * @param is the content.xml stream
    * @param sheet the sheet name or 1-indexed sheet number
    * @return the last content row number, or 0 when the sheet has no content
    */
-  protected abstract int processLastRow(InputStream is, Object sheet)
+  protected int processLastRow(InputStream is, Object sheet) {
+    Sheet parsed = processContent(is, sheet, 1, Integer.MAX_VALUE, 1, Integer.MAX_VALUE)
+    return parsed == null ? 0 : parsed.size()
+  }
 
 }

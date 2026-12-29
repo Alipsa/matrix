@@ -32,12 +32,12 @@ import javax.xml.stream.XMLStreamReader
  * <p>This reader tracks empty rows as a pending logical count instead of materializing them
  * eagerly:</p>
  * <ul>
- *   <li>Interior empty rows (followed by populated rows inside the requested range) are
+ *   <li>Interior empty rows (followed by a populated row inside the requested range) are
  *   materialized as null rows so positional integrity is preserved, regardless of the gap size.</li>
- *   <li>Trailing empty rows are omitted from unbounded reads, keeping memory and work bounded
- *   regardless of the repeat count.</li>
- *   <li>Bounded reads materialize exactly the requested {@code startRow}..{@code endRow} range,
- *   clipping repeated blocks arithmetically; a range requesting only blank rows returns null rows.</li>
+ *   <li>Blank rows after the last populated row in the requested range — trailing padding —
+ *   are omitted for both bounded and unbounded reads, matching the XLSX reader.</li>
+ *   <li>Repeated blocks are clipped arithmetically to the requested range without expanding
+ *   rows outside it.</li>
  *   <li>Bounded reads terminate as soon as the requested end row has been passed.</li>
  * </ul>
  */
@@ -132,10 +132,6 @@ final class OdsStreamDataReader extends OdsDataReader {
     long pendingEmptyRows = 0
     // Logical position (1-indexed) of the first pending empty row.
     long pendingStartRow = 1
-    // Bounded reads whose requested end has been spanned by a blank block: scan the tail
-    // cheaply (no value extraction) to decide whether the pending blanks are interior
-    // (followed by data, materialized) or trailing (omitted, like the XLSX reader).
-    boolean scanningTrailing = false
     int maxRowWidth = 0
     boolean boundedColumns = endColumn != Integer.MAX_VALUE
     boolean boundedRows = endRow != Integer.MAX_VALUE
@@ -147,25 +143,6 @@ final class OdsStreamDataReader extends OdsDataReader {
         int repeatRows = parseRepeatCount(reader.getAttributeValue(tableUrn, ATTR_NUMBER_ROWS_REPEATED))
         long blockEnd = rowCount + repeatRows - 1
 
-        if (scanningTrailing || (boundedRows && rowCount > endRow)) {
-          // The requested range has been satisfied: scan the tail cheaply (no value
-          // extraction) to decide whether pending blanks are interior or trailing
-          scanningTrailing = true
-          if (scanRowForContent(reader)) {
-            // Data follows the blank run: the pending blanks up to the requested end are
-            // interior rows and must be materialized
-            flushEmptyRows(sheet, pendingEmptyRows, pendingStartRow, startRow, endRow, emptyRowWidth)
-            pendingEmptyRows = 0
-            break
-          }
-          if (pendingEmptyRows == 0) {
-            pendingStartRow = rowCount
-          }
-          pendingEmptyRows += repeatRows
-          rowCount = blockEnd + 1
-          continue
-        }
-
         // Parse this physical row ONCE (consumes until </table-row>), using learned capacity
         List<Object> rowValues = processRow(reader, startColumn, endColumn, rowCapacity)
 
@@ -175,16 +152,12 @@ final class OdsStreamDataReader extends OdsDataReader {
         boolean isEmptyRow = rowValues.isEmpty() || rowValues.every { it == null }
 
         if (isEmptyRow) {
-          // Defer materialization: the block may be trailing padding that is never needed
+          // Defer materialization: rows after the last populated row in range are trailing
+          // padding and are never materialized, like the XLSX reader's behavior
           if (pendingEmptyRows == 0) {
             pendingStartRow = rowCount
           }
           pendingEmptyRows += repeatRows
-          if (boundedRows && blockEnd > endRow) {
-            // The block spans the requested end: only a scan of the tail can tell whether
-            // its in-range rows are interior blanks or trailing padding
-            scanningTrailing = true
-          }
         } else {
           flushEmptyRows(sheet, pendingEmptyRows, pendingStartRow, startRow, endRow, emptyRowWidth)
           pendingEmptyRows = 0
@@ -201,6 +174,9 @@ final class OdsStreamDataReader extends OdsDataReader {
           }
         }
         rowCount = blockEnd + 1
+        if (boundedRows && rowCount > endRow) {
+          break
+        }
         // don't call processRow again for the same physical row
       }
       if (reader.hasNext()) {
@@ -319,9 +295,11 @@ final class OdsStreamDataReader extends OdsDataReader {
   /**
    * Decide whether a row would yield any value, consuming the row without extracting
    * values. Mirrors the value model of {@link #extractValueInternal}: a row has content
-   * when any cell carries an office value attribute or any paragraph/heading contains
-   * characters, spaces ({@code text:s}), tabs or line breaks. Cell annotations are ignored.
-   * The cursor enters at {@code <table:table-row>} and leaves at the matching end element.
+   * when any regular cell carries an office value attribute or any paragraph/heading
+   * inside a regular cell contains characters, spaces ({@code text:s}), tabs or line breaks.
+   * Cell annotations and text inside {@code covered-table-cell} are ignored, matching
+   * {@link #processRow}. The cursor enters at {@code <table:table-row>} and leaves at the
+   * matching end element.
    */
   private static boolean scanRowForContent(final XMLStreamReader reader) {
     ScanState state = new ScanState()
@@ -337,7 +315,7 @@ final class OdsStreamDataReader extends OdsDataReader {
         if (rowEnd != null) {
           return rowEnd
         }
-      } else if (state.annotationDepth == 0 && state.inParagraph && reader.textLength > 0
+      } else if (state.inCell && state.annotationDepth == 0 && state.inParagraph && reader.textLength > 0
           && (event == XMLStreamConstants.CHARACTERS
           || event == XMLStreamConstants.CDATA
           || event == XMLStreamConstants.SPACE)) {
@@ -360,15 +338,21 @@ final class OdsStreamDataReader extends OdsDataReader {
       return false
     }
     if (ns == TABLE_URN && local == EL_TABLE_CELL) {
+      state.inCell = true
       for (String attr : VALUE_ATTRIBUTES) {
         if (reader.getAttributeValue(OFFICE_URN, attr) != null) {
           return true
         }
       }
+      return false
     }
-    if (ns == TEXT_URN && (local == EL_PARAGRAPH || local == EL_HEADING)) {
+    if (ns == TABLE_URN && local == EL_COVERED_TABLE_CELL) {
+      state.inCell = false
+      return false
+    }
+    if (state.inCell && ns == TEXT_URN && (local == EL_PARAGRAPH || local == EL_HEADING)) {
       state.inParagraph = true
-    } else if (state.inParagraph && ns == TEXT_URN && (local == EL_S || local == EL_TAB || local == EL_LINE_BREAK)) {
+    } else if (state.inCell && state.inParagraph && ns == TEXT_URN && (local == EL_S || local == EL_TAB || local == EL_LINE_BREAK)) {
       return true
     }
     false
@@ -380,7 +364,9 @@ final class OdsStreamDataReader extends OdsDataReader {
     String local = reader.localName
     if (ns == OFFICE_URN && local == EL_ANNOTATION) {
       state.annotationDepth--
-    } else if (ns == TEXT_URN && (local == EL_PARAGRAPH || local == EL_HEADING)) {
+    } else if (ns == TABLE_URN && (local == EL_TABLE_CELL || local == EL_COVERED_TABLE_CELL)) {
+      state.inCell = false
+    } else if (state.inCell && ns == TEXT_URN && (local == EL_PARAGRAPH || local == EL_HEADING)) {
       state.inParagraph = false
     } else if (ns == TABLE_URN && local == EL_TABLE_ROW) {
       return false
@@ -390,6 +376,7 @@ final class OdsStreamDataReader extends OdsDataReader {
 
   /** Mutable state for {@link #scanRowForContent}. */
   private static final class ScanState {
+    boolean inCell = false
     boolean inParagraph = false
     int annotationDepth = 0
   }

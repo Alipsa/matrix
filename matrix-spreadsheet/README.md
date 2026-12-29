@@ -72,11 +72,12 @@ names are never renamed: generated names and duplicate suffixes skip names a rea
 `[x, x, x1]` becomes `x`, `x2`, `x1`.
 Rows shorter than the requested column range are padded with nulls, and data after large blank gaps is retained.
 
-Bounded reads: when an explicit `endRow` is given, no values are extracted or converted beyond that row. Blank rows
-between data rows inside the requested range are returned as null rows — including a range that requests only interior
-blank rows — while blank padding after the last data row is omitted. That trailing-padding omission applies whether or
-not the file carries an explicit trailing blank-row element (some ODS writers emit one), so results do not depend on
-how the file was written. A range starting after the last data row returns an empty result.
+Bounded reads: when an explicit `endRow` is given, reading stops as soon as the requested end row has been passed —
+later rows are never parsed or converted. Blank rows inside the requested range are returned as null rows when they lie
+between two populated rows in that range, while blank rows after the last populated row in range (trailing padding, or
+a gap before rows beyond `endRow`) are omitted. Both formats apply this rule: results do not depend on whether the file
+carries an explicit trailing blank-row element or on content outside the selected columns. A range starting after the
+last populated row in range returns an empty result.
 
 Whole-sheet imports auto-detect the last column from the first 10 rows. Pass an explicit `endCol` when a wider
 row occurs later; blank rows within the imported range are preserved as rows of null values.
