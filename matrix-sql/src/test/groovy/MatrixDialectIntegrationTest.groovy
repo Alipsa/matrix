@@ -1,0 +1,296 @@
+import static org.junit.jupiter.api.Assertions.*
+
+import org.junit.jupiter.api.Test
+import support.TestDbVersions
+
+import se.alipsa.groovy.datautil.ConnectionInfo
+import se.alipsa.groovy.datautil.DataBaseProvider
+import se.alipsa.groovy.datautil.sqltypes.SqlTypeMapper
+import se.alipsa.matrix.core.Matrix
+import se.alipsa.matrix.core.Row
+import se.alipsa.matrix.sql.MatrixSql
+import se.alipsa.matrix.sql.MatrixSqlFactory
+import se.alipsa.matrix.sql.SqlDialect
+
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Method
+import java.lang.reflect.Proxy
+import java.sql.Connection
+import java.sql.DatabaseMetaData
+import java.util.concurrent.atomic.AtomicInteger
+
+class MatrixDialectIntegrationTest {
+
+  @Test
+  void testWithKeywordEndToEndOnDefaultH2() {
+    String url = "jdbc:h2:mem:with_std_${System.nanoTime()};DB_CLOSE_DELAY=-1"
+    try (MatrixSql ms = MatrixSqlFactory.createH2(url, 'sa', '123', null, TestDbVersions.h2Version())) {
+      Matrix table = withKeywordMatrix('with')
+      String ddl = ms.createDdl(table)
+      assertTrue(ddl.startsWith('create table "with"'), ddl)
+      assertTrue(ddl.contains('"window"'), ddl)
+
+      Map result = ms.create('with', table, table.rowCount())
+      assertEquals(ddl, result.sql, 'createDdl() and connected create() must emit identical DDL')
+      assertEquals(2, result.inserted)
+
+      assertEquals(1, ms.insert('with', rowOf(['id': [10], 'with': ['extra'], 'window': ['win']])))
+      Row changed = rowOf(['id': [10], 'with': ['changed'], 'window': ['win2']])
+      assertEquals(1, ms.update('with', changed, 'id'))
+
+      Matrix stored = ms.select('select * from "with" order by "id"')
+      assertEquals(3, stored.rowCount())
+      assertEquals('changed', stored[2, 1])
+
+      ms.dropTable('with')
+      assertFalse(ms.tableExists('with'))
+    }
+  }
+
+  @Test
+  void testWithKeywordEndToEndWithDeclaredH2Provider() {
+    String url = "jdbc:h2:mem:with_h2prov_${System.nanoTime()};DB_CLOSE_DELAY=-1"
+    ConnectionInfo ci = h2Ci(url)
+    try (MatrixSql ms = new MatrixSql(ci, DataBaseProvider.H2)) {
+      assertEquals('"', ms.sqlDialect.quote)
+      Matrix table = withKeywordMatrix('with')
+      Map result = ms.create(table)
+      assertEquals(ms.createDdl(table), result.sql)
+      assertEquals(1, ms.insert('with', rowOf(['id': [5], 'with': ['x'], 'window': ['y']])))
+      assertEquals(1, ms.update('with', rowOf(['id': [5], 'with': ['z'], 'window': ['y']]), 'id'))
+      assertEquals('z', ms.select('select "with" from "with" where "id" = 5')[0, 0])
+      ms.dropTable('with')
+      assertFalse(ms.tableExists('with'))
+    }
+  }
+
+  @Test
+  void testDeclaredMysqlOnH2MysqlModeUsesBackticksForBothPaths() {
+    String url = "jdbc:h2:mem:mysql_r1_${System.nanoTime()};MODE=MySQL;DB_CLOSE_DELAY=-1"
+    ConnectionInfo ci = h2Ci(url)
+    try (MatrixSql ms = new MatrixSql(ci, DataBaseProvider.MYSQL)) {
+      assertEquals('`', ms.sqlDialect.quote, 'Rule 1 must not use JDBC metadata double quote')
+      Matrix table = Matrix.builder('with').data([
+          'id': [1, 2],
+          'with': ['a', 'b'],
+          'select': ['c', 'd'],
+          'tick`col': ['e', 'f'],
+          'MiXeD': ['g', 'h']
+      ]).types(int, String, String, String, String).build()
+
+      String ddl = ms.createDdl(table, true, table.rowCount())
+      assertTrue(ddl.startsWith('create table `with`'), ddl)
+      assertTrue(ddl.contains('`tick``col`'), ddl)
+      Map created = ms.create('with', table, table.rowCount())
+      assertEquals(ddl, created.sql)
+      assertEquals(2, created.inserted)
+
+      Row extra = rowOf([
+          'id': [3], 'with': ['w'], 'select': ['s'], 'tick`col': ['t'], 'MiXeD': ['m']
+      ])
+      assertEquals(1, ms.insert('with', extra))
+      assertEquals(1, ms.update('with', rowOf([
+          'id': [3], 'with': ['w2'], 'select': ['s2'], 'tick`col': ['t2'], 'MiXeD': ['m2']
+      ]), 'id'))
+
+      Matrix back = ms.select('select * from `with` order by `id`')
+      assertEquals(3, back.rowCount())
+      assertEquals('m2', back[2, 4])
+      ms.dropTable('with')
+      assertFalse(ms.tableExists('with'))
+    }
+  }
+
+  @Test
+  void testUrlMysqlModeRule2SelectsBacktickDialect() {
+    String url = "jdbc:h2:mem:mysql_r2_${System.nanoTime()};MODE=MySQL;DB_CLOSE_DELAY=-1"
+    try (MatrixSql ms = new MatrixSql(h2Ci(url))) {
+      assertEquals('`', ms.sqlDialect.quote, 'Rule 2 fromUrl MODE=MySQL must select backtick dialect')
+      Matrix table = Matrix.builder('with').data(['id': [1], 'with': ['hello']]).types(int, String).build()
+      String ddl = ms.createDdl(table)
+      assertTrue(ddl.startsWith('create table `with`'), ddl)
+      Map created = ms.create('with', table)
+      assertEquals(ddl, created.sql)
+      assertEquals(1, ms.insert('with', rowOf(['id': [2], 'with': ['row2']])))
+      assertEquals(1, ms.update('with', rowOf(['id': [2], 'with': ['upd']]), 'id'))
+      assertEquals('upd', ms.select('select `with` from `with` where `id` = 2')[0, 0])
+      ms.dropTable('with')
+      assertFalse(ms.tableExists('with'))
+    }
+  }
+
+  @Test
+  void testUrlModeMappingsForDialectSelectionOnly() {
+    String mariaUrl = "jdbc:h2:mem:maria_r2_${System.nanoTime()};MODE=MariaDB"
+    try (MatrixSql ms = new MatrixSql(h2Ci(mariaUrl))) {
+      assertEquals('`', ms.sqlDialect.quote)
+    }
+    String mssqlUrl = "jdbc:h2:mem:mssql_r2_${System.nanoTime()};MODE=MSSQLServer"
+    try (MatrixSql ms = new MatrixSql(h2Ci(mssqlUrl))) {
+      assertEquals('"', ms.sqlDialect.quote)
+      Matrix t = Matrix.builder('with').data([id: [1]]).types(int).build()
+      assertTrue(ms.createDdl(t).startsWith('create table "with"'))
+    }
+  }
+
+  @Test
+  void testLiveConnectionExplicitMysqlRule1UsesBackticks() {
+    String url = "jdbc:h2:mem:mysql_r1c_${System.nanoTime()};MODE=MySQL;DB_CLOSE_DELAY=-1"
+    MatrixSql owner = MatrixSqlFactory.createH2(url, 'sa', '123', null, TestDbVersions.h2Version())
+    try {
+      Connection con = owner.connect()
+      try (MatrixSql ms = new MatrixSql(con, DataBaseProvider.MYSQL)) {
+        assertEquals('`', ms.sqlDialect.quote)
+        Matrix table = Matrix.builder('with').data(['id': [1], 'with': ['v']]).types(int, String).build()
+        String ddl = ms.createDdl(table)
+        assertTrue(ddl.startsWith('create table `with`'), ddl)
+        Map created = ms.create('with', table)
+        assertEquals(ddl, created.sql)
+        assertEquals(1, ms.insert('with', rowOf(['id': [2], 'with': ['v2']])))
+        assertEquals(1, ms.update('with', rowOf(['id': [2], 'with': ['v3']]), 'id'))
+        assertEquals('v3', ms.select('select `with` from `with` where `id` = 2')[0, 0])
+        ms.dropTable('with')
+      }
+      assertFalse(con.isClosed(), 'Externally supplied connection must not be closed')
+    } finally {
+      owner.close()
+    }
+  }
+
+  @Test
+  void testRule3MetadataDialectSharedBetweenCreateDdlAndCreateOnH2() {
+    String url = "jdbc:h2:mem:rule3_real_${System.nanoTime()};DB_CLOSE_DELAY=-1"
+    MatrixSql owner = MatrixSqlFactory.createH2(url, 'sa', '123', null, TestDbVersions.h2Version())
+    try {
+      Connection con = owner.connect()
+      try (MatrixSql ms = new MatrixSql(con, SqlTypeMapper.create(DataBaseProvider.UNKNOWN))) {
+        assertEquals('"', ms.sqlDialect.quote)
+        Matrix table = withKeywordMatrix('with')
+        String ddl = ms.createDdl(table)
+        Map created = ms.create('with', table, table.rowCount())
+        assertEquals(ddl, created.sql)
+        assertEquals(1, ms.insert('with', rowOf(['id': [9], 'with': ['r'], 'window': ['w']])))
+        assertEquals(1, ms.update('with', rowOf(['id': [9], 'with': ['r2'], 'window': ['w']]), 'id'))
+        assertEquals('r2', ms.select('select "with" from "with" where "id" = 9')[0, 0])
+        ms.dropTable('with')
+        assertFalse(ms.tableExists('with'))
+      }
+    } finally {
+      owner.close()
+    }
+  }
+
+  @Test
+  void testRule3MetadataQuoteAndKeywordsCachedOncePerInstance() {
+    String url = "jdbc:h2:mem:rule3_proxy_${System.nanoTime()};DB_CLOSE_DELAY=-1"
+    MatrixSql owner = MatrixSqlFactory.createH2(url, 'sa', '123', null, TestDbVersions.h2Version())
+    AtomicInteger quoteCalls = new AtomicInteger()
+    AtomicInteger sqlKeywordsCalls = new AtomicInteger()
+    try {
+      Connection delegate = owner.connect()
+      DatabaseMetaData meta = customDialectMetaData(delegate.getMetaData(), '`', 'VENDOR_ONLY_KW', quoteCalls, sqlKeywordsCalls)
+      Connection proxyCon = proxyConnection(delegate, meta)
+      try (MatrixSql ms = new MatrixSql(proxyCon, SqlTypeMapper.create(DataBaseProvider.UNKNOWN))) {
+        Matrix table = Matrix.builder('vendor_only_kw').data(['id': [1], 'with': ['abc']]).types(int, String).build()
+        String ddl = ms.createDdl(table)
+        assertTrue(ddl.startsWith('create table `vendor_only_kw`'), ddl)
+        assertTrue(ddl.contains('`with`'), ddl)
+        assertFalse(ddl.contains('"id"'), ddl)
+
+        Map created = ms.create('vendor_only_kw', table)
+        assertEquals(ddl, created.sql, 'Metadata dialect must be cached and shared between createDdl and create')
+        assertEquals(1, ms.insert('vendor_only_kw', rowOf(['id': [2], 'with': ['next']])))
+        assertEquals('next', ms.select('select `with` from `vendor_only_kw` where `id` = 2')[0, 0])
+        assertEquals(1, quoteCalls.get(), 'getIdentifierQuoteString must be read only once per MatrixSql')
+        assertEquals(1, sqlKeywordsCalls.get(), 'getSQLKeywords must be read only once per MatrixSql')
+        ms.dropTable('vendor_only_kw')
+      }
+    } finally {
+      owner.close()
+    }
+  }
+
+  @Test
+  void testRule3Rule4NullOrEmptyMetadataQuoteFallsBackToDoubleQuote() {
+    [null, '', '  '].eachWithIndex { String metaQuote, int index ->
+      SqlDialect dialect = SqlDialect.fromMetaData(customDialectMetaData(null, metaQuote, 'EXTRA', new AtomicInteger(), new AtomicInteger()))
+      assertEquals('"', dialect.quote)
+      assertEquals('"with"', dialect.render('with', true))
+      assertEquals('with', dialect.render('with', false))
+      assertEquals('ordinaryTbl', dialect.renderTable('ordinaryTbl', true))
+    }
+  }
+
+  @Test
+  void testLazyUnrecognizedUrlUsesStandardFallbackWithoutConnecting() {
+    ConnectionInfo ci = h2Ci('jdbc:customdb:mem:unrecognized_' + System.nanoTime())
+    MatrixSql ms = new MatrixSql(ci)
+    assertEquals('"', ms.sqlDialect.quote)
+    Matrix table = Matrix.builder('with').data([id: [1], val: ['a']]).types(int, String).build()
+    String ddl = ms.createDdl(table)
+    assertTrue(ddl.startsWith('create table "with"'), ddl)
+    assertNull(ms.connection, 'createDdl() on lazy unknown URL must never open a connection')
+  }
+
+  private static Matrix withKeywordMatrix(String name) {
+    Matrix.builder(name).data(['id': [1, 2], 'with': ['a', 'b'], 'window': ['c', 'd']])
+        .types(int, String, String).build()
+  }
+
+  private static Row rowOf(Map<String, List> data) {
+    List<Class> types = data.values().collect { list -> list.first() instanceof Integer ? int : String }
+    Matrix.builder('row').data(data).types(types as Class[]).build().row(0)
+  }
+
+  private static ConnectionInfo h2Ci(String url) {
+    ConnectionInfo ci = new ConnectionInfo()
+    ci.setDependency(TestDbVersions.h2Dependency())
+    ci.setDriver('org.h2.Driver')
+    ci.setUrl(url)
+    ci.setUser('sa')
+    ci.setPassword('123')
+    ci
+  }
+
+  private static DatabaseMetaData customDialectMetaData(
+      DatabaseMetaData delegate,
+      String quote,
+      String sqlKeywords,
+      AtomicInteger quoteCalls,
+      AtomicInteger sqlKeywordsCalls
+  ) {
+    Proxy.newProxyInstance(DatabaseMetaData.classLoader, [DatabaseMetaData] as Class[]) {
+        Object proxy, Method method, Object[] args ->
+      if (method.name == 'getIdentifierQuoteString') {
+        quoteCalls.incrementAndGet()
+        return quote
+      }
+      if (method.name == 'getSQLKeywords') {
+        sqlKeywordsCalls.incrementAndGet()
+        return sqlKeywords
+      }
+      if (method.name == 'getDatabaseProductName') {
+        return 'H2'
+      }
+      if (delegate == null) {
+        throw new UnsupportedOperationException(method.name)
+      }
+      invokeDelegate(delegate, method, args)
+    } as DatabaseMetaData
+  }
+
+  private static Connection proxyConnection(Connection delegate, DatabaseMetaData metadata) {
+    Proxy.newProxyInstance(Connection.classLoader, [Connection] as Class[]) {
+        Object proxy, Method method, Object[] args ->
+      method.name == 'getMetaData' ? metadata : invokeDelegate(delegate, method, args)
+    } as Connection
+  }
+
+  private static Object invokeDelegate(Object delegate, Method method, Object[] args) {
+    try {
+      return method.invoke(delegate, args)
+    } catch (InvocationTargetException e) {
+      throw e.targetException
+    }
+  }
+}

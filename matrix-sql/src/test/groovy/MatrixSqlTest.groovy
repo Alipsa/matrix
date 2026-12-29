@@ -4,6 +4,7 @@ import groovy.sql.Sql
 
 import it.AbstractDbTest
 import org.junit.jupiter.api.Test
+import support.TestDbVersions
 
 import se.alipsa.groovy.datautil.ConnectionInfo
 import se.alipsa.groovy.datautil.DataBaseProvider
@@ -124,7 +125,7 @@ class MatrixSqlTest {
     String url = h2MemUrl('driver_testdb')
     String expectedDriver = SqlUtil.getDriverClassName(url)
     assertNotNull(expectedDriver, "Expected SqlUtil to resolve a driver for $url")
-    try (MatrixSql matrixSql = MatrixSqlFactory.create(url, 'sa', '123', '2.4.240')) {
+    try (MatrixSql matrixSql = MatrixSqlFactory.create(url, 'sa', '123', TestDbVersions.h2Version())) {
       assertEquals(expectedDriver, matrixSql.connectionInfo.driver)
     }
   }
@@ -361,6 +362,8 @@ class MatrixSqlTest {
       AtomicInteger getTablesCalls = new AtomicInteger()
       DatabaseMetaData metadata = countingMetadata(delegate.getMetaData(), getTablesCalls)
       Connection connection = delegatingConnection(delegate, metadata)
+      // Insert inside create() also caches table metadata on the shared physical connection cache
+      MatrixDbUtil.clearTableMetadataCache(connection)
 
       try (MatrixSql matrixSql = new MatrixSql(connection, DataBaseProvider.H2)) {
         Row row = data.row(0)
@@ -538,7 +541,7 @@ class MatrixSqlTest {
 
   @Test
   void testDdl() {
-    String h2version = '2.4.240'
+    String h2version = TestDbVersions.h2Version()
     Matrix m = AbstractDbTest.getComplexData()
     String props = 'MODE=MSSQLServer;DATABASE_TO_UPPER=FALSE;CASE_INSENSITIVE_IDENTIFIERS=TRUE'
     String url = h2MemUrl('ddltestdb', props)
@@ -731,7 +734,7 @@ class MatrixSqlTest {
   @Test
   void testConstructorWithConnectionInfoAndDbProvider() {
     ConnectionInfo ci = new ConnectionInfo()
-    ci.setDependency('com.h2database:h2:2.4.240')
+    ci.setDependency(TestDbVersions.h2Dependency())
     ci.setUrl(h2MemUrl('ci_dbprovider_testdb'))
     ci.setUser('sa')
     ci.setPassword('123')
@@ -1011,7 +1014,7 @@ class MatrixSqlTest {
     assertFalse(MatrixSql.isBlank('x'))
 
     ConnectionInfo valid = new ConnectionInfo()
-    valid.setDependency('com.h2database:h2:2.4.240')
+    valid.setDependency(TestDbVersions.h2Dependency())
     MatrixSql.check(valid)  // must not throw
     MatrixSql missingUrl = new MatrixSql(valid)
     SQLException missingUrlException = assertThrows(SQLException) { missingUrl.connect() }
@@ -1019,7 +1022,7 @@ class MatrixSqlTest {
     ConnectionInfo blankUrlInfo = new ConnectionInfo() {
       final String url = '  '
     }
-    blankUrlInfo.setDependency('com.h2database:h2:2.4.240')
+    blankUrlInfo.setDependency(TestDbVersions.h2Dependency())
     MatrixSql blankUrl = new MatrixSql(blankUrlInfo)
     assertEquals('Database URL is required', assertThrows(SQLException) { blankUrl.connect() }.message)
 
