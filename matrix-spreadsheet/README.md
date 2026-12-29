@@ -78,7 +78,9 @@ rows in that range (populated is judged within the selected columns); blank rows
 range — trailing padding or a gap before rows beyond `endRow` — are omitted. XLSX instead materializes blank rows
 up to the last physical row within `endRow`: a row that has content only outside the selected columns still counts
 as a physical row in XLSX and can produce trailing null rows there, while ODS ignores rows that have no values in
-the selected columns. Both formats return an empty result for ranges starting after the last populated row in range.
+the selected columns. ODS returns an empty result for ranges starting after the last populated row in range; XLSX
+does so only when no physical row exists in the range. When an ODS selection returns 0 rows, the matrix still has
+`endColumn - startColumn + 1` columns named `c1`, `c2`, … (the same names XLSX uses for a 0-row result).
 
 Whole-sheet imports auto-detect the last column from the first 10 rows. Pass an explicit `endCol` when a wider
 row occurs later; blank rows within the imported range are preserved as rows of null values.

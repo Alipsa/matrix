@@ -224,9 +224,10 @@ class FOdsImporter implements Importer {
     }
     if (sheet.size() == 0) {
       log.debug("Sheet '${sheet?.sheetName}' is empty, returning empty Matrix")
+      int emptyWidth = sheet.columnCount > 0 ? sheet.columnCount : 0
       return Matrix.builder()
           .matrixName(sheet.sheetName)
-          .columnNames([])
+          .columnNames(SpreadsheetUtil.createColumnNames(emptyWidth))
           .rows([])
           .build()
     }

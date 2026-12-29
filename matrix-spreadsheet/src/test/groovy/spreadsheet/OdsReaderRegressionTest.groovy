@@ -110,8 +110,35 @@ class OdsReaderRegressionTest {
   }
 
   @Test
-  void testHeaderlessSparseRowsUseGeneratedNames() {
+  void testEmptySelectionKeepsRequestedColumnSchema() {
     File ods = OdsTestUtil.createOds(OdsTestUtil.contentXml('''
+      <table:table table:name="Sheet1">
+        <table:table-row>
+          <table:table-cell office:value-type="string"><text:p>x</text:p></table:table-cell>
+          <table:table-cell office:value-type="string"><text:p>y</text:p></table:table-cell>
+        </table:table-row>
+        <table:table-row>
+          <table:table-cell office:value-type="float" office:value="1"/>
+          <table:table-cell office:value-type="float" office:value="2"/>
+        </table:table-row>
+        <table:table-row>
+          <table:table-cell office:value-type="float" office:value="3"/>
+          <table:table-cell office:value-type="float" office:value="4"/>
+        </table:table-row>
+      </table:table>'''))
+    [true, false].each { boolean firstRowAsColNames ->
+      Matrix m = FOdsImporter.create().importSpreadsheet(ods.absolutePath, 'Sheet1', 6, 8, 'A', 'B', firstRowAsColNames)
+      assertEquals(0, m.rowCount(), "rowCount for firstRowAsColNames=${firstRowAsColNames}")
+      assertEquals(2, m.columnCount(), "columnCount for firstRowAsColNames=${firstRowAsColNames}")
+      assertEquals(['c1', 'c2'], m.columnNames())
+      // column lookup by position must work on the empty matrix
+      assertEquals(0, m.column(0).size())
+      assertEquals(0, m.column(1).size())
+    }
+  }
+
+  @Test
+  void testHeaderlessSparseRowsUseGeneratedNames() {    File ods = OdsTestUtil.createOds(OdsTestUtil.contentXml('''
       <table:table table:name="Sheet1">
         <table:table-row>
           <table:table-cell office:value-type="string"><text:p>a</text:p></table:table-cell>
