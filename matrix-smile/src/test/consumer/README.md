@@ -6,6 +6,11 @@ both dropna overloads execute without missing core APIs. It also checks lossless
 BigDecimal fills, legacy Smile replacement classes, mixed extrema rejection, and
 raw duplicate-key diagnostics, and String/GString and JDBC Date/Timestamp
 comparison compatibility. Java 21 is required.
+`verifyCore` also runs `verifyRuntime`, asserting the adopted Smile/SLF4J/Commons
+versions on runtimeClasspath in both metadata modes. Compile SLF4J is printed
+separately because runtimeOnly alignment does not pin compileClasspath. The run
+also exercises K-means feature binding, PCA-by-variance, normality calibration,
+and packaged license/resource availability.
 From the repository root:
 
 ```sh

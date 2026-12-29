@@ -1,5 +1,7 @@
 package se.alipsa.matrix.smile.ml
 
+import static se.alipsa.matrix.smile.SmileUtil.PREDICTION_COLUMN
+
 import smile.data.DataFrame
 import smile.data.formula.Formula
 import smile.regression.ElasticNet
@@ -117,30 +119,17 @@ class SmileRegression {
    * Predict target values for new data.
    *
    * @param matrix the data to predict (must have the same feature columns as training data)
-   * @return a Matrix with predictions added as a new column 'prediction'
+   * @return a copied Matrix with 'prediction' appended or an unrelated annotation replaced
+   * @throws IllegalArgumentException if 'prediction' is a trained feature or target
    */
   Matrix predict(Matrix matrix) {
-    double[] predictions = predictValues(matrix)
-
-    // Create result matrix with predictions
-    Map<String, List<?>> data = [:]
-    for (String col : matrix.columnNames()) {
-      data.put(col, matrix.column(col))
+    if (targetColumn == PREDICTION_COLUMN || featureColumns.contains(PREDICTION_COLUMN)) {
+      throw new IllegalArgumentException("Output column 'prediction' is a trained feature or target; use value-only prediction")
     }
-
-    List<Double> predList = new ArrayList<>(predictions.length)
-    for (double pred : predictions) {
-      predList.add(pred)
-    }
-    data.put('prediction', predList)
-
-    List<Class<?>> types = new ArrayList<>(matrix.types())
-    types.add(Double)
-
-    Matrix.builder()
-        .data(data)
-        .types(types)
-        .build()
+    List<Double> predictions = predictValues(matrix).toList()
+    Matrix result = matrix.clone()
+    result.putAt(PREDICTION_COLUMN, Double, predictions)
+    result
   }
 
   /**

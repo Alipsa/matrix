@@ -51,9 +51,7 @@ class SmileData {
    * @return a list containing [trainMatrix, testMatrix]
    */
   static List<Matrix> trainTestSplit(Matrix matrix, double testRatio, boolean shuffle, Random random) {
-    if (testRatio <= MIN_RATIO || testRatio >= MAX_RATIO) {
-      throw new IllegalArgumentException("testRatio must be between 0 and 1 (exclusive): was $testRatio")
-    }
+    validateTestRatio(testRatio)
 
     int rowCount = matrix.rowCount()
     if (rowCount < MIN_PARTITION) {
@@ -67,6 +65,9 @@ class SmileData {
 
     int testSize = Math.max(1, (int) Math.round(rowCount * testRatio))
     int trainSize = rowCount - testSize
+    if (trainSize < 1) {
+      throw new IllegalArgumentException("testRatio=$testRatio leaves no training rows (rowCount=$rowCount, testSize=$testSize)")
+    }
 
     List<Integer> trainIndices = indices.subList(0, trainSize)
     List<Integer> testIndices = indices.subList(trainSize, rowCount)
@@ -236,9 +237,7 @@ class SmileData {
    * @return a list containing [trainMatrix, testMatrix]
    */
   static List<Matrix> stratifiedSplit(Matrix matrix, String targetColumn, double testRatio, Random random) {
-    if (testRatio <= MIN_RATIO || testRatio >= MAX_RATIO) {
-      throw new IllegalArgumentException("testRatio must be between 0 and 1 (exclusive): was $testRatio")
-    }
+    validateTestRatio(testRatio)
 
     List<?> targetValues = matrix.column(targetColumn)
 
@@ -334,6 +333,12 @@ class SmileData {
     }
 
     samples
+  }
+
+  private static void validateTestRatio(double ratio) {
+    if (!Double.isFinite(ratio) || ratio <= MIN_RATIO || ratio >= MAX_RATIO) {
+      throw new IllegalArgumentException("testRatio must be finite and between 0 and 1 (exclusive): was $ratio")
+    }
   }
 
   // Helper method to create a sub-matrix from row indices

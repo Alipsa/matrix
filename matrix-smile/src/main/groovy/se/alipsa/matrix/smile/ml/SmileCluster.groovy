@@ -11,8 +11,7 @@ import se.alipsa.matrix.smile.SmileUtil
  */
 class SmileCluster {
 
-  private static final int MIN_CLUSTERS = 2
-  private static final double ZERO = 0.0d
+  private static final String CLUSTER_COLUMN = 'cluster'
 
   private final CentroidClustering<double[], double[]> centroidModel
   private final int[] clusterLabels
@@ -106,32 +105,25 @@ class SmileCluster {
   /**
    * Add cluster labels to the original matrix.
    *
-   * @param matrix the original data
-   * @return a new Matrix with a 'cluster' column added
+   * @param matrix the original training rows in original order (row count must match)
+   * @throws IllegalArgumentException if row counts differ or 'cluster' is a trained feature
+   * @return a copied Matrix with cluster annotation appended or replaced in place
    */
   Matrix addClusterColumn(Matrix matrix) {
-    List<Integer> labels = getLabelsList()
-
-    Map<String, List<?>> data = [:]
-    for (String col : matrix.columnNames()) {
-      data.put(col, matrix.column(col))
+    validateTrainingRows(matrix)
+    if (featureColumns.contains(CLUSTER_COLUMN)) {
+      throw new IllegalArgumentException("Output column 'cluster' is a trained feature; retrieve labels separately")
     }
-    data.put('cluster', labels)
-
-    List<Class<?>> types = new ArrayList<>(matrix.types())
-    types.add(Integer)
-
-    Matrix.builder()
-        .data(data)
-        .types(types)
-        .build()
+    Matrix result = matrix.clone()
+    result.putAt(CLUSTER_COLUMN, Integer, getLabelsList())
+    result
   }
 
   /**
    * Predict cluster for new data points.
    * Note: Only available for centroid-based clustering (KMeans).
    *
-   * @param matrix the data to predict
+   * @param matrix data with required features selected by name in training order; extras are ignored
    * @return array of cluster labels
    */
   int[] predict(Matrix matrix) {
@@ -139,7 +131,7 @@ class SmileCluster {
       throw new UnsupportedOperationException('Prediction is not supported for this clustering algorithm')
     }
 
-    double[][] data = SmileUtil.matrixToArray(matrix)
+    double[][] data = SmileUtil.matrixToArray(matrix, featureColumns)
     int[] predictions = new int[data.length]
 
     for (int i = 0; i < data.length; i++) {
@@ -234,86 +226,24 @@ class SmileCluster {
    * Get the silhouette coefficient (cluster quality metric).
    * Higher values indicate better-defined clusters.
    *
-   * @param matrix the original data
+   * @param matrix training rows in original order; columns are selected by name
    * @return the silhouette coefficient (-1 to 1)
    */
   double silhouette(Matrix matrix) {
-    double[][] data = SmileUtil.matrixToArray(matrix)
+    validateTrainingRows(matrix)
+    double[][] data = SmileUtil.matrixToArray(matrix, featureColumns)
 
     // Simple silhouette calculation
-    calculateSilhouette(data, clusterLabels)
+    Silhouette.score(data, clusterLabels)
   }
 
   // Helper methods
 
-  private static double calculateSilhouette(double[][] data, int[] labels) {
-    int n = data.length
-    if (n < MIN_CLUSTERS) { return ZERO }
-
-    // Find unique clusters (excluding outliers which may be MAX_VALUE)
-    Set<Integer> uniqueClusters = [] as Set
-    for (int label : labels) {
-      if (label >= 0 && label < Integer.MAX_VALUE) {
-        uniqueClusters.add(label)
-      }
+  private void validateTrainingRows(Matrix matrix) {
+    if (matrix.rowCount() != clusterLabels.length) {
+      throw new IllegalArgumentException(
+          "Expected ${clusterLabels.length} training rows in original order, but found ${matrix.rowCount()}")
     }
-
-    if (uniqueClusters.size() < MIN_CLUSTERS) { return ZERO }
-
-    double totalSilhouette = ZERO
-    int validPoints = 0
-
-    for (int i = 0; i < n; i++) {
-      int clusterI = labels[i]
-      // Skip outliers
-      if (clusterI < 0 || clusterI >= Integer.MAX_VALUE) { continue }
-
-      // Calculate mean intra-cluster distance (a)
-      double a = meanDistanceToCluster(data, labels, i, clusterI)
-
-      // Calculate minimum mean inter-cluster distance (b)
-      double b = Double.MAX_VALUE
-      for (int cluster : uniqueClusters) {
-        if (cluster != clusterI) {
-          double dist = meanDistanceToCluster(data, labels, i, cluster)
-          if (dist < b) {
-            b = dist
-          }
-        }
-      }
-
-      // Silhouette for this point
-      if (b < Double.MAX_VALUE) {
-        double s = (b - a) / Math.max(a, b)
-        totalSilhouette += s
-        validPoints++
-      }
-    }
-
-    validPoints > 0 ? totalSilhouette / validPoints : 0.0d
-  }
-
-  private static double meanDistanceToCluster(double[][] data, int[] labels, int pointIndex, int cluster) {
-    double sumDist = ZERO
-    int count = 0
-
-    for (int i = 0; i < data.length; i++) {
-      if (labels[i] == cluster && i != pointIndex) {
-        sumDist += euclideanDistance(data[pointIndex], data[i])
-        count++
-      }
-    }
-
-    count > 0 ? sumDist / count : 0.0d
-  }
-
-  private static double euclideanDistance(double[] a, double[] b) {
-    double sum = ZERO
-    for (int i = 0; i < a.length; i++) {
-      double diff = a[i] - b[i]
-      sum += diff * diff
-    }
-    Math.sqrt(sum)
   }
 
 }

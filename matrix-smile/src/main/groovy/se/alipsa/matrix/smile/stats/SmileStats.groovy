@@ -95,22 +95,27 @@ class SmileStats {
   /**
    * Fit a Poisson distribution to data.
    *
-   * @param data the data to fit (integer counts)
+   * @param data at least two non-negative integer counts
    * @return a fitted PoissonDistribution
    */
   static PoissonDistribution poissonFit(int[] data) {
+    requireMinimumCount(data == null ? 0 : data.length, MINIMUM_SAMPLES, 'poissonFit on array data', 'values', '')
     PoissonDistribution.fit(data)
   }
 
   /**
-   * Fit a Poisson distribution to a Matrix column.
+   * Fit a Poisson distribution to a Matrix column, excluding nulls.
+   * Requires at least two finite non-negative integral Number values in the int
+   * range; numeric strings and fractions are rejected instead of coerced.
    *
    * @param matrix the Matrix containing the data
    * @param column the column name
    * @return a fitted PoissonDistribution
    */
   static PoissonDistribution poissonFit(Matrix matrix, String column) {
-    poissonFit(toIntArray(matrix, column))
+    int[] counts = toIntArray(matrix, column)
+    requireMinimumCount(counts.length, MINIMUM_SAMPLES, "poissonFit on column '$column'")
+    poissonFit(counts)
   }
 
   /**
@@ -501,32 +506,65 @@ class SmileStats {
   }
 
   /**
-   * Kolmogorov-Smirnov test for normality.
-   * Tests whether a sample comes from a normal distribution.
+   * Lilliefors test for normality using sample sd (ddof=1), without mutating data.
+   * Uses the Dallal-Wilkinson approximation for small p and statsmodels 0.14.6
+   * BSD-licensed table interpolation otherwise. Approximate p-values have a 0.990
+   * ceiling, no 0.001 floor; existing calls perform no simulations (O(n log n)).
+   * Requires at least five finite, nonconstant observations.
    *
-   * @param data the sample data
+   * @param data at least five finite, nonconstant sample values
    * @return a KSTest result containing the KS statistic and p-value
    */
   static KSTest ksTestNormality(double[] data) {
-    GaussianDistribution fitted = GaussianDistribution.fit(data)
-    KSTest.test(data, fitted)
+    double distance = Lilliefors.statistic(data)
+    new KSTest('Lilliefors approximation', distance, Lilliefors.probability(distance, data.length))
   }
 
   /**
-   * Kolmogorov-Smirnov test for normality on a Matrix column.
+   * Lilliefors normality test on a Matrix column, compacting null/NaN values.
+   * At least five finite, nonconstant observations must remain; p is capped at
+   * 0.990 with no 0.001 floor, as in the array approximation overload.
    *
    * @param matrix the Matrix containing the data
    * @param column the column name
    * @return a KSTest result
    */
   static KSTest ksTestNormality(Matrix matrix, String column) {
-    double[] compacted = compactDoubleArray(toDoubleArray(matrix, column))
-    requireMinimumSamples(compacted, MINIMUM_SAMPLES, "ksTestNormality on column '$column'")
-    ksTestNormality(compacted)
+    ksTestNormality(normalityColumnData(matrix, column))
   }
 
   /**
-   * Two-sample Kolmogorov-Smirnov test.
+   * Simulated Lilliefors normality calibration; does not mutate data or global RNG state.
+   * Uses a stable sample sd (ddof=1) and standard-normal resamples with refitting.
+   * Cost is O(resamples * n log n); p=(exceedances+1)/(resamples+1).
+   *
+   * @param data at least five finite, nonconstant observations
+   * @param resamples positive simulation count, required (no default)
+   * @param seed local random seed, required (no default)
+   * @return KS distance and simulated fitted-normal p-value (not capped at 0.990)
+   * @throws IllegalArgumentException for invalid observations or resample count
+   */
+  static KSTest ksTestNormality(double[] data, int resamples, long seed) {
+    double distance = Lilliefors.statistic(data)
+    new KSTest('Lilliefors simulation', distance, Lilliefors.simulate(distance, data.length, resamples, seed))
+  }
+
+  /**
+   * Simulated Lilliefors test on a Matrix column, excluding null/NaN values.
+   *
+   * @param matrix source data
+   * @param column numeric column; at least five finite, nonconstant values must remain
+   * @param resamples positive simulation count, required (no default)
+   * @param seed local random seed, required (no default)
+   * @return KS distance and simulated fitted-normal p-value
+   * @throws IllegalArgumentException for invalid observations or resample count
+   */
+  static KSTest ksTestNormality(Matrix matrix, String column, int resamples, long seed) {
+    ksTestNormality(normalityColumnData(matrix, column), resamples, seed)
+  }
+
+  /**
+   * Two-sample Kolmogorov-Smirnov test. Neither input array is mutated.
    * Tests whether two samples come from the same distribution.
    *
    * @param x first sample
@@ -534,7 +572,7 @@ class SmileStats {
    * @return a KSTest result
    */
   static KSTest ksTestTwoSample(double[] x, double[] y) {
-    KSTest.test(x, y)
+    KSTest.test(x.clone(), y.clone())
   }
 
   /**
@@ -927,6 +965,12 @@ class SmileStats {
     result
   }
 
+  private static double[] normalityColumnData(Matrix matrix, String column) {
+    double[] compacted = compactDoubleArray(toDoubleArray(matrix, column))
+    requireMinimumSamples(compacted, Lilliefors.MIN_SAMPLES, "ksTestNormality on column '$column'")
+    compacted
+  }
+
   private static double[] compactDoubleArray(double[] data) {
     double[] buf = new double[data.length]
     int idx = 0
@@ -965,10 +1009,15 @@ class SmileStats {
   }
 
   private static void requireMinimumSamples(double[] data, int minimum, String context) {
-    if (data.length < minimum) {
+    requireMinimumCount(data.length, minimum, context)
+  }
+
+  private static void requireMinimumCount(int count, int minimum, String context,
+      String valueDescription = 'non-null values',
+      String hint = 'Use SmileFeatures.dropna() or fillna() before computing statistics.') {
+    if (count < minimum) {
       throw new IllegalArgumentException(
-          "$context requires at least $minimum non-null values, but found ${data.length}. " +
-          'Use SmileFeatures.dropna() or fillna() before computing statistics.')
+          "$context requires at least $minimum $valueDescription, but found $count." + (hint ? " $hint" : ''))
     }
   }
 
@@ -976,8 +1025,20 @@ class SmileStats {
     List<?> col = matrix.column(column)
     int[] buf = new int[col.size()]
     int idx = 0
-    for (Object val : col) {
-      if (val != null) { buf[idx++] = val as int }
+    col.eachWithIndex { Object value, int row ->
+      if (value != null) {
+        String context = "Poisson count at row $row in column '$column'"
+        if (!(value instanceof Number) || !Double.isFinite(value as double)) {
+          throw new IllegalArgumentException("$context must be a finite non-negative integer Number: $value")
+        }
+        BigDecimal count = value as BigDecimal
+        if (count < 0) { throw new IllegalArgumentException("$context must be non-negative: $value") }
+        try {
+          buf[idx++] = count.intValueExact()
+        } catch (ArithmeticException cause) {
+          throw new IllegalArgumentException("$context must be integral and within the int range: $value", cause)
+        }
+      }
     }
     idx < col.size() ? Arrays.copyOf(buf, idx) : buf
   }

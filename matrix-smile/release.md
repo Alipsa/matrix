@@ -2,17 +2,110 @@
 
 
 ## v0.3.0-SNAPSHOT (development)
-- Preserve mixed column class metadata under Groovy 6.0.1 generic inference.
 
-- Built with Groovy 6.0.2. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.
-- Requires matrix-core 4.0.0 or later (development dependency 4.0.0-SNAPSHOT).
-  Publish core as an API dependency because Smile is excluded from matrix-bom.
+### Bug Fixes
+- Preserve mixed column class metadata under Groovy 6.0.1 generic inference.
+- Feature preprocessing validates requested column names consistently, including
+  scaler and encoder fits/transforms; chained one-hot selections still resolve
+  each name against the preceding encoding's result.
+
+- K-means predictions and PCA transforms bind features by training column names,
+  accept reordered columns, ignore extra columns, and reject missing/null features.
+- Classifier confusion matrices and evaluation retain all trained classes when
+  test truth/predictions omit classes; absent-class support remains zero.
+- One-hot encoding consistently uses Java category equality: BigDecimal values
+  `1.0` and `1.00` generate separate, mutually exclusive columns.
+- DataFrame filtering and empty slices preserve nominal/ordinal mappings,
+  unused category levels, and nullable column schema.
+- Scaler refits replace previous parameter maps. A failed refit, including a
+  conversion failure after processing valid columns, preserves the previous fit.
+- Silhouette singletons contribute zero; coincident points avoid division by
+  zero. Distances are accumulated once per point pair instead of rescanning
+  each cluster. Existing noise exclusion and single-cluster zero conventions remain.
+- PCA by retained variance calculates the component count explicitly, avoiding
+  Smile 4.4.2's off-by-one projection bug (including zero-component failures).
+- Normality tests use a Lilliefors calibration with stable two-pass sample
+  moments (ddof=1), including large-offset observations. Existing signatures
+  remain deterministic with one sort/CDF pass, not a resampling default.
+- Two-sample KS tests no longer sort either caller array in place.
+- Train/test splitting rejects empty training partitions; both ordinary and
+  stratified splitting reject NaN ratios (infinities remain rejected).
+- Equal-width binning requires positive bin counts, finite values and at least
+  one non-null value. Constant columns map to zero; nulls are retained, and the
+  maximum is included in the last bin. All-null median filling fails clearly.
+- Matrix Poisson fitting requires two non-null, finite, non-negative integer
+  Numbers within the int range, rather than silently truncating fractions.
+- Prediction/cluster annotation appends or replaces an unrelated output column
+  with the correct type/position on a clone, preserving Matrix name/index metadata.
+  Trained feature/target names are protected; cluster annotations and silhouette
+  require the saved training row count and original row order.
+
+- Equal-width binning uses primitive double arithmetic, scaling only overflowing
+  ranges. This removes per-value BigDecimal work and correctly classifies
+  subnormal midpoints and decimal bin edges while retaining finite-value/null/constant
+  guards. Internal edges belong to the upper bin; adjacent lower values stay below it.
+- Both Matrix normality overloads report the column name when fewer than five
+  observations remain; all overloads share the same minimum-sample constant.
+- Lilliefors calibration reads its probability grid from the packaged header and
+  validates numeric values, row dimensions/order and asymptotic coefficient
+  dimensions during loading, reporting malformed resources explicitly.
+
+### Improvements
+- Silhouette scoring maps row labels to primitive cluster indices once and
+  reuses its distance-sums buffer, avoiding per-pair map lookups and per-point
+  buffer allocation.
+- Timing benchmarks tagged `slow` are excluded from ordinary tests. Include them
+  explicitly with `-PrunSlowTests=true` (default false); performance comparison
+  benchmarks use warmed runs with alternating execution order. Baseline comparisons
+  use release tag `matrix-smile-0.2.1` and fail if Git or the tag is unavailable
+  (fetch tags with `git fetch --tags`).
+- Share constant null-filling with core via Column.replaceNulls on a single copied
+  Matrix, and delegate dropna to withoutNullRows; retain legacy declared types,
+  empty selected-column dropna behavior, and results without index configuration.
+  `SmileFeatures.fillna(data, 'country', 'Unknown')` and
+  `SmileFeatures.dropna(data, ['price'])` return new matrices without changing data.
+
+- Add opt-in `ksTestNormality(double[], int resamples, long seed)` and
+  `ksTestNormality(Matrix, String, int resamples, long seed)` simulation overloads.
+  Both parameters are required; local RNG state is isolated. Cost is
+  O(resamples * n log n); p=(exceedances+1)/(resamples+1).
+
+### Dependencies
+- Align runtime SLF4J API 2.0.17 → 2.0.20, Commons IO 2.20.0 → 2.22.0, and
+  Commons Codec 1.19.0 → 1.23.0 with the shared catalog. Direct runtime
+  declarations carry these baselines to POM-only consumers; Gradle compile
+  classpaths can retain the upstream versions. These are version-alignment
+  changes, not claims of security fixes.
+- Retain Smile 4.4.2, JavaCPP 1.5.12, OpenBLAS 0.3.30-1.5.12, ARPACK-NG
+  3.9.1-1.5.12 and DuckDB JDBC 1.4.0.0. Native upgrade candidates were not adopted
+  without the required platform validation; unused DuckDB I/O remains outside scope.
+- Package statsmodels 0.14.6 BSD-licensed Lilliefors table/asymptotic data and
+  attribution at `META-INF/statsmodels-LICENSE.txt`; no Python runtime dependency.
+
+### Compatibility
+- Built with Groovy 6.0.2. A Groovy 6 runtime is required; on Groovy 5 loading Matrix
+  fails with IllegalStateException, or other paths can fail with NoSuchMethodError.
+- Requires matrix-core 4.0.0 or later (development dependency 4.0.0-SNAPSHOT), now
+  published as an API dependency because Smile is excluded from matrix-bom.
   Direct Maven core declarations must select 4.0.0+ to avoid nearest-wins downgrades.
-- Share constant null-filling with core via Column.replaceNulls on a single copied Matrix, and delegate dropna to withoutNullRows; retain
-  legacy declared types, empty selected-column dropna behavior, unknown-column
-  checks, and results without index configuration. Existing calls remain valid:
-  `SmileFeatures.fillna(data, 'country', 'Unknown')` and `SmileFeatures.dropna(data, ['price'])`
-  return new matrices without changing data.
+- Unknown columns in fillna, fillnaMean, fillnaMedian, binning, scaler fits,
+  LabelEncoder/OneHotEncoder fit/transform, and labelEncode/oneHotEncode now throw
+  IllegalArgumentException instead of IndexOutOfBoundsException. Update catch
+  clauses accordingly. Required null column lists/names also fail explicitly;
+  standardize, ordinary normalize, and scaler fits retain their default selection.
+
+- Normality tests now require five finite, nonconstant observations after Matrix
+  null/NaN compaction. Their result method labels identify Lilliefors approximation
+  or simulation. Corrected p-values can change significance decisions.
+- The approximation's statsmodels table fallback has a **0.990 p-value ceiling**;
+  unlike R's lillie.test it does not return 1. The small-p formula still permits
+  values below 0.001. The opt-in simulation overload is not capped at 0.990.
+- Matrix Poisson fitting rejects numeric strings such as `'3'` previously accepted
+  by Groovy coercion; explicitly convert the column to Number values first.
+- `predict()` rejects models whose trained feature or target is named `prediction`;
+  use predictLabels/predictClasses/predictValues instead. `addClusterColumn()`
+  rejects a trained `cluster` feature; retrieve labels separately. Neither path
+  silently overwrites model inputs. An unrelated old annotation can be replaced.
 
 ## v0.2.1, 2026-09-22
 - Use the centrally configured static compilation and remove redundant annotations.

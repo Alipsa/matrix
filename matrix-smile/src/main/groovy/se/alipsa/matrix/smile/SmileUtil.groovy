@@ -13,6 +13,9 @@ import java.math.RoundingMode
  */
 class SmileUtil {
 
+  /** Output annotation name shared by classification and regression wrappers. */
+  static final String PREDICTION_COLUMN = 'prediction'
+
   private static final String STATISTIC = 'statistic'
   // Internal: shared by SmileRegression and SmileClassifier for consistent error messages
   static final String DROPNA_HINT = 'Use SmileFeatures.dropna() or fillna() before calling ML algorithms.'
@@ -172,6 +175,19 @@ class SmileUtil {
     }
 
     result
+  }
+
+  /**
+   * Convert required features to an array in training order, ignoring other columns.
+   *
+   * @param matrix input data; required feature values must not be null
+   * @param featureColumns required names in training order
+   * @return the ordered numeric array
+   * @throws IllegalArgumentException if a required column is missing or contains nulls
+   */
+  static double[][] matrixToArray(Matrix matrix, String[] featureColumns) {
+    validateFeatureColumns(matrix, featureColumns)
+    matrixToArray(matrix.select(featureColumns))
   }
 
   /**

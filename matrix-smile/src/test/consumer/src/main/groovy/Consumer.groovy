@@ -29,3 +29,15 @@ assert Stat.max(['a', "b$i"]) == "b$i"
 def jdbcDate = new java.sql.Timestamp(1000)
 assert Stat.max([new Date(0), jdbcDate]).is(jdbcDate)
 println 'Published dependency fillna/dropna and review regression smoke tests passed'
+
+// Exercise ML and packaged statistical resources through the published graph.
+def features = Matrix.builder().data(x: [0d, 0.1d, 0.2d, 10d, 10.1d, 10.2d],
+    y: [10d, 10.2d, 10.1d, 0d, 0.1d, 0.2d]).types(Double, Double).build()
+def clustering = se.alipsa.matrix.smile.ml.SmileCluster.kmeans(features, 2)
+assert clustering.predict(features).toList() == clustering.predict(features.select('y', 'x')).toList()
+assert se.alipsa.matrix.smile.ml.SmileDimensionality.pcaByVariance(features, 0.9d).numComponents == 1
+def normality = se.alipsa.matrix.smile.stats.SmileStats.ksTestNormality([1d, 4d, 3d, 2d, 7d] as double[])
+assert normality.pvalue() > 0 && normality.pvalue() <= 0.99d
+assert normality.method() == 'Lilliefors approximation'
+assert se.alipsa.matrix.smile.stats.SmileStats.getResource('/META-INF/statsmodels-LICENSE.txt') != null
+println 'Published Smile ML, resource and dependency smoke tests passed'

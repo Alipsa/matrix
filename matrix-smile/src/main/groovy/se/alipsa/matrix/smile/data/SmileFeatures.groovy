@@ -23,7 +23,7 @@ class SmileFeatures {
    */
   static Matrix standardize(Matrix matrix, List<String> columns = null) {
     List<String> targetColumns = columns ?: SmileUtil.getNumericColumnNames(matrix)
-    transformColumns(matrix, targetColumns) { List<Double> values ->
+    transformColumns(matrix, targetColumns) { List<Double> values, String ignoredColumn ->
       standardizeValues(values)
     }
   }
@@ -49,7 +49,7 @@ class SmileFeatures {
    */
   static Matrix normalize(Matrix matrix, List<String> columns = null) {
     List<String> targetColumns = columns ?: SmileUtil.getNumericColumnNames(matrix)
-    transformColumns(matrix, targetColumns) { List<Double> values ->
+    transformColumns(matrix, targetColumns) { List<Double> values, String ignoredColumn ->
       normalizeMinMax(values)
     }
   }
@@ -78,7 +78,7 @@ class SmileFeatures {
     if (min >= max) {
       throw new IllegalArgumentException("min must be less than max: min=${min}, max=${max}")
     }
-    transformColumns(matrix, columns) { List<Double> values ->
+    transformColumns(matrix, columns) { List<Double> values, String ignoredColumn ->
       normalizeToRange(values, min, max)
     }
   }
@@ -115,6 +115,7 @@ class SmileFeatures {
    * @return a new Matrix with one-hot encoded columns
    */
   static Matrix oneHotEncode(Matrix matrix, List<String> columns) {
+    validateColumnSelection(columns)
     Matrix result = matrix
     for (String column : columns) {
       result = oneHotEncode(result, column)
@@ -141,6 +142,7 @@ class SmileFeatures {
    * @return a new Matrix with integer-encoded columns
    */
   static Matrix labelEncode(Matrix matrix, List<String> columns) {
+    validateColumnsExist(matrix, columns)
     Matrix result = matrix
     for (String column : columns) {
       result = labelEncode(result, column)
@@ -157,33 +159,19 @@ class SmileFeatures {
    * @return a new Matrix with log-transformed columns
    */
   static Matrix logTransform(Matrix matrix, List<String> columns) {
-    Map<String, List<?>> newData = [:]
-    List<Class<?>> newTypes = []
-    for (int i = 0; i < matrix.columnCount(); i++) {
-      String colName = matrix.columnName(i)
-      if (columns.contains(colName)) {
-        List<?> col = matrix.column(i)
-        List<Double> numericCol = col.collect { it != null ? it as double : null }
-        List<Double> transformed = []
-        for (int j = 0; j < numericCol.size(); j++) {
-          Double v = numericCol.get(j)
-          if (v == null) {
-            transformed.add(null)
-          } else if (v <= -1.0d) {
-            throw new IllegalArgumentException(
-                "logTransform: value ${v} at row ${j} in column '${colName}' is <= -1 (log1p undefined)")
-          } else {
-            transformed.add(v.log1p() as double)
-          }
+    transformColumns(matrix, columns) { List<Double> values, String colName ->
+      List<Double> transformed = []
+      values.eachWithIndex { Double value, int row ->
+        if (value == null) {
+          transformed.add(null)
+        } else if (value <= -1.0d) {
+          throw new IllegalArgumentException("logTransform: value $value at row $row in column '$colName' is <= -1 (log1p undefined)")
+        } else {
+          transformed.add(value.log1p() as double)
         }
-        newData.put(colName, transformed)
-        newTypes.add(Double)
-      } else {
-        newData.put(colName, matrix.column(i))
-        newTypes.add(matrix.type(i))
       }
+      transformed
     }
-    Matrix.builder().data(newData).types(newTypes).matrixName(matrix.matrixName).build()
   }
 
   /**
@@ -205,33 +193,19 @@ class SmileFeatures {
    * @return a new Matrix with sqrt-transformed columns
    */
   static Matrix sqrtTransform(Matrix matrix, List<String> columns) {
-    Map<String, List<?>> newData = [:]
-    List<Class<?>> newTypes = []
-    for (int i = 0; i < matrix.columnCount(); i++) {
-      String colName = matrix.columnName(i)
-      if (columns.contains(colName)) {
-        List<?> col = matrix.column(i)
-        List<Double> numericCol = col.collect { it != null ? it as double : null }
-        List<Double> transformed = []
-        for (int j = 0; j < numericCol.size(); j++) {
-          Double v = numericCol.get(j)
-          if (v == null) {
-            transformed.add(null)
-          } else if (v < ZERO) {
-            throw new IllegalArgumentException(
-                "sqrtTransform: negative value ${v} at row ${j} in column '${colName}'")
-          } else {
-            transformed.add(v.sqrt() as double)
-          }
+    transformColumns(matrix, columns) { List<Double> values, String colName ->
+      List<Double> transformed = []
+      values.eachWithIndex { Double value, int row ->
+        if (value == null) {
+          transformed.add(null)
+        } else if (value < ZERO) {
+          throw new IllegalArgumentException("sqrtTransform: value $value at row $row in column '$colName' is negative")
+        } else {
+          transformed.add(value.sqrt() as double)
         }
-        newData.put(colName, transformed)
-        newTypes.add(Double)
-      } else {
-        newData.put(colName, matrix.column(i))
-        newTypes.add(matrix.type(i))
       }
+      transformed
     }
-    Matrix.builder().data(newData).types(newTypes).matrixName(matrix.matrixName).build()
   }
 
   /**
@@ -247,34 +221,82 @@ class SmileFeatures {
       throw new IllegalArgumentException('power cannot be null')
     }
     double p = power as double
-    transformColumns(matrix, columns) { List<Double> values ->
+    transformColumns(matrix, columns) { List<Double> values, String ignoredColumn ->
       values.collect { v -> v != null ? v ** p : null }
     }
   }
 
   /**
    * Bin a numeric column into discrete intervals.
+   * Rejects non-finite values and empty/all-null columns. Constant values map
+   * to bin 0; nulls are retained. Internal edges belong to the upper bin;
+   * the final bin includes the maximum.
    *
    * @param matrix the Matrix to transform
    * @param column the column name to bin
-   * @param bins the number of equal-width bins
+   * @param bins the positive number of equal-width bins
    * @return a new Matrix with the binned column
    */
   static Matrix binning(Matrix matrix, String column, int bins) {
-    List<?> col = matrix.column(column)
-    List<Double> numericCol = col.collect { it != null ? it as double : null }
-
-    double min = numericCol.findAll { it != null }.min() as double
-    double max = numericCol.findAll { it != null }.max() as double
-    double binWidth = (max - min) / bins
-
-    List<Integer> binLabels = numericCol.collect { v ->
-      if (v == null) { return null }
-      int binNum = (int) ((v - min) / binWidth)
-      return Math.min(binNum, bins - 1) // Handle edge case where v == max
+    validateColumnsExist(matrix, [column])
+    if (bins < 1) { throw new IllegalArgumentException("bins must be at least 1: was $bins") }
+    List<?> columnData = matrix.column(column)
+    double[] values = new double[columnData.size()]
+    double min = Double.POSITIVE_INFINITY
+    double max = Double.NEGATIVE_INFINITY
+    for (int row = 0; row < values.length; row++) {
+      Object value = columnData.get(row)
+      if (value == null) {
+        values[row] = Double.NaN // Private sentinel; non-null NaN inputs are rejected below.
+        continue
+      }
+      double numeric = value as double
+      if (!Double.isFinite(numeric)) {
+        throw new IllegalArgumentException("Non-finite value $value at row $row in column '$column'")
+      }
+      values[row] = numeric
+      min = Math.min(min, numeric)
+      max = Math.max(max, numeric)
     }
+    if (min == Double.POSITIVE_INFINITY) {
+      throw new IllegalArgumentException("Cannot bin column '$column': no non-null values found")
+    }
+    double range = max - min
+    double scale = 1.0d
+    if (Double.isInfinite(range)) {
+      // Opposite-sign finite extremes can overflow their difference; halving is exact here.
+      scale = 0.5d
+      min *= scale
+      range = max * scale - min
+    }
+    // Subnormal widths cannot represent distinct edges accurately; keep the normalized ratio there.
+    boolean checkEdges = range / bins >= Double.MIN_NORMAL
+    List<Integer> labels = new ArrayList<>(values.length)
+    for (double value : values) {
+      if (Double.isNaN(value)) {
+        labels.add(null)
+      } else if (range == ZERO) {
+        labels.add(0)
+      } else {
+        // Divide before multiplying: a bin width can underflow for subnormal ranges.
+        double scaled = value * scale
+        int bin = Math.min((int) ((scaled - min) / range * bins), bins - 1)
+        // Division can round an exact edge down (e.g. 1.4 / 7 * 5). Check actual edges,
+        // rather than adding an epsilon that would also move values just below an edge.
+        if (checkEdges && scaled > min && bin + 1 < bins && scaled >= equalWidthEdge(min, range, bin + 1, bins)) {
+          bin++
+        } else if (checkEdges && bin > 0 && scaled < equalWidthEdge(min, range, bin, bins)) {
+          bin--
+        }
+        labels.add(bin)
+      }
+    }
+    replaceColumn(matrix, column, labels, Integer)
+  }
 
-    replaceColumn(matrix, column, binLabels, Integer)
+  private static double equalWidthEdge(double min, double range, int edge, int bins) {
+    double offset = range * edge
+    min + (Double.isInfinite(offset) ? range * ((double) edge / bins) : offset / bins)
   }
 
   /**
@@ -287,6 +309,7 @@ class SmileFeatures {
    * @return a new Matrix with the binned column
    */
   static Matrix binning(Matrix matrix, String column, List<Double> edges, List<String> labels = null) {
+    validateColumnsExist(matrix, [column])
     if (labels != null && labels.size() != edges.size() - 1) {
       throw new IllegalArgumentException('Number of labels must be one less than number of edges')
     }
@@ -322,7 +345,7 @@ class SmileFeatures {
    * @return a new Matrix with filled values
    */
   static Matrix fillna(Matrix matrix, String column, Object value) {
-    matrix.column(column) // Preserve the existing unknown-column validation.
+    validateColumnsExist(matrix, [column])
     Class declaredType = matrix.type(matrix.columnNames().indexOf(column))
     Matrix result = matrix.clone()
     // Shared core Column filling preserves the legacy replacement's runtime type without another copy.
@@ -340,6 +363,7 @@ class SmileFeatures {
    * @return a new Matrix with filled values
    */
   static Matrix fillnaMean(Matrix matrix, String column) {
+    validateColumnsExist(matrix, [column])
     List<?> col = matrix.column(column)
     List<Double> numericCol = col.findAll { it != null }.collect { it as double }
     if (numericCol.isEmpty()) {
@@ -358,8 +382,12 @@ class SmileFeatures {
    * @return a new Matrix with filled values
    */
   static Matrix fillnaMedian(Matrix matrix, String column) {
+    validateColumnsExist(matrix, [column])
     List<?> col = matrix.column(column)
     List<Double> sortedCol = col.findAll { it != null }.collect { it as double }.sort() as List<Double>
+    if (sortedCol.isEmpty()) {
+      throw new IllegalArgumentException("Cannot compute median for column '$column': no non-null values found")
+    }
     double median
     int size = sortedCol.size()
     if (size % HALF_DIVISOR == 0) {
@@ -391,13 +419,7 @@ class SmileFeatures {
    * @return a new Matrix without null-containing rows
    */
   static Matrix dropna(Matrix matrix, List<String> columns) {
-    List<String> knownColumns = matrix.columnNames()
-    for (String col : columns) {
-      if (!knownColumns.contains(col)) {
-        throw new IllegalArgumentException(
-            "Column '${col}' not found in matrix. Available: ${knownColumns}")
-      }
-    }
+    validateColumnsExist(matrix, columns)
     // An empty legacy selection keeps every row; the new explicit API requires a selection.
     Matrix result = columns.isEmpty() ? matrix.clone() : matrix.withoutNullRows(columns)
     result.resetIndex()
@@ -445,7 +467,24 @@ class SmileFeatures {
 
   // ============ Helper Methods ============
 
+  private static void validateColumnSelection(List<String> columns) {
+    if (columns == null || columns.any { it == null }) {
+      throw new IllegalArgumentException('columns must be a non-null list without null names')
+    }
+  }
+
+  private static void validateColumnsExist(Matrix matrix, List<String> columns) {
+    validateColumnSelection(columns)
+    List<String> knownColumns = matrix.columnNames()
+    columns.each { String column ->
+      if (!knownColumns.contains(column)) {
+        throw new IllegalArgumentException("Column '${column}' not found in matrix. Available: ${knownColumns}")
+      }
+    }
+  }
+
   private static Matrix transformColumns(Matrix matrix, List<String> columns, Closure<List<?>> transformer) {
+    validateColumnsExist(matrix, columns)
     Map<String, List<?>> newData = [:]
     List<Class<?>> newTypes = []
 
@@ -454,7 +493,7 @@ class SmileFeatures {
       if (columns.contains(colName)) {
         List<?> col = matrix.column(i)
         List<Double> numericCol = col.collect { it != null ? it as double : null }
-        List<?> transformed = transformer.call(numericCol)
+        List<?> transformed = transformer.call(numericCol, colName)
         newData.put(colName, transformed)
         newTypes.add(Double)
       } else {
@@ -576,14 +615,18 @@ class SmileFeatures {
      */
     StandardScaler fit(Matrix matrix, List<String> columns = null) {
       List<String> targetColumns = columns ?: SmileUtil.getNumericColumnNames(matrix)
+      validateColumnsExist(matrix, targetColumns)
+
+      Map<String, Double> nextMeans = [:]
+      Map<String, Double> nextStds = [:]
 
       for (String col : targetColumns) {
         List<?> colData = matrix.column(col)
         List<Double> numericCol = colData.findAll { it != null }.collect { it as double } as List<Double>
 
         if (numericCol.isEmpty()) {
-          means[col] = 0.0d
-          stds[col] = 1.0d
+          nextMeans[col] = 0.0d
+          nextStds[col] = 1.0d
           continue
         }
 
@@ -591,10 +634,14 @@ class SmileFeatures {
         double variance = sumDoubles(numericCol.collect { Double v -> (v - mean) * (v - mean) }) / numericCol.size()
         double std = Math.sqrt(variance)
 
-        means[col] = mean
-        stds[col] = std == ZERO ? 1.0d : std
+        nextMeans[col] = mean
+        nextStds[col] = std == ZERO ? 1.0d : std
       }
 
+      means.clear()
+      means.putAll(nextMeans)
+      stds.clear()
+      stds.putAll(nextStds)
       fitted = true
       this
     }
@@ -685,21 +732,29 @@ class SmileFeatures {
      */
     MinMaxScaler fit(Matrix matrix, List<String> columns = null) {
       List<String> targetColumns = columns ?: SmileUtil.getNumericColumnNames(matrix)
+      validateColumnsExist(matrix, targetColumns)
+
+      Map<String, Double> nextMins = [:]
+      Map<String, Double> nextMaxs = [:]
 
       for (String col : targetColumns) {
         List<?> colData = matrix.column(col)
         List<Double> numericCol = colData.findAll { it != null }.collect { it as double }
 
         if (numericCol.isEmpty()) {
-          mins[col] = 0.0d
-          maxs[col] = 1.0d
+          nextMins[col] = 0.0d
+          nextMaxs[col] = 1.0d
           continue
         }
 
-        mins[col] = numericCol.min()
-        maxs[col] = numericCol.max()
+        nextMins[col] = numericCol.min()
+        nextMaxs[col] = numericCol.max()
       }
 
+      mins.clear()
+      mins.putAll(nextMins)
+      maxs.clear()
+      maxs.putAll(nextMaxs)
       fitted = true
       this
     }
@@ -806,6 +861,7 @@ class SmileFeatures {
      * @throws IllegalArgumentException if no non-null labels are found
      */
     LabelEncoder fit(Matrix matrix, String column) {
+      validateColumnsExist(matrix, [column])
       labels = extractSortedUniqueValues(matrix.column(column), column, 'labels')
       labelMap = [:]
       labels.eachWithIndex { Object val, int idx -> labelMap[val] = idx }
@@ -826,6 +882,7 @@ class SmileFeatures {
       if (!fitted) {
         throw new IllegalStateException('Encoder must be fitted before transforming')
       }
+      validateColumnsExist(matrix, [column])
       List<?> col = matrix.column(column)
       List<Integer> encoded = []
       for (int i = 0; i < col.size(); i++) {
@@ -913,6 +970,7 @@ class SmileFeatures {
      * @throws IllegalArgumentException if no non-null categories are found
      */
     OneHotEncoder fit(Matrix matrix, String column) {
+      validateColumnsExist(matrix, [column])
       categories = extractSortedUniqueValues(matrix.column(column), column, 'categories')
       categorySet = categories.toSet()
       fitted = true
@@ -935,6 +993,7 @@ class SmileFeatures {
         throw new IllegalStateException('Encoder must be fitted before transforming')
       }
 
+      validateColumnsExist(matrix, [column])
       List<String> generatedNames = categories.collect { "${column}_${it}" as String }
 
       // Check for duplicate generated names
@@ -989,7 +1048,7 @@ class SmileFeatures {
           }
           for (int c = 0; c < categories.size(); c++) {
             Object cat = categories.get(c)
-            List<Integer> binaryCol = colData.collect { it == cat ? 1 : 0 }
+            List<Integer> binaryCol = colData.collect { Objects.equals(it, cat) ? 1 : 0 }
             newData.put(generatedNames.get(c), binaryCol)
             newTypes.add(Integer)
           }

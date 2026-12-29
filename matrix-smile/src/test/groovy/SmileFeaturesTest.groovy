@@ -957,7 +957,7 @@ class SmileFeaturesTest {
     assertEquals(2, SmileFeatures.dropna(matrix, []).rowCount())
     assertEquals([], SmileFeatures.dropna(matrix, ['a']).indexedColumns())
     assertThrows(IllegalArgumentException) { SmileFeatures.dropna(matrix, ['absent']) }
-    assertThrows(IndexOutOfBoundsException) { SmileFeatures.fillna(matrix, 'absent', 0) }
+    assertThrows(IllegalArgumentException) { SmileFeatures.fillna(matrix, 'absent', 0) }
     assertEquals('legacy', filled.matrixName)
   }
 

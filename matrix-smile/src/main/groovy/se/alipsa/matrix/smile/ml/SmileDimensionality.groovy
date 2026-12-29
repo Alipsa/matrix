@@ -56,7 +56,13 @@ class SmileDimensionality {
     double[][] data = SmileUtil.matrixToArray(matrix)
 
     PCA pcaModel = PCA.fit(data)
-    PCA proj = pcaModel.getProjection(varianceFraction)
+    // Smile 4.4.2 getProjection(double) forwards a zero-based index as a count.
+    double[] cumulative = pcaModel.cumulativeVarianceProportion()
+    int retained = 1
+    while (retained < cumulative.length && cumulative[retained - 1] < varianceFraction) {
+      retained++
+    }
+    PCA proj = pcaModel.getProjection(retained)
 
     // Determine actual number of components from projection
     double[] transformed = proj.apply(data[0])
@@ -84,26 +90,28 @@ class SmileDimensionality {
   }
 
   /**
-   * Transform data using the fitted PCA model.
+   * Transform data using the fitted PCA model. Required features are selected by
+   * name in training order; unrelated extra columns are ignored.
    *
    * @param matrix the data to transform
    * @return a Matrix with transformed data (k columns for k components)
    */
   Matrix transform(Matrix matrix) {
-    double[][] data = SmileUtil.matrixToArray(matrix)
+    double[][] data = SmileUtil.matrixToArray(matrix, featureColumns)
     double[][] transformed = projectionPca.apply(data)
 
     arrayToMatrix(transformed, numComponents)
   }
 
   /**
-   * Get the transformed data as a double array.
+   * Get transformed values, selecting required features by name in training order
+   * and ignoring unrelated extra columns.
    *
    * @param matrix the data to transform
    * @return 2D array of transformed values
    */
   double[][] transformValues(Matrix matrix) {
-    double[][] data = SmileUtil.matrixToArray(matrix)
+    double[][] data = SmileUtil.matrixToArray(matrix, featureColumns)
     projectionPca.apply(data)
   }
 

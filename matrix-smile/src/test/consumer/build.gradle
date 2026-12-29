@@ -24,3 +24,21 @@ tasks.register('verifyCore') {
     println "Resolved core: ${core.moduleVersion.id}"
   }
 }
+
+tasks.register('verifyRuntime') {
+  doLast {
+    def runtime = configurations.runtimeClasspath.resolvedConfiguration.resolvedArtifacts.collectEntries {
+      [([it.moduleVersion.id.group, it.moduleVersion.id.name].join(':')): it.moduleVersion.id.version]
+    }
+    ['org.slf4j:slf4j-api': '2.0.20', 'commons-io:commons-io': '2.22.0',
+     'commons-codec:commons-codec': '1.23.0', 'com.github.haifengl:smile-core': '4.4.2'].each { name, version ->
+      assert runtime[name] == version: "Runtime ${name}: expected ${version}, got ${runtime[name]}"
+      println "Runtime ${name}:${runtime[name]}"
+    }
+    def compileSlf4j = configurations.compileClasspath.resolvedConfiguration.resolvedArtifacts.find {
+      it.moduleVersion.id.name == 'slf4j-api'
+    }
+    println "Compile SLF4J (runtimeOnly alignment does not pin it): ${compileSlf4j.moduleVersion.id.version}"
+  }
+}
+tasks.named('verifyCore') { dependsOn tasks.named('verifyRuntime') }

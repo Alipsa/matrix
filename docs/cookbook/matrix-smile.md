@@ -153,8 +153,8 @@ import se.alipsa.matrix.smile.data.SmileData
 
 def (train, test) = SmileData.stratifiedSplit(data, 'Species', 0.2, 42)
 def model = SmileClassifier.randomForest(train, 'Species')
-Matrix predictions = SmileClassifier.predict(model, test, 'Species')
-double accuracy = SmileClassifier.accuracy(predictions, 'Species', 'prediction')
+Matrix predictions = model.predict(test)
+double accuracy = model.accuracy(test)
 ```
 
 ### Regression
@@ -163,7 +163,7 @@ double accuracy = SmileClassifier.accuracy(predictions, 'Species', 'prediction')
 import se.alipsa.matrix.smile.ml.SmileRegression
 
 def model = SmileRegression.ols(train, 'price')
-Matrix predictions = SmileRegression.predict(model, test, 'price')
+Matrix predictions = model.predict(test)
 ```
 
 ### Clustering
@@ -171,6 +171,74 @@ Matrix predictions = SmileRegression.predict(model, test, 'price')
 ```groovy
 import se.alipsa.matrix.smile.ml.SmileCluster
 
-def result = SmileCluster.kMeans(features, 3)  // 3 clusters
-Matrix labeled = SmileCluster.getLabelsMatrix(result, features)
+def result = SmileCluster.kmeans(features, 3)  // 3 clusters
+Matrix labeled = result.addClusterColumn(features)
 ```
+
+
+### Calibrated normality tests (v0.3.0)
+
+```groovy
+import se.alipsa.matrix.core.Matrix
+import se.alipsa.matrix.smile.stats.SmileStats
+
+double[] values = [0.2d, -0.5d, 1.1d, 0.8d, -1.0d] as double[]
+def approximate = SmileStats.ksTestNormality(values)
+def simulated = SmileStats.ksTestNormality(values, 999, 42L)
+Matrix observations = Matrix.builder().data(value: values.toList()).types(Double).build()
+def fromColumn = SmileStats.ksTestNormality(observations, 'value', 999, 42L)
+println "D=${approximate.d()}, approximate p=${approximate.pvalue()}"
+println "Simulated p=${simulated.pvalue()}, Matrix p=${fromColumn.pvalue()}"
+```
+
+The array overload requires at least five finite, nonconstant values. Matrix
+column overloads discard null/NaN first, then apply that minimum; infinities are
+rejected. All normality paths use stable sample variance with denominator n−1.
+The ordinary overloads perform one sort and CDF pass (O(n log n)) and use the
+Dallal–Wilkinson small-tail approximation with statsmodels 0.14.6 table calibration
+otherwise. Approximate p-values are capped at **0.990**, with no 0.001 floor;
+the reported method identifies the Lilliefors calibration. Both arrays passed
+to `ksTestTwoSample` and arrays passed to normality tests remain unchanged.
+
+Simulation is opt-in. `resamples` is a required positive integer with no default;
+`seed` is a required local `long` seed with no default. It simulates standard
+normals with refitted sample moments, costs O(resamples * n log n), and returns
+(exceedances+1)/(resamples+1). Its probability resolution is 1/(resamples+1),
+Monte Carlo uncertainty decreases with more resamples, and it can return 1.
+It does not change Smile's global random state. Different calibration methods
+can produce slightly different probabilities, particularly near a significance
+threshold. The packaged table attribution is in `META-INF/statsmodels-LICENSE.txt`.
+
+
+### Preprocessing and model contracts (v0.3.0)
+
+- Unknown columns in feature transforms, fills, binning, scaler and encoder
+  fits/transforms now throw `IllegalArgumentException`; update catches that
+  previously expected `IndexOutOfBoundsException`. Required null selections are
+  rejected. Standardize, ordinary normalize and scaler fits retain their default
+  numeric selection. Chained one-hot selections resolve names after each step.
+- A successful scaler refit replaces the old selection/statistics. A failed
+  refit preserves the last successful fit. One-hot categories follow Java equality;
+  BigDecimal `1.0` and `1.00` remain distinct.
+- Equal-width binning requires `bins >= 1`, finite non-null values and at least
+  one observation. Nulls remain null; constant columns map to bin 0; the maximum
+  belongs to the last bin. Median/mean filling reject columns without observations.
+- Matrix Poisson fitting requires at least two non-null integer Number values
+  in `[0, Integer.MAX_VALUE]`. Fractions, numeric strings and non-finite values
+  are rejected; convert string columns explicitly before fitting.
+- DataFrame filtering, including an empty result, preserves the complete Smile
+  schema and category mappings, including unused levels.
+- K-means prediction and all PCA transforms select required columns by name in
+  training order and ignore unrelated extras. Missing/null required features fail
+  explicitly. PCA-by-variance selects at least one component.
+- `predict()` and `addClusterColumn()` return clones, preserving names and index
+  metadata. They append their output column or replace an unrelated existing
+  annotation in its original position with the correct type. `prediction` cannot
+  be a trained feature/target for `predict()`; use the corresponding value-only
+  method instead. `cluster` cannot be a trained feature for `addClusterColumn()`;
+  use `getLabels()` separately. Training itself still accepts those names.
+- Cluster annotation and silhouette require exactly the training rows in original
+  order. Matching row count cannot establish row identity. Column order can differ
+  for silhouette. Singletons contribute zero; noise is excluded; fewer than two
+  non-noise clusters return zero. Scoring accumulates distances in O(n²*d + n*k)
+  time without an n-by-n distance matrix.

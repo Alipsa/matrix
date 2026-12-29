@@ -28,6 +28,11 @@ dependencies {
   api project(':matrix-core')
   compileOnly libs.groovy
   api libs.smile.core
+  // Align stale Smile transitives; Commons IO/Codec arrive via Smile base -> Commons CSV.
+  // Remove each override when Smile supplies this baseline or drops that dependency.
+  runtimeOnly libs.slf4j.api
+  runtimeOnly libs.commons.io
+  runtimeOnly libs.commons.codec
   testImplementation libs.groovy
   testImplementation libs.junit.jupiter.api
   testImplementation libs.groovier.junit
@@ -36,7 +41,11 @@ dependencies {
 }
 
 test {
-  useJUnitPlatform()
+  useJUnitPlatform {
+    if (!providers.gradleProperty('runSlowTests').map { it.toBoolean() }.getOrElse(false)) {
+      excludeTags 'slow'
+    }
+  }
   testLogging {
     // set options for log level LIFECYCLE
     events TestLogEvent.FAILED,
