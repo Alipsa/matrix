@@ -189,7 +189,10 @@ class FOdsImporter implements Importer {
 
   @Override
   Map<Object, Matrix> importSpreadsheets(InputStream is, List<Map> sheetParams, NumberFormat... formatOpt) {
-    byte[] bytes = is.bytes
+    byte[] bytes
+    try (InputStream src = is) {
+      bytes = src.bytes
+    }
     Map<Object, Matrix> result = [:]
     sheetParams.each {
       try (InputStream is2 = new ByteArrayInputStream(bytes)) {

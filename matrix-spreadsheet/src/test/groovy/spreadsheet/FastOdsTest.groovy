@@ -27,8 +27,8 @@ class FastOdsTest {
     }
     assert spreadsheet.get(0) == ['d1', 	'e1', 	'f1', null]
     assert spreadsheet.get(9) == ['d10', 	'e10', 	'f10', null]
-    assert spreadsheet.get(10) == [null, 	null, 	null, null]
-    assert 11 == spreadsheet.size() : 'Number of rows is wrong'
+    // rows 11+ are blank padding after the last data row and are omitted
+    assert 10 == spreadsheet.size() : 'Number of rows is wrong'
   }
 
   @Test

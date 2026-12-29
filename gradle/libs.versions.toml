@@ -52,10 +52,10 @@ v_pebble = "2.4.0"
 v_poi-ooxml = "6.0.0"
 v_progressbar = "0.10.2"
 v_slf4j = "2.0.20"
-v_stax2-api = "4.3.2"
 v_smile = "4.4.2"
 v_sods = "1.10.1"
 v_spotless-plugin = "8.10.4"
+v_stax2-api = "4.3.2"
 v_tablesaw = "0.44.4"
 v_testcontainers = "2.0.5"
 v_vectorgraphics2d = "0.13"
@@ -139,10 +139,10 @@ slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "v_slf4j" }
 slf4j-bom = { module = "org.slf4j:slf4j-bom", version.ref = "v_slf4j" }
 slf4j-jdk-platform-logging = { module = "org.slf4j:slf4j-jdk-platform-logging" }
 slf4j-simple = { module = "org.slf4j:slf4j-simple" }
-stax2-api = { module = "org.codehaus.woodstox:stax2-api", version.ref = "v_stax2-api" }
 smile-core = { module = "com.github.haifengl:smile-core", version.ref = "v_smile" }
 smile-plot = { module = "com.github.haifengl:smile-plot", version.ref = "v_smile" }
 sods = { module = "com.github.miachm.sods:SODS", version.ref = "v_sods" }
+stax2-api = { module = "org.codehaus.woodstox:stax2-api", version.ref = "v_stax2-api" }
 tablesaw-aggregate = { module = "tech.tablesaw:tablesaw-aggregate", version.ref = "v_tablesaw" }
 tablesaw-core = { module = "tech.tablesaw:tablesaw-core", version.ref = "v_tablesaw" }
 tablesaw-excel = { module = "tech.tablesaw:tablesaw-excel", version.ref = "v_tablesaw" }

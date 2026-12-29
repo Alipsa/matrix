@@ -232,6 +232,55 @@ class OdsDataReaderTest {
   }
 
   @Test
+  void testTrailingBlankRowsAreOmittedRegardlessOfFilePadding() {
+    // identical data, but one file carries an explicit trailing blank-row element as
+    // LibreOffice writes: bounded results must not depend on that element
+    String dataRows = '''
+      <table:table table:name="Sheet1">
+        <table:table-row>
+          <table:table-cell office:value-type="string"><text:p>h1</text:p></table:table-cell>
+        </table:table-row>
+        <table:table-row>
+          <table:table-cell office:value-type="float" office:value="1"/>
+        </table:table-row>
+        <table:table-row>
+          <table:table-cell office:value-type="float" office:value="2"/>
+        </table:table-row>
+      </table:table>'''
+    String padded = '''
+      <table:table table:name="Sheet1">
+        <table:table-row>
+          <table:table-cell office:value-type="string"><text:p>h1</text:p></table:table-cell>
+        </table:table-row>
+        <table:table-row>
+          <table:table-cell office:value-type="float" office:value="1"/>
+        </table:table-row>
+        <table:table-row>
+          <table:table-cell office:value-type="float" office:value="2"/>
+        </table:table-row>
+        <table:table-row table:number-rows-repeated="7"/>
+      </table:table>'''
+    [OdsTestUtil.createOds(OdsTestUtil.contentXml(dataRows)),
+     OdsTestUtil.createOds(OdsTestUtil.contentXml(padded))].each { File file ->
+      Sheet leading = OdsDataReader.create().readOds(new FileInputStream(file), 'Sheet1', 1, 10, 1, 1)
+      Assertions.assertEquals(3, leading.size(), 'rows 1..10 must return the 3 data rows only')
+      Sheet middle = OdsDataReader.create().readOds(new FileInputStream(file), 'Sheet1', 6, 8, 1, 1)
+      Assertions.assertEquals(0, middle.size(), 'a range after the data must be empty, not blank rows')
+      Sheet unbounded = OdsDataReader.create().readOds(new FileInputStream(file), 'Sheet1', 1, Integer.MAX_VALUE, 1, 1)
+      Assertions.assertEquals(3, unbounded.size(), 'trailing padding is omitted from unbounded reads')
+    }
+  }
+
+  @Test
+  void testInteriorBlankRangeIsReturnedEvenWhenOnlyBlankRowsAreRequested() {
+    File file = odsWithGap(1001)
+    Sheet sheet = OdsDataReader.create().readOds(new FileInputStream(file), 'Sheet1', 500, 600, 1, 1)
+    Assertions.assertEquals(101, sheet.size())
+    Assertions.assertNull(sheet[0][0])
+    Assertions.assertNull(sheet[100][0])
+  }
+
+  @Test
   void testRangeWhollyInsideRepeatedBlockSkipsPrecedingRepetitionsArithmetically() {
     File file = OdsTestUtil.createOds(OdsTestUtil.contentXml('''
       <table:table table:name="Sheet1">

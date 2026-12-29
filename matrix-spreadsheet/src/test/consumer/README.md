@@ -18,4 +18,8 @@ The script publishes `matrix-groovy-ext`, `matrix-core` and `matrix-spreadsheet`
 temporary isolated repository, then asserts the resolved versions of fastexcel,
 fastexcel-reader, stax2-api, commons-codec, commons-io, commons-lang3, aalto-xml and
 commons-compress, runs the smoke flow (`smoke.groovy`) in both Gradle resolution modes,
-and checks the Maven dependency tree. Nothing is written outside the temporary directory.
+and checks the Maven dependency tree. The published repository, the Maven local cache
+and the smoke files live in the temporary directory, which the script removes on exit.
+The run also reuses (and writes to) the normal Gradle user home cache and creates
+per-project `build/` folders and a `src/test/consumer/.gradle/` state directory in the
+source tree (both git-ignored); nothing else is written outside the temporary directory.

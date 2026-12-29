@@ -29,3 +29,4 @@ SpreadsheetWriter.writeSheets([data], ods, ['copy'])
 assert SpreadsheetImporter.importSpreadsheet(ods, 'copy').rowCount() == 2
 
 println "smoke OK: xlsx+ods read/write/append verified in ${dir.absolutePath}"
+dir.deleteDir()

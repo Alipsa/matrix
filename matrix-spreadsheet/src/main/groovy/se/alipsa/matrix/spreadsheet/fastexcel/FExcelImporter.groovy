@@ -221,7 +221,7 @@ class FExcelImporter implements Importer {
   @Override
   Map<Object, Matrix> importSpreadsheets(InputStream is, List<Map> sheetParams, NumberFormat... formatOpt) {
     NumberFormat format = formatOpt.length > 0 ? formatOpt[0] : NumberFormat.getInstance()
-    try (ReadableWorkbook workbook = new ReadableWorkbook(is, OPTIONS)) {
+    try (InputStream ignored = is; ReadableWorkbook workbook = new ReadableWorkbook(is, OPTIONS)) {
       Map<Object, Matrix> result = [:]
       sheetParams.each {
         String sheetName = it.sheetName

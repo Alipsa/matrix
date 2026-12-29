@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test
 
 import se.alipsa.matrix.core.Matrix
 import se.alipsa.matrix.core.ValueConverter
+import se.alipsa.matrix.spreadsheet.fastexcel.FExcelImporter
 import se.alipsa.matrix.spreadsheet.fastods.FOdsImporter
 
 import java.math.RoundingMode
@@ -194,6 +195,39 @@ class FOdsImporterTest {
     Matrix m = FOdsImporter.create().importSpreadsheet(file.absolutePath, 'Sheet1', 1, 2, 1, 2, true)
     assertEquals('stored', m[0, 0])
     assertEquals('plain', m[0, 1])
+  }
+
+  @Test
+  void testImportSpreadsheetsClosesTheInputStream() {
+    byte[] data = new File(this.getClass().getResource('/Book1.xlsx').toURI()).bytes
+    TrackingInputStream input = new TrackingInputStream(new ByteArrayInputStream(data))
+    Map<Object, Matrix> sheets = FExcelImporter.create().importSpreadsheets(input,
+        [[sheetName: 'Sheet1', startRow: 1, endRow: 12, startCol: 1, endCol: 4, firstRowAsColNames: true]])
+    assertEquals(['id', 'foo', 'bar', 'baz'], sheets.Sheet1.columnNames())
+    assertTrue(input.closed, 'importSpreadsheets must close the caller stream')
+
+    byte[] odsData = new File(this.getClass().getResource('/Book1.ods').toURI()).bytes
+    TrackingInputStream odsInput = new TrackingInputStream(new ByteArrayInputStream(odsData))
+    Map<Object, Matrix> odsSheets = FOdsImporter.create().importSpreadsheets(odsInput,
+        [[sheetName: 'Sheet1', startRow: 1, endRow: 12, startCol: 1, endCol: 4, firstRowAsColNames: true]])
+    assertEquals(['id', 'foo', 'bar', 'baz'], odsSheets.Sheet1.columnNames())
+    assertTrue(odsInput.closed, 'importSpreadsheets must close the caller stream')
+  }
+
+  /** InputStream that records whether it has been closed. */
+  private static class TrackingInputStream extends FilterInputStream {
+
+    boolean closed = false
+
+    TrackingInputStream(InputStream delegate) {
+      super(delegate)
+    }
+
+    @Override
+    void close() throws IOException {
+      closed = true
+      super.close()
+    }
   }
 
   @Test

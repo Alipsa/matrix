@@ -131,6 +131,44 @@ class SpreadsheetAppenderRegressionTest {
   }
 
   @Test
+  void testUnpairedSurrogatesAreDroppedConsistentlyAcrossPaths() {
+    Matrix dirty = Matrix.builder()
+        .rows([['x\uD800y', 'keep'], ['\uD83D\uDE00', 'pair']])
+        .columnNames(['h\uDC00x', 'ok'])
+        .types([Object, String])
+        .build()
+    ['.xlsx', '.ods'].each { String extension ->
+      // create
+      File created = File.createTempFile('matrix-surrogate', extension)
+      created.delete()
+      created.deleteOnExit()
+      SpreadsheetWriter.write(dirty, created, 'Sheet1')
+      Matrix back = SpreadsheetImporter.importSpreadsheet(created, 'Sheet1')
+      assertEquals(['hx', 'ok'], back.columnNames())
+      assertEquals(['xy', 'keep'], back.row(0).toList())
+      assertEquals('😀', back[1, 0], 'complete surrogate pairs must survive')
+
+      // append a new sheet
+      File appended = File.createTempFile('matrix-surrogate', extension)
+      appended.delete()
+      appended.deleteOnExit()
+      SpreadsheetWriter.write(DATA, appended, 'Sheet1')
+      SpreadsheetWriter.writeSheets([dirty], appended, ['surrogates'])
+      Matrix appendedBack = SpreadsheetImporter.importSpreadsheet(appended, 'surrogates')
+      assertEquals(['hx', 'ok'], appendedBack.columnNames())
+      assertEquals(['xy', 'keep'], appendedBack.row(0).toList())
+      assertEquals('😀', appendedBack[1, 0])
+
+      // replace an existing sheet
+      SpreadsheetWriter.writeSheets([dirty], appended, ['sheet1'])
+      Matrix replacedBack = SpreadsheetImporter.importSpreadsheet(appended, 'Sheet1')
+      assertEquals(['hx', 'ok'], replacedBack.columnNames())
+      assertEquals(['xy', 'keep'], replacedBack.row(0).toList())
+      assertWorkbookXmlValid(appended)
+    }
+  }
+
+  @Test
   void testCleanedRequestedNamesDriveCaseInsensitiveReplaceMatching() {
     Matrix spaced = Matrix.builder().data(ab: [1, 2]).build()
     Matrix ab = Matrix.builder().data(other: [7]).build()

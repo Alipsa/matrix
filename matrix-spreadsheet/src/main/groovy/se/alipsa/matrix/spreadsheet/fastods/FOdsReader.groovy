@@ -101,16 +101,18 @@ class FOdsReader implements SpreadsheetReader {
 
   @Override
   int findLastRow(int sheetNum) {
-    // Scan all columns: a row with content in any column counts, even if column A is empty
-    Sheet sheet = readSheet(sheetNum, 1, Integer.MAX_VALUE, 1, Integer.MAX_VALUE)
-    return sheet?.size() ?: 0
+    // Counting-only scan: content in any column counts, without materializing the sheet
+    try (InputStream is = new FileInputStream(odsFile)) {
+      return reader.readLastRow(is, sheetNum)
+    }
   }
 
   @Override
   int findLastRow(String sheetName) {
-    // Scan all columns: a row with content in any column counts, even if column A is empty
-    Sheet sheet = readSheet(sheetName, 1, Integer.MAX_VALUE, 1, Integer.MAX_VALUE)
-    return sheet?.size() ?: 0
+    // Counting-only scan: content in any column counts, without materializing the sheet
+    try (InputStream is = new FileInputStream(odsFile)) {
+      return reader.readLastRow(is, sheetName)
+    }
   }
 
   @Override

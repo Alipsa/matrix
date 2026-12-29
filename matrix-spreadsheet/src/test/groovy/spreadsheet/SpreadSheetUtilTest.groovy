@@ -119,6 +119,11 @@ class SpreadSheetUtilTest {
         String kept = SpreadsheetUtil.createValidSheetName('a' * 29 + emoji)
         assertEquals(31, kept.length())
         assertTrue(Character.isLowSurrogate(kept.charAt(30)))
+        // a complete emoji ending exactly at the cut point must survive intact
+        String emojiAtBoundary = SpreadsheetUtil.createValidSheetName('a' * 29 + emoji + 'b')
+        assertEquals(31, emojiAtBoundary.length())
+        assertEquals('a' * 29 + emoji, emojiAtBoundary)
+        assertTrue(Character.isLowSurrogate(emojiAtBoundary.charAt(30)))
     }
 
     @Test
@@ -137,6 +142,18 @@ class SpreadSheetUtilTest {
         assertEquals(base, names[0])
         assertTrue(names[1].endsWith('1'))
         assertNotEquals(names[0], names[1])
+        // a complete emoji at the suffix cut point must not be split in half
+        String emojiBase = 'a' * 28 + emoji + 'cc'
+        List<String> emojiNames = SpreadsheetUtil.createUniqueSheetNames([emojiBase, emojiBase])
+        emojiNames.each { String name ->
+            assertTrue(name.length() <= 31, "name exceeds 31 code units: ${name.length()}")
+            assertFalse(Character.isHighSurrogate(name.charAt(name.length() - 1)),
+                'name ends with an unpaired high surrogate')
+            assertFalse(Character.isLowSurrogate(name.charAt(name.length() - 1)),
+                'name ends with an unpaired low surrogate')
+        }
+        assertEquals(emojiBase.substring(0, 31), emojiNames[0])
+        assertTrue(emojiNames[1].endsWith('1'))
         // duplicate long names where truncation exposes an apostrophe before the suffix
         String apos = 'b' * 30 + '\''
         List<String> aposNames = SpreadsheetUtil.createUniqueSheetNames([apos, apos])
@@ -145,6 +162,24 @@ class SpreadSheetUtilTest {
             assertFalse(name.endsWith('\''), 'name ends with an apostrophe')
             assertFalse(name.startsWith('\''), 'name starts with an apostrophe')
         }
+    }
+
+    @Test
+    void testNormalizeHeaderNamesNeverRenamesRealHeaders() {
+        assertEquals(['c2', 'c1'], SpreadsheetUtil.normalizeHeaderNames([null, 'c1'], 2))
+        assertEquals(['x', 'x2', 'x1'], SpreadsheetUtil.normalizeHeaderNames(['x', 'x', 'x1'], 3))
+        assertEquals(['c1', 'c2'], SpreadsheetUtil.normalizeHeaderNames([null, null], 2))
+        assertEquals(['x', 'x1'], SpreadsheetUtil.normalizeHeaderNames(['x', 'x'], 2))
+    }
+
+    @Test
+    void testDropForbiddenXmlCharsRemovesUnpairedSurrogatesOnly() {
+        assertEquals('xy', SpreadsheetUtil.dropForbiddenXmlChars('x\uD800y'))
+        assertEquals('xy', SpreadsheetUtil.dropForbiddenXmlChars('x\uDC00y'))
+        assertEquals('xa\uD83D\uDE00b', SpreadsheetUtil.dropForbiddenXmlChars('xa\uD83D\uDE00b'))
+        // a low surrogate followed by an unrelated high surrogate is two lone halves
+        assertEquals('ab', SpreadsheetUtil.dropForbiddenXmlChars('a\uDC00\uD800b'))
+        assertEquals('a\tb\nc\rd', SpreadsheetUtil.dropForbiddenXmlChars('a\tb\nc\rd'))
     }
 
     @Test

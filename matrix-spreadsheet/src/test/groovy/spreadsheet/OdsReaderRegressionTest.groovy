@@ -183,10 +183,11 @@ class OdsReaderRegressionTest {
         </table:table-row>
       </table:table>'''))
     Matrix m = FOdsImporter.create().importSpreadsheet(ods.absolutePath, 'Sheet1', 1, 2, 1, 3, true)
-    assertEquals(['x', 'x1', 'x11'], m.columnNames())
+    // the duplicate gets x2 because the real x1 header keeps its name
+    assertEquals(['x', 'x2', 'x1'], m.columnNames())
     assertEquals(['1', '2', '3'], m.row(0)*.toPlainString())
-    assertEquals(2G, m[0, 'x1'])
-    assertEquals(3G, m[0, 'x11'])
+    assertEquals(2G, m[0, 'x2'])
+    assertEquals(3G, m[0, 'x1'])
   }
 
   @Test
@@ -225,8 +226,10 @@ class OdsReaderRegressionTest {
         </table:table-row>
       </table:table>'''))
     Matrix m = FOdsImporter.create().importSpreadsheet(ods.absolutePath, 'Sheet1', 1, 2, 1, 2, true)
-    assertEquals(['c1', 'c11'], m.columnNames())
-    assertEquals(2G, m[0, 'c11'])
+    // the real 'c1' header keeps its name; the generated name for the blank skips past it
+    assertEquals(['c2', 'c1'], m.columnNames())
+    assertEquals(1G, m[0, 'c2'])
+    assertEquals(2G, m[0, 'c1'])
   }
 
   @Test

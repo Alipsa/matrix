@@ -110,19 +110,48 @@ class SpreadsheetUtil {
    /**
     * Normalize a header row to the requested selection width: missing or blank names
     * are replaced with relative generated names ({@code c1}, {@code c2}, ... numbered
-    * from the first selected column) and all names are made unique.
+    * from the first selected column) and all names are made unique. Explicit non-blank
+    * header names are never renamed: generated names and duplicate suffixes skip names
+    * that a real header already uses.
     *
     * @param header the explicit header names read from the sheet, may be null and may contain nulls
     * @param width the number of columns in the selected range
     * @return unique column names of size {@code width}
     */
    static List<String> normalizeHeaderNames(List<String> header, int width) {
+      Set<String> reserved = new LinkedHashSet<>()
+      if (header != null) {
+         for (String name : header) {
+            if (name != null && !name.isBlank()) {
+               reserved.add(name)
+            }
+         }
+      }
+      Set<String> used = new LinkedHashSet<>()
       List<String> result = []
       for (int i = 0; i < width; i++) {
          String name = header != null && i < header.size() ? header.get(i) : null
-         result.add(name == null || name.isBlank() ? "c${i + 1}".toString() : name)
+         if (name == null || name.isBlank()) {
+            int candidateIndex = i + 1
+            String candidate = "c${candidateIndex}"
+            while (reserved.contains(candidate) || used.contains(candidate)) {
+               candidateIndex++
+               candidate = "c${candidateIndex}"
+            }
+            used.add(candidate)
+            result.add(candidate)
+         } else {
+            String uniqueName = name
+            int suffix = 1
+            while (used.contains(uniqueName) || (uniqueName != name && reserved.contains(uniqueName))) {
+               uniqueName = "$name$suffix".toString()
+               suffix++
+            }
+            used.add(uniqueName)
+            result.add(uniqueName)
+         }
       }
-      createUniqueColumnNames(result)
+      result
    }
 
    /**
@@ -287,22 +316,26 @@ class SpreadsheetUtil {
 
    /**
     * Truncate to at most {@code maxCodeUnits} UTF-16 code units without splitting
-    * a surrogate pair or leaving an unpaired surrogate at the cut point.
+    * a surrogate pair: when the cut point falls just after a high surrogate, step back
+    * so the pair is either complete or absent. A low surrogate at the cut point means
+    * its high surrogate partner is kept, so the pair stays complete.
     */
    private static String truncateSheetName(String name, int maxCodeUnits) {
       if (name.length() <= maxCodeUnits) {
          return name
       }
       int end = maxCodeUnits
-      if (end > 0 && Character.isSurrogate(name.charAt(end - 1))) {
+      if (end > 0 && Character.isHighSurrogate(name.charAt(end - 1))) {
          end--
       }
       name.substring(0, end)
    }
 
    /**
-    * Drop every XML 1.0-forbidden character (control characters other than tab, newline
-    * and carriage return, plus U+FFFE/U+FFFF) from the given text.
+    * Drop every XML 1.0-forbidden character from the given text: control characters other
+    * than tab, newline and carriage return, U+FFFE/U+FFFF, and unpaired UTF-16 surrogates
+    * (a lone surrogate half is not a valid XML character). Complete surrogate pairs
+    * (supplementary characters such as emoji) are kept.
     *
     * @param text the text to clean, may be null
     * @return the cleaned text, or null when the input was null
@@ -313,7 +346,8 @@ class SpreadsheetUtil {
       }
       boolean clean = true
       for (int i = 0; i < text.length(); i++) {
-         if (isForbiddenXmlChar(text.charAt(i))) {
+         char ch = text.charAt(i)
+         if (isForbiddenXmlChar(ch) || Character.isSurrogate(ch)) {
             clean = false
             break
          }
@@ -322,11 +356,27 @@ class SpreadsheetUtil {
          return text
       }
       StringBuilder sb = new StringBuilder(text.length())
-      for (int i = 0; i < text.length(); i++) {
+      int i = 0
+      while (i < text.length()) {
          char ch = text.charAt(i)
+         if (Character.isHighSurrogate(ch)) {
+            if (i + 1 < text.length() && Character.isLowSurrogate(text.charAt(i + 1))) {
+               sb.append(ch).append(text.charAt(i + 1))
+               i++
+               i++
+            } else {
+               i++ // unpaired high surrogate: drop
+            }
+            continue
+         }
+         if (Character.isLowSurrogate(ch)) {
+            i++ // unpaired low surrogate: drop
+            continue
+         }
          if (!isForbiddenXmlChar(ch)) {
             sb.append(ch)
          }
+         i++
       }
       sb.toString()
    }

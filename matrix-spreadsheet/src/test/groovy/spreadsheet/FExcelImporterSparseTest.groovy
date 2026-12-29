@@ -111,7 +111,24 @@ class FExcelImporterSparseTest {
       ws.value(1, 0, 1); ws.value(1, 1, 2); ws.value(1, 2, 3)
     }
     Matrix matrix = SpreadsheetImporter.importSpreadsheet(file.absolutePath, 1, 1, 2, 1, 3, true)
-    assertEquals(['a', 'c2', 'c21'], matrix.columnNames())
+    // the real 'c2' header keeps its name; the generated name for the blank skips past it
+    assertEquals(['a', 'c3', 'c2'], matrix.columnNames())
+  }
+
+  @Test
+  void duplicateHeaderSuffixesDoNotRenameRealHeaders() {
+    File file = XlsxTestUtil.createXlsx { ws ->
+      ws.value(0, 0, 'x'); ws.value(0, 1, 'x'); ws.value(0, 2, 'x1')
+      ws.with {
+        value(1, 0, 1)
+        value(1, 1, 2)
+        value(1, 2, 3)
+      }
+    }
+    Matrix matrix = SpreadsheetImporter.importSpreadsheet(file.absolutePath, 1, 1, 2, 1, 3, true)
+    // the duplicate gets x2 because the real x1 header must keep its name
+    assertEquals(['x', 'x2', 'x1'], matrix.columnNames())
+    assertEquals([1, 2, 3]*.toBigDecimal(), matrix.row(0)*.toBigDecimal())
   }
 
   @Test
@@ -154,7 +171,8 @@ class FExcelImporterSparseTest {
       }
     }
     Matrix matrix = SpreadsheetImporter.importSpreadsheet(file.absolutePath, 1, 1, 2, 1, 3, true)
-    assertEquals(['x', 'x1', 'x11'], matrix.columnNames())
+    // the duplicate gets x2 because the real x1 header must keep its name
+    assertEquals(['x', 'x2', 'x1'], matrix.columnNames())
     assertEquals([1, 2, 3]*.toBigDecimal(), matrix.row(0)*.toBigDecimal())
   }
 

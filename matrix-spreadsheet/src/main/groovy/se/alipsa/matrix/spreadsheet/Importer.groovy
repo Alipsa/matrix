@@ -12,6 +12,11 @@ import java.text.NumberFormat
  * Callers typically use the static facade {@link SpreadsheetImporter} instead of
  * working with this interface directly.</p>
  *
+ * <p><b>Stream ownership:</b> all {@code importSpreadsheet} and {@code importSpreadsheets}
+ * methods that accept an {@link java.io.InputStream} close it before returning, in both
+ * formats. Callers that need to keep reading from the stream (for example additional
+ * entries of a {@link java.util.zip.ZipInputStream}) must pass a wrapper they can reopen.</p>
+ *
  * @see SpreadsheetImporter
  */
 interface Importer {

@@ -67,12 +67,16 @@ using column index instead of column name etc.
 
 Header normalization: blank, missing or duplicate header cells never break the import. Blank headers get generated
 names (`c1`, `c2`, ...) numbered relative to the selected range (a blank header at column C in a `B..D` selection is
-named `c2`), and duplicates get unique suffixes (`x`, `x1`, `x2`) so every column stays addressable by name.
+named `c2`), and duplicates get unique suffixes so every column stays addressable by name. Explicit non-blank header
+names are never renamed: generated names and duplicate suffixes skip names a real header already uses, so
+`[x, x, x1]` becomes `x`, `x2`, `x1`.
 Rows shorter than the requested column range are padded with nulls, and data after large blank gaps is retained.
 
-Bounded reads: when an explicit `endRow` is given, reading stops at that row — later content is never parsed or
-converted, blank rows inside the requested range are returned as null rows, and a range that requests only blank
-rows returns null rows. Trailing blank padding is omitted from whole-sheet (unbounded) imports.
+Bounded reads: when an explicit `endRow` is given, no values are extracted or converted beyond that row. Blank rows
+between data rows inside the requested range are returned as null rows — including a range that requests only interior
+blank rows — while blank padding after the last data row is omitted. That trailing-padding omission applies whether or
+not the file carries an explicit trailing blank-row element (some ODS writers emit one), so results do not depend on
+how the file was written. A range starting after the last data row returns an empty result.
 
 Whole-sheet imports auto-detect the last column from the first 10 rows. Pass an explicit `endCol` when a wider
 row occurs later; blank rows within the imported range are preserved as rows of null values.
@@ -161,8 +165,9 @@ export, so numbers, booleans and dates keep their cell representation instead of
 strings such as `'0012'` remain text. Explicitly typed columns keep their declared conversion.
 
 Sheet names: significant whitespace is preserved exactly (`' Metrics '` stays `' Metrics '` and remains distinct
-from `'Metrics'`) and XML-forbidden characters are dropped from cell text, header text and sheet names for both
-formats.
+from `'Metrics'`), and XML-forbidden characters — control characters other than tab/newline/carriage return,
+U+FFFE/U+FFFF and unpaired surrogate halves — are dropped from cell text, header text and sheet names for both
+formats; complete surrogate pairs (emoji) are kept. Importer methods close the `InputStream` they are given.
 
 ## Export to multiple sheets
 
