@@ -41,7 +41,9 @@ class SmileStatsPolishTest {
   @Test
   void testPoissonOverloadsRequireTwoObservations() {
     [null, [] as int[], [3] as int[]].each { int[] values ->
-      assertThrows(IllegalArgumentException) { SmileStats.poissonFit(values) }
+      def error = assertThrows(IllegalArgumentException) { SmileStats.poissonFit(values) }
+      int count = values == null ? 0 : values.length
+      assertEquals("poissonFit on array data requires at least 2 values, but found $count.", error.message)
     }
     Matrix data = Matrix.builder().data(x: [1, 3]).types(Integer).build()
     assertEquals(SmileStats.poissonFit([1, 3] as int[]).mean(), SmileStats.poissonFit(data, 'x').mean())
@@ -51,7 +53,9 @@ class SmileStatsPolishTest {
   void testPoissonRequiresValidIntegerObservations() {
     [[], [null, null], [null, 3]].each { List<?> values ->
       Matrix data = Matrix.builder().data(x: values).types(Object).build()
-      assertThrows(IllegalArgumentException) { SmileStats.poissonFit(data, 'x') }
+      def error = assertThrows(IllegalArgumentException) { SmileStats.poissonFit(data, 'x') }
+      assertTrue(error.message.contains("poissonFit on column 'x'"))
+      assertTrue(error.message.contains('Use SmileFeatures.dropna() or fillna()'))
     }
     [2.7d, -1, Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY,
         '3', 'abc', 2147483648L].each { invalid ->

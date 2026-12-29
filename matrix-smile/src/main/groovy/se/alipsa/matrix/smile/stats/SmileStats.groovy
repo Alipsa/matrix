@@ -99,7 +99,7 @@ class SmileStats {
    * @return a fitted PoissonDistribution
    */
   static PoissonDistribution poissonFit(int[] data) {
-    requireMinimumCount(data == null ? 0 : data.length, MINIMUM_SAMPLES, 'poissonFit on array data')
+    requireMinimumCount(data == null ? 0 : data.length, MINIMUM_SAMPLES, 'poissonFit on array data', 'values', '')
     PoissonDistribution.fit(data)
   }
 
@@ -1012,11 +1012,12 @@ class SmileStats {
     requireMinimumCount(data.length, minimum, context)
   }
 
-  private static void requireMinimumCount(int count, int minimum, String context) {
+  private static void requireMinimumCount(int count, int minimum, String context,
+      String valueDescription = 'non-null values',
+      String hint = 'Use SmileFeatures.dropna() or fillna() before computing statistics.') {
     if (count < minimum) {
       throw new IllegalArgumentException(
-          "$context requires at least $minimum non-null values, but found $count. " +
-          'Use SmileFeatures.dropna() or fillna() before computing statistics.')
+          "$context requires at least $minimum $valueDescription, but found $count." + (hint ? " $hint" : ''))
     }
   }
 
