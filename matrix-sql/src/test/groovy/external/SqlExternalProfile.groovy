@@ -18,7 +18,11 @@ class SqlExternalProfile {
 
   static final String AMD64 = 'linux/amd64'
   static final String ARM64 = 'linux/arm64'
+  private static final String X86_32 = 'linux/386'
+  private static final String ARM_V5 = 'linux/arm/v5'
+  private static final String ARM_V7 = 'linux/arm/v7'
   private static final String PPC64LE = 'linux/ppc64le'
+  private static final String RISCV64 = 'linux/riscv64'
   private static final String S390X = 'linux/s390x'
 
   private static final String BINARY_VARBINARY = 'varbinary(255)'
@@ -109,7 +113,7 @@ class SqlExternalProfile {
         id: POSTGRESQL, provider: DataBaseProvider.POSTGRESQL, image: 'postgres:17.7',
         driverVersion: '42.7.15', driverClassName: 'org.postgresql.Driver', port: 5432,
         defaultUser: USER_MATRIX, defaultPassword: 'MatrixPg2026Pass', defaultDatabase: DB_MATRIX,
-        binaryColumnType: 'bytea', cpuArchitectures: [AMD64, ARM64],
+        binaryColumnType: 'bytea', cpuArchitectures: [AMD64, ARM64, X86_32, ARM_V5, ARM_V7, PPC64LE, RISCV64, S390X],
         schemaDiscovery: true, underscoreSchemaRegression: true,
         startupTimeoutSeconds: TIMEOUT_DEFAULT, jdbcProbeTimeoutSeconds: PROBE_TIMEOUT_DEFAULT,
         licenseNote: null
@@ -127,7 +131,7 @@ class SqlExternalProfile {
         id: MARIADB, provider: DataBaseProvider.MARIADB, image: 'mariadb:11.4.9',
         driverVersion: '3.5.11', driverClassName: 'org.mariadb.jdbc.Driver', port: PORT_MYSQL_MARIADB,
         defaultUser: USER_MATRIX, defaultPassword: 'MatrixMar2026Pass', defaultDatabase: DB_MATRIX,
-        binaryColumnType: BINARY_VARBINARY, cpuArchitectures: [AMD64, ARM64],
+        binaryColumnType: BINARY_VARBINARY, cpuArchitectures: [AMD64, ARM64, PPC64LE, S390X],
         schemaDiscovery: true, underscoreSchemaRegression: false,
         startupTimeoutSeconds: TIMEOUT_DEFAULT, jdbcProbeTimeoutSeconds: PROBE_TIMEOUT_DEFAULT,
         licenseNote: null

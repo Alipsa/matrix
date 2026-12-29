@@ -156,29 +156,22 @@ tasks.register('externalTest', Test) { Test t ->
     t.classpath = sourceSets.test.runtimeClasspath
     configureSqlTestVersions(t)
     t.outputs.upToDateWhen { false }
-    t.systemProperty 'sql.requireExternalTests', 'true'
     t.useJUnitPlatform {
         includeTags 'external'
     }
 
-    // Forward sql.* configuration from -D system properties or -P project properties to the forked test JVM.
-    System.getProperties().each { Object k, Object v ->
-        if (k.toString().startsWith('sql.')) {
-            t.systemProperty k.toString(), v.toString()
-        }
-    }
-    project.properties.each { String k, Object v ->
-        if (k.startsWith('sql.')) {
-            t.systemProperty k, v.toString()
-        }
-    }
+    // Forward sql.* configuration from -D system properties or -P project properties to the forked
+    // test JVM, but never allow sql.requireExternalTests to be overridden (also enforced in doFirst).
+    Class externalTestPropsClass = new GroovyClassLoader(this.class.classLoader)
+        .parseClass(new File(projectDir, 'gradle/external/ExternalTestProperties.groovy'))
     String selection = project.findProperty('sqlTestDatabases')?.toString() ?: System.getProperty('sql.test.databases')
-    if (selection != null) {
-        t.systemProperty 'sql.test.databases', selection
-    }
+    Map<String, String> forwardedProps = (Map<String, String>) externalTestPropsClass
+        .testJvmProperties(System.getProperties(), project.properties, selection)
+    forwardedProps.each { String k, String v -> t.systemProperty(k, v) }
 
     t.doFirst { Task task ->
         Test testTask = (Test) task
+        testTask.systemProperty('sql.requireExternalTests', 'true')
         String raw = testTask.systemProperties.get('sql.test.databases')?.toString()
         if (raw == null || raw.trim().isEmpty()) {
             throw new GradleException(

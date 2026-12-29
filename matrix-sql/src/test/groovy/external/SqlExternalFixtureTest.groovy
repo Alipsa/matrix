@@ -265,7 +265,10 @@ class SqlExternalFixtureTest {
     }
     assertEquals(['linux/amd64'], SqlExternalProfile.forId('sqlserver').cpuArchitectures)
     assertFalse(SqlExternalProfile.forId('db2').cpuArchitectures.contains('linux/arm64'))
-    assertTrue(SqlExternalProfile.forId('postgresql').cpuArchitectures.contains('linux/arm64'))
+    assertEquals(['linux/amd64', 'linux/arm64', 'linux/386', 'linux/arm/v5', 'linux/arm/v7', 'linux/ppc64le', 'linux/riscv64', 'linux/s390x'],
+        SqlExternalProfile.forId('postgresql').cpuArchitectures)
+    assertEquals(['linux/amd64', 'linux/arm64', 'linux/ppc64le', 'linux/s390x'],
+        SqlExternalProfile.forId('mariadb').cpuArchitectures)
     assertTrue(SqlExternalProfile.forId('oracle').cpuArchitectures.contains('linux/arm64'))
     assertTrue(SqlExternalProfile.forId('postgresql').underscoreSchemaRegression)
     assertFalse(SqlExternalProfile.forId('mysql').underscoreSchemaRegression)
