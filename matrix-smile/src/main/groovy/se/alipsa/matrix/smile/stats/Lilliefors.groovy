@@ -20,7 +20,7 @@ class Lilliefors {
   @PackageScope
   static final int MIN_SAMPLES = 5
   private static final double ZERO = 0.0d
-  private static final LillieforsTable CALIBRATION = LillieforsTable.load()
+  private static LillieforsTable calibration
   private static final GaussianDistribution STANDARD_NORMAL = new GaussianDistribution(ZERO, 1.0d)
 
   /**
@@ -49,7 +49,7 @@ class Lilliefors {
     double p = Math.exp(-7.01256d * adjusted * adjusted * (n + 2.78019d) +
         2.99587d * adjusted * Math.sqrt(n + 2.78019d) - 0.122119d +
         0.974598d / Math.sqrt(n) + 1.67997d / n)
-    p <= 0.1d ? p : CALIBRATION.probability(distance, size)
+    p <= 0.1d ? p : calibration().probability(distance, size)
   }
 
   /**
@@ -73,6 +73,13 @@ class Lilliefors {
       if (distanceInPlace(sample) >= observed) { exceedances++ }
     }
     (exceedances + 1.0d) / (resamples + 1.0d)
+  }
+
+  private static synchronized LillieforsTable calibration() {
+    if (calibration == null) {
+      calibration = LillieforsTable.load()
+    }
+    calibration
   }
 
   private static double distanceInPlace(double[] data) {

@@ -57,7 +57,8 @@
 - Timing benchmarks tagged `slow` are excluded from ordinary tests. Include them
   explicitly with `-PrunSlowTests=true` (default false); performance comparison
   benchmarks use warmed runs with alternating execution order. Baseline comparisons
-  skip with a diagnostic when Git or the pre-review source commit is unavailable.
+  use release tag `matrix-smile-0.2.1` and fail if Git or the tag is unavailable
+  (fetch tags with `git fetch --tags`).
 - Share constant null-filling with core via Column.replaceNulls on a single copied
   Matrix, and delegate dropna to withoutNullRows; retain legacy declared types,
   empty selected-column dropna behavior, and results without index configuration.

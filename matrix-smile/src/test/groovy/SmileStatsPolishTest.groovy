@@ -39,6 +39,15 @@ class SmileStatsPolishTest {
   }
 
   @Test
+  void testPoissonOverloadsRequireTwoObservations() {
+    [null, [] as int[], [3] as int[]].each { int[] values ->
+      assertThrows(IllegalArgumentException) { SmileStats.poissonFit(values) }
+    }
+    Matrix data = Matrix.builder().data(x: [1, 3]).types(Integer).build()
+    assertEquals(SmileStats.poissonFit([1, 3] as int[]).mean(), SmileStats.poissonFit(data, 'x').mean())
+  }
+
+  @Test
   void testPoissonRequiresValidIntegerObservations() {
     [[], [null, null], [null, 3]].each { List<?> values ->
       Matrix data = Matrix.builder().data(x: values).types(Object).build()

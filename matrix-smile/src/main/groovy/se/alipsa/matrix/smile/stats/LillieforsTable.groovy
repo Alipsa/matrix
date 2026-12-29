@@ -28,7 +28,7 @@ class LillieforsTable {
     this.asymptotic = asymptotic
   }
 
-  /** @return packaged calibration data, validated once when Lilliefors initializes */
+  /** @return packaged calibration data, validated when a table-based probability is first requested */
   static LillieforsTable load() {
     resource(TABLE_NAME).withCloseable { BufferedReader tableReader ->
       resource(ASYMPTOTIC_NAME).withCloseable { BufferedReader asymptoticReader ->

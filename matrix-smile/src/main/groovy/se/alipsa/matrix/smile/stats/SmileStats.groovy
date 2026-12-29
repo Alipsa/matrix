@@ -95,10 +95,11 @@ class SmileStats {
   /**
    * Fit a Poisson distribution to data.
    *
-   * @param data the data to fit (integer counts)
+   * @param data at least two non-negative integer counts
    * @return a fitted PoissonDistribution
    */
   static PoissonDistribution poissonFit(int[] data) {
+    requireMinimumCount(data == null ? 0 : data.length, MINIMUM_SAMPLES, 'poissonFit on array data')
     PoissonDistribution.fit(data)
   }
 

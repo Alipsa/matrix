@@ -535,9 +535,10 @@ platform support is claimed. DuckDB's unused transitive I/O dependency is unchan
 Tests tagged `slow`, including timing benchmarks, are excluded by default.
 `runSlowTests` is a boolean Gradle property defaulting to `false`; set it to `true`
 to include them. The review performance benchmarks compare with statically
-compiled sources from pre-review commit `90010062`. These comparisons skip with
-a diagnostic if Git or that commit is unavailable (for example, in source archives
-or shallow clones). They warm both implementations, alternate execution order,
-verify identical results on fractional data including decimal edges and on the
+compiled sources from the stable release tag `matrix-smile-0.2.1`, including the
+original silhouette implementation in `SmileCluster`. Fetch tags with
+`git fetch --tags` before running in a shallow clone. Explicit benchmark runs fail
+if Git or the release tag is unavailable. They warm both implementations, alternate execution order,
+verify identical results on fractional data including exactly representable edges and on the
 silhouette fixture, and report medians without timing
 assertions. These are local measurements, not performance guarantees.
