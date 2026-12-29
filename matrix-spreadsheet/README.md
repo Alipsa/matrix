@@ -72,12 +72,13 @@ names are never renamed: generated names and duplicate suffixes skip names a rea
 `[x, x, x1]` becomes `x`, `x2`, `x1`.
 Rows shorter than the requested column range are padded with nulls, and data after large blank gaps is retained.
 
-Bounded reads: when an explicit `endRow` is given, reading stops as soon as the requested end row has been passed —
-later rows are never parsed or converted. Blank rows inside the requested range are returned as null rows when they lie
-between two populated rows in that range, while blank rows after the last populated row in range (trailing padding, or
-a gap before rows beyond `endRow`) are omitted. Both formats apply this rule: results do not depend on whether the file
-carries an explicit trailing blank-row element or on content outside the selected columns. A range starting after the
-last populated row in range returns an empty result.
+Bounded reads: when an explicit `endRow` is given, reading stops as soon as the requested end row has been passed.
+For ODS, blank rows inside the requested range are returned as null rows only when they lie between two populated
+rows in that range (populated is judged within the selected columns); blank rows after the last populated row in
+range — trailing padding or a gap before rows beyond `endRow` — are omitted. XLSX instead materializes blank rows
+up to the last physical row within `endRow`: a row that has content only outside the selected columns still counts
+as a physical row in XLSX and can produce trailing null rows there, while ODS ignores rows that have no values in
+the selected columns. Both formats return an empty result for ranges starting after the last populated row in range.
 
 Whole-sheet imports auto-detect the last column from the first 10 rows. Pass an explicit `endCol` when a wider
 row occurs later; blank rows within the imported range are preserved as rows of null values.
