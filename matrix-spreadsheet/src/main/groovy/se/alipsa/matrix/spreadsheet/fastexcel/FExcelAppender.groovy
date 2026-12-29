@@ -647,17 +647,17 @@ class FExcelAppender {
     String valueCellEnd = VALUE_CELL_END
     String zero = ZERO
     String one = ONE
-    switch (value) {
-      case Boolean -> sb.append('<c t="b"><v>').append(((Boolean) value) ? one : zero).append(valueCellEnd)
-      case Number -> {
+    switch (SpreadsheetWriteUtil.classifyValue(value)) {
+      case SpreadsheetWriteUtil.ValueClassification.BOOLEAN ->
+          sb.append('<c t="b"><v>').append(((Boolean) value) ? one : zero).append(valueCellEnd)
+      case SpreadsheetWriteUtil.ValueClassification.NUMBER -> {
         String v = ValueConverter.asBigDecimal(value).toPlainString()
         sb.append('<c t="n"><v>').append(v).append(valueCellEnd)
       }
-      case LocalDate -> appendDateCell(sb, excelSerial((LocalDate) value, date1904), stylePlan?.dateStyleIndex)
-      case LocalDateTime -> appendDateCell(sb, excelSerial((LocalDateTime) value, date1904), stylePlan?.dateTimeStyleIndex)
-      case ZonedDateTime -> appendDateCell(sb, excelSerial(((ZonedDateTime) value).toLocalDateTime(), date1904), stylePlan?.dateTimeStyleIndex)
-      case OffsetDateTime -> appendDateCell(sb, excelSerial(((OffsetDateTime) value).toLocalDateTime(), date1904), stylePlan?.dateTimeStyleIndex)
-      case Date -> appendDateCell(sb, excelSerial(SpreadsheetUtil.toLocalDateTime((Date) value), date1904), stylePlan?.dateTimeStyleIndex)
+      case SpreadsheetWriteUtil.ValueClassification.DATE ->
+          appendDateCell(sb, excelSerial((LocalDate) value, date1904), stylePlan?.dateStyleIndex)
+      case SpreadsheetWriteUtil.ValueClassification.DATETIME ->
+          appendDateCell(sb, excelSerial(SpreadsheetWriteUtil.toLocalDateTime(value), date1904), stylePlan?.dateTimeStyleIndex)
       default -> appendInlineString(sb, String.valueOf(value))
     }
   }
@@ -671,7 +671,7 @@ class FExcelAppender {
   }
 
   private static void appendInlineString(StringBuilder sb, String value) {
-    String text = escapeXml(value)
+    String text = escapeXml(SpreadsheetUtil.dropForbiddenXmlChars(value))
     if (text.startsWith(SPACE) || text.endsWith(SPACE)) {
       sb.append('<c t="inlineStr"><is><t xml:space="preserve">').append(text).append(INLINE_STR_END)
     } else {

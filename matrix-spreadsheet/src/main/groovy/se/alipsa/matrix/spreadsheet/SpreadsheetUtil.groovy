@@ -69,7 +69,8 @@ class SpreadsheetUtil {
     * Create unique sheet names from a list, handling collision after sanitization.
     * If two names become identical after sanitization (e.g., "A/B" and "A?B" both become "A B"),
     * numeric suffixes are appended to ensure uniqueness. Names are compared case-insensitively,
-    * as Excel and LibreOffice do.
+    * as Excel and LibreOffice do. Every truncation is surrogate-safe, and the apostrophe
+    * boundary rule is reapplied after truncation used to reserve suffix room.
     *
     * @param names the proposed sheet names
     * @return list of unique sanitized sheet names in the same order
@@ -82,13 +83,10 @@ class SpreadsheetUtil {
          String uniqueName = safeName
          int suffix = 1
          while (usedNames.contains(uniqueName.toLowerCase(Locale.ROOT))) {
-            String candidate = "${safeName}${suffix}"
-            // Ensure the suffixed name also respects the sheet-name length limit
-            if (candidate.length() > MAX_SHEET_NAME_LENGTH) {
-               int cutoff = Math.max(0, MAX_SHEET_NAME_LENGTH - String.valueOf(suffix).length())
-               candidate = safeName.substring(0, Math.min(cutoff, safeName.length())) + suffix
-            }
-            uniqueName = candidate
+            String suffixText = String.valueOf(suffix)
+            // Reserve room for the suffix within the limit, without splitting a surrogate pair
+            String candidate = truncateSheetName(safeName, MAX_SHEET_NAME_LENGTH - suffixText.length()) + suffixText
+            uniqueName = repairSheetNameBoundary(candidate)
             suffix++
          }
          usedNames.add(uniqueName.toLowerCase(Locale.ROOT))
@@ -107,6 +105,53 @@ class SpreadsheetUtil {
          header.add("c$i".toString())
       }
       header
+   }
+
+   /**
+    * Normalize a header row to the requested selection width: missing or blank names
+    * are replaced with relative generated names ({@code c1}, {@code c2}, ... numbered
+    * from the first selected column) and all names are made unique. Explicit non-blank
+    * header names are never renamed: generated names and duplicate suffixes skip names
+    * that a real header already uses.
+    *
+    * @param header the explicit header names read from the sheet, may be null and may contain nulls
+    * @param width the number of columns in the selected range
+    * @return unique column names of size {@code width}
+    */
+   static List<String> normalizeHeaderNames(List<String> header, int width) {
+      Set<String> reserved = new LinkedHashSet<>()
+      if (header != null) {
+         for (String name : header) {
+            if (name != null && !name.isBlank()) {
+               reserved.add(name)
+            }
+         }
+      }
+      Set<String> used = new LinkedHashSet<>()
+      List<String> result = []
+      for (int i = 0; i < width; i++) {
+         String name = header != null && i < header.size() ? header.get(i) : null
+         if (name == null || name.isBlank()) {
+            int candidateIndex = i + 1
+            String candidate = "c${candidateIndex}"
+            while (reserved.contains(candidate) || used.contains(candidate)) {
+               candidateIndex++
+               candidate = "c${candidateIndex}"
+            }
+            used.add(candidate)
+            result.add(candidate)
+         } else {
+            String uniqueName = name
+            int suffix = 1
+            while (used.contains(uniqueName) || (uniqueName != name && reserved.contains(uniqueName))) {
+               uniqueName = "$name$suffix".toString()
+               suffix++
+            }
+            used.add(uniqueName)
+            result.add(uniqueName)
+         }
+      }
+      result
    }
 
    /**
@@ -222,29 +267,122 @@ class SpreadsheetUtil {
 
    }
 
-   private static String createSafeSheetName(final String nameProposal, char replaceChar = ' ' as char) {
+   /**
+    * Normalize a sheet name proposal for storage in a workbook, in this order:
+    * <ol>
+    *   <li>Drop every XML 1.0-forbidden character (control characters other than
+    *   tab, newline and carriage return, plus U+FFFE/U+FFFF)</li>
+    *   <li>Replace characters disallowed in sheet names ({@code : / \ ? * ] [}) with a space</li>
+    *   <li>Use {@code empty} when nothing remains (whitespace-only names are kept)</li>
+    *   <li>Truncate to 31 UTF-16 code units without splitting a surrogate pair</li>
+    *   <li>Replace a first or last apostrophe with a space</li>
+    * </ol>
+    *
+    * @param nameProposal the proposed name, may be null
+    * @return the normalized name
+    */
+   private static String createSafeSheetName(final String nameProposal) {
       if (nameProposal == null) {
          return 'null'
       }
-      if (nameProposal.length() < 1) {
-         return 'empty'
-      }
-      final int length = Math.min(MAX_SHEET_NAME_LENGTH, nameProposal.length())
-      final String shortname = nameProposal.substring(0, length)
-      final StringBuilder result = new StringBuilder(shortname)
-      for (int i=0; i<length; i++) {
-         char ch = result.charAt(i)
-         switch (ch) {
-            case '\u0000', '\u0003', ':', '/', '\\', '?', '*', ']', '[' ->
-               result.setCharAt(i, replaceChar)
-            case '\'' ->
-               if (i==0 || i==length-1) {
-                  result.setCharAt(i, replaceChar)
-               }
-            default -> result.setCharAt(i, ch)
+      final StringBuilder result = new StringBuilder(dropForbiddenXmlChars(nameProposal))
+      for (int i = 0; i < result.length(); i++) {
+         switch (result.charAt(i)) {
+            case ':', '/', '\\', '?', '*', ']', '[' -> result.setCharAt(i, ' ' as char)
+            default -> {}
          }
       }
-      return result.toString()
+      if (result.length() == 0) {
+         return 'empty'
+      }
+      repairSheetNameBoundary(truncateSheetName(result.toString(), MAX_SHEET_NAME_LENGTH))
+   }
+
+   /**
+    * Replace a first or last apostrophe with a space so the final stored name never
+    * has an apostrophe at either end, whether exposed by control removal or truncation.
+    */
+   private static String repairSheetNameBoundary(String name) {
+      StringBuilder result = new StringBuilder(name)
+      int last = result.length() - 1
+      if (result.charAt(0) == ('\'' as char)) {
+         result.setCharAt(0, ' ' as char)
+      }
+      if (last > 0 && result.charAt(last) == ('\'' as char)) {
+         result.setCharAt(last, ' ' as char)
+      }
+      result.toString()
+   }
+
+   /**
+    * Truncate to at most {@code maxCodeUnits} UTF-16 code units without splitting
+    * a surrogate pair: when the cut point falls just after a high surrogate, step back
+    * so the pair is either complete or absent. A low surrogate at the cut point means
+    * its high surrogate partner is kept, so the pair stays complete.
+    */
+   private static String truncateSheetName(String name, int maxCodeUnits) {
+      if (name.length() <= maxCodeUnits) {
+         return name
+      }
+      int end = maxCodeUnits
+      if (end > 0 && Character.isHighSurrogate(name.charAt(end - 1))) {
+         end--
+      }
+      name.substring(0, end)
+   }
+
+   /**
+    * Drop every XML 1.0-forbidden character from the given text: control characters other
+    * than tab, newline and carriage return, U+FFFE/U+FFFF, and unpaired UTF-16 surrogates
+    * (a lone surrogate half is not a valid XML character). Complete surrogate pairs
+    * (supplementary characters such as emoji) are kept.
+    *
+    * @param text the text to clean, may be null
+    * @return the cleaned text, or null when the input was null
+    */
+   static String dropForbiddenXmlChars(String text) {
+      if (text == null) {
+         return null
+      }
+      boolean clean = true
+      for (int i = 0; i < text.length(); i++) {
+         char ch = text.charAt(i)
+         if (isForbiddenXmlChar(ch) || Character.isSurrogate(ch)) {
+            clean = false
+            break
+         }
+      }
+      if (clean) {
+         return text
+      }
+      StringBuilder sb = new StringBuilder(text.length())
+      int i = 0
+      while (i < text.length()) {
+         char ch = text.charAt(i)
+         if (Character.isHighSurrogate(ch)) {
+            if (i + 1 < text.length() && Character.isLowSurrogate(text.charAt(i + 1))) {
+               sb.append(ch).append(text.charAt(i + 1))
+               i++
+               i++
+            } else {
+               i++ // unpaired high surrogate: drop
+            }
+            continue
+         }
+         if (Character.isLowSurrogate(ch)) {
+            i++ // unpaired low surrogate: drop
+            continue
+         }
+         if (!isForbiddenXmlChar(ch)) {
+            sb.append(ch)
+         }
+         i++
+      }
+      sb.toString()
+   }
+
+   private static boolean isForbiddenXmlChar(char ch) {
+      (ch < 0x20 && ch != '\t' && ch != '\n' && ch != '\r') || ch == '\uFFFE' || ch == '\uFFFF'
    }
 
 }

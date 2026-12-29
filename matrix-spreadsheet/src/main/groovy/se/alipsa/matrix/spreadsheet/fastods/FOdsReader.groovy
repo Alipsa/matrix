@@ -101,14 +101,18 @@ class FOdsReader implements SpreadsheetReader {
 
   @Override
   int findLastRow(int sheetNum) {
-    Sheet sheet = readSheet(sheetNum, 1, Integer.MAX_VALUE, 1, 1)
-    return sheet?.size() ?: 0
+    // Counting-only scan: content in any column counts, without materializing the sheet
+    try (InputStream is = new FileInputStream(odsFile)) {
+      return reader.readLastRow(is, sheetNum)
+    }
   }
 
   @Override
   int findLastRow(String sheetName) {
-    Sheet sheet = readSheet(sheetName, 1, Integer.MAX_VALUE, 1, 1)
-    return sheet?.size() ?: 0
+    // Counting-only scan: content in any column counts, without materializing the sheet
+    try (InputStream is = new FileInputStream(odsFile)) {
+      return reader.readLastRow(is, sheetName)
+    }
   }
 
   @Override
@@ -170,7 +174,7 @@ class FOdsReader implements SpreadsheetReader {
             if (xmlReader.isStartElement() && xmlReader.localName == 'table') {
               String name = xmlReader.getAttributeValue(TABLE_URN, 'name')
               if (name != null) {
-                names.add(name.trim())
+                names.add(name)
               }
             }
           }

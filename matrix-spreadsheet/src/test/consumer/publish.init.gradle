@@ -1,0 +1,34 @@
+gradle.projectsLoaded {
+  gradle.rootProject.allprojects { project ->
+    project.plugins.withId('maven-publish') {
+      if (!['matrix-core', 'matrix-groovy-ext', 'matrix-spreadsheet'].contains(project.name)) {
+        return
+      }
+      String repo = System.getProperty('matrix.spreadsheet.consumer.repo')
+      if (!repo) throw new GradleException('-Dmatrix.spreadsheet.consumer.repo=<absolute path> is required')
+      File consumerRepository = new File(repo)
+      project.publishing.repositories.maven {
+        name = 'ConsumerCheck'
+        url = consumerRepository.toURI()
+      }
+      if (project.name == 'matrix-spreadsheet') {
+        // The publish task is created lazily once the repository is registered, so hook it by name
+        project.tasks.configureEach { task ->
+          if (task.name != 'publishMavenPublicationToConsumerCheckRepository') {
+            return
+          }
+          task.doLast {
+            def publication = project.publishing.publications.maven
+            new File(consumerRepository, 'consumer-version.txt').text = publication.version
+            // Stable aliases let the fixture validate both releases and timestamped snapshots.
+            File artifactDir = new File(consumerRepository,
+                "${publication.groupId.replace('.', '/')}/${publication.artifactId}/${publication.version}")
+            String artifactName = "${publication.artifactId}-${publication.version}"
+            new File(artifactDir, "${artifactName}.jar").bytes = project.tasks.named('jar').get().archiveFile.get().asFile.bytes
+            new File(artifactDir, "${artifactName}.pom").bytes = project.tasks.named('generatePomFileForMavenPublication').get().destination.bytes
+          }
+        }
+      }
+    }
+  }
+}

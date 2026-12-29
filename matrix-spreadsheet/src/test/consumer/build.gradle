@@ -1,0 +1,74 @@
+plugins { id 'groovy' }
+
+String consumerRepo = providers.systemProperty('matrix.spreadsheet.consumer.repo').orNull
+if (!consumerRepo) throw new GradleException('-Dmatrix.spreadsheet.consumer.repo=<absolute path> is required')
+String consumerVersion = providers.gradleProperty('consumerVersion').orNull
+if (!consumerVersion) throw new GradleException('-PconsumerVersion=<published version> is required')
+String coreVersion = providers.gradleProperty('coreVersion').orNull
+if (!coreVersion) throw new GradleException('-PcoreVersion=<published matrix-core version> is required')
+String groovyVersion = '6.0.2'
+
+repositories {
+  exclusiveContent {
+    forRepository {
+      maven {
+        url = uri(consumerRepo)
+        if (project.hasProperty('pomOnly')) {
+          metadataSources { mavenPom(); ignoreGradleMetadataRedirection() }
+        }
+      }
+    }
+    filter { includeGroup 'se.alipsa.matrix' }
+  }
+  mavenCentral()
+}
+
+dependencies {
+  implementation "se.alipsa.matrix:matrix-core:${coreVersion}"
+  implementation "se.alipsa.matrix:matrix-spreadsheet:${consumerVersion}"
+  implementation "org.apache.groovy:groovy:${groovyVersion}"
+}
+
+def runtimeVersions = [
+    'org.dhatim:fastexcel'                    : '0.20.4',
+    'org.dhatim:fastexcel-reader'             : '0.20.4',
+    'org.codehaus.woodstox:stax2-api'         : '4.3.2',
+    'commons-codec:commons-codec'             : '1.23.0',
+    'commons-io:commons-io'                   : '2.22.0',
+    'org.apache.commons:commons-lang3'        : '3.22.0',
+    'com.fasterxml:aalto-xml'                 : '1.4.0',
+    'org.apache.commons:commons-compress'     : '1.28.0'
+]
+
+tasks.register('verifyVersions') {
+  doLast {
+    def selected = configurations.runtimeClasspath.resolvedConfiguration.resolvedArtifacts.collectEntries {
+      [(it.moduleVersion.id.group + ':' + it.name): it.moduleVersion.id.version]
+    }
+    runtimeVersions.each { key, version ->
+      assert selected[key] == version : "runtimeClasspath: $key resolved ${selected[key]}, expected $version"
+      println "runtimeClasspath: $key:${selected[key]}"
+    }
+  }
+}
+
+tasks.register('smokeTest', JavaExec) {
+  group = 'verification'
+  description = 'Run a minimal XLSX/ODS read/write/append flow against the published artifact'
+  classpath = sourceSets.main.runtimeClasspath
+  mainClass = 'groovy.ui.GroovyMain'
+  args = [file('smoke.groovy').absolutePath]
+}
+
+tasks.register('verifyMavenVersions') {
+  doLast {
+    ['mavenRuntimeTree'].each { property ->
+      String tree = file(providers.gradleProperty(property).get()).text
+      runtimeVersions.each { key, version ->
+        boolean found = tree.contains("$key:jar:$version:compile") || tree.contains("$key:jar:$version:runtime")
+        assert found : "Missing $key:$version (compile or runtime scope) in $property"
+      }
+      println tree
+    }
+  }
+}

@@ -44,6 +44,15 @@ dependencies {
   // Aalto StAX parser for high-performance XML parsing (10-30% faster than JDK default)
   implementation libs.aalto.xml
 
+  // Align the runtime graph with the maintained versions shared through the catalog.
+  // fastexcel-reader pulls aalto-xml and commons-compress, which in turn resolve older
+  // stax2-api/commons-codec/commons-io/commons-lang3; declaring them directly makes the
+  // intended versions visible to both Gradle metadata and the published Maven POM.
+  implementation libs.stax2.api
+  implementation libs.commons.codec
+  implementation libs.commons.io
+  implementation libs.commons.lang3
+
 
   testImplementation libs.junit.jupiter.api
   testRuntimeOnly libs.junit.jupiter.engine

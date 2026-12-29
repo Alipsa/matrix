@@ -174,7 +174,7 @@ class FExcelImporter implements Importer {
                             int startRow = 1, int endRow,
                             int startCol = 1, int endCol,
                             boolean firstRowAsColNames = true) {
-    try (ReadableWorkbook workbook = new ReadableWorkbook(is, OPTIONS)) {
+    try (InputStream ignored = is; ReadableWorkbook workbook = new ReadableWorkbook(is, OPTIONS)) {
       Sheet sheet = workbook.findSheet(sheetName).orElseThrow {
         new NoSuchElementException("Sheet '${sheetName}' does not exist in the workbook")
       }
@@ -198,7 +198,7 @@ class FExcelImporter implements Importer {
    */
   @Override
   Matrix importSpreadsheet(InputStream is, int sheetNum, int startRow, int endRow, int startCol, int endCol, boolean firstRowAsColNames) {
-    try (ReadableWorkbook workbook = new ReadableWorkbook(is, OPTIONS)) {
+    try (InputStream ignored = is; ReadableWorkbook workbook = new ReadableWorkbook(is, OPTIONS)) {
       if (sheetNum < 1) {
         throw new IllegalArgumentException(SHEET_NUM_ERROR)
       }
@@ -221,7 +221,7 @@ class FExcelImporter implements Importer {
   @Override
   Map<Object, Matrix> importSpreadsheets(InputStream is, List<Map> sheetParams, NumberFormat... formatOpt) {
     NumberFormat format = formatOpt.length > 0 ? formatOpt[0] : NumberFormat.getInstance()
-    try (ReadableWorkbook workbook = new ReadableWorkbook(is, OPTIONS)) {
+    try (InputStream ignored = is; ReadableWorkbook workbook = new ReadableWorkbook(is, OPTIONS)) {
       Map<Object, Matrix> result = [:]
       sheetParams.each {
         String sheetName = it.sheetName
@@ -283,9 +283,17 @@ class FExcelImporter implements Importer {
       colNames.addAll(SpreadsheetUtil.createColumnNames(startColNum, endColNum))
     }
     try (Stream<Row> rows = sheet.openStream()) {
-      rows.each { Row row ->
-        if (row.rowNum < startRowNum || row.rowNum > endRowNum) {
-          return
+      // Sequential bounded iteration: terminate as soon as the requested end row has been
+      // passed instead of consuming the remaining sheet. The stream (and its parser) is
+      // closed by try-with-resources on break.
+      Iterator<Row> iterator = rows.iterator()
+      while (iterator.hasNext()) {
+        Row row = iterator.next()
+        if (row.rowNum > endRowNum) {
+          break
+        }
+        if (row.rowNum < startRowNum) {
+          continue
         }
         while (nextExpectedRow < row.rowNum) {
           if (headerConsumed) {
@@ -298,13 +306,15 @@ class FExcelImporter implements Importer {
         }
         nextExpectedRow = row.rowNum + 1
         if (!headerConsumed) {
+          List<String> rawNames = []
           for (int c = startColNumZI; c <= endColNumZI; c++) {
             Cell cell = row.getOptionalCell(c).orElse(null)
-            String raw = cell?.rawValue
-            colNames.add(raw == null || raw.isBlank() ? "c${c + 1}".toString() : raw)
+            rawNames.add(cell?.rawValue)
           }
+          // blank/missing headers get names relative to the selected range (c1 at startCol)
+          colNames.addAll(SpreadsheetUtil.normalizeHeaderNames(rawNames, ncol))
           headerConsumed = true
-          return
+          continue
         }
         List rowList = new ArrayList(ncol)
         for (int c = startColNumZI; c <= endColNumZI; c++) {

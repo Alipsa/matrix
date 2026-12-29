@@ -7,7 +7,7 @@ This Groovy library enables you to import and export Excel and Libre/Open Office
 It is heavily inspired by the [Spreadsheets](https://github.com/Alipsa/spreadsheets) library 
 for [Renjin R](https://github.com/bedatadriven/renjin).
 
-To use it, add the following to your gradle build script:
+To use the latest released versions, add the following to your gradle build script:
 ```groovy
 implementation 'org.apache.groovy:groovy:6.0.2'
 implementation 'se.alipsa.matrix:matrix-core:3.9.0'
@@ -24,14 +24,25 @@ or if you use maven:
   <dependency>
       <groupId>se.alipsa.matrix</groupId>
       <artifactId>matrix-core</artifactId>
-      <version>3.8.0</version>
+      <version>3.9.0</version>
   </dependency>
   <dependency>
     <groupId>se.alipsa.matrix</groupId>
     <artifactId>matrix-spreadsheet</artifactId>
-    <version>2.4.0</version>
+    <version>2.5.0</version>
   </dependency>
 </dependencies>
+```
+
+### Development snapshots
+The current development version is `3.0.0-SNAPSHOT` (built against `matrix-core 4.0.0-SNAPSHOT`, requiring Groovy 6).
+It is not on Maven Central; to use it, publish both modules to your local Maven repository and add `mavenLocal()`:
+```groovy
+// from the matrix repository root, with JDK 21:
+// ./gradlew :matrix-core:publishToMavenLocal :matrix-spreadsheet:publishToMavenLocal
+implementation 'org.apache.groovy:groovy:6.0.2'
+implementation 'se.alipsa.matrix:matrix-core:4.0.0-SNAPSHOT'
+implementation 'se.alipsa.matrix:matrix-spreadsheet:3.0.0-SNAPSHOT'
 ```
 
 ## Import a spreadsheet
@@ -49,10 +60,27 @@ The SpreadsheetImporter.importSpreadsheet method takes the following parameters:
 - _endRow_ the last row to import
 - _startCol_ the starting column name (A, B etc.) or column number (1, 2 etc.)
 - _endCol_ the end column name (K, L etc) or column number (11, 12 etc.)
-- _firstRowAsColNames_ whether the first row should be used for the names of each column, if false the column names will be v1, v2 etc. Defaults to true
+- _firstRowAsColNames_ whether the first row should be used for the names of each column, if false the column names will be c1, c2 etc. Defaults to true
 
 Note: there are several overloaded versions of the importSpreadsheet method e.g taking a sheet index instead of a sheet name,
 using column index instead of column name etc.
+
+Header normalization: blank, missing or duplicate header cells never break the import. Blank headers get generated
+names (`c1`, `c2`, ...) numbered relative to the selected range (a blank header at column C in a `B..D` selection is
+named `c2`), and duplicates get unique suffixes so every column stays addressable by name. Explicit non-blank header
+names are never renamed: generated names and duplicate suffixes skip names a real header already uses, so
+`[x, x, x1]` becomes `x`, `x2`, `x1`.
+Rows shorter than the requested column range are padded with nulls, and data after large blank gaps is retained.
+
+Bounded reads: when an explicit `endRow` is given, reading stops as soon as the requested end row has been passed.
+For ODS, blank rows inside the requested range are returned as null rows only when they lie between two populated
+rows in that range (populated is judged within the selected columns); blank rows after the last populated row in
+range — trailing padding or a gap before rows beyond `endRow` — are omitted. XLSX instead materializes blank rows
+up to the last physical row within `endRow`: a row that has content only outside the selected columns still counts
+as a physical row in XLSX and can produce trailing null rows there, while ODS ignores rows that have no values in
+the selected columns. ODS returns an empty result for ranges starting after the last populated row in range; XLSX
+does so only when no physical row exists in the range. When an ODS selection returns 0 rows, the matrix still has
+`endColumn - startColumn + 1` columns named `c1`, `c2`, … (the same names XLSX uses for a 0-row result).
 
 Whole-sheet imports auto-detect the last column from the first 10 rows. Pass an explicit `endCol` when a wider
 row occurs later; blank rows within the imported range are preserved as rows of null values.
@@ -136,6 +164,15 @@ SpreadsheetWriter.write(table, file)
 SpreadsheetWriter.write(table, file, "Metrics", "B3")
 ```
 
+Mixed-value exports: `Object` columns (for example data imported from another workbook) are classified per cell on
+export, so numbers, booleans and dates keep their cell representation instead of becoming text; numeric-looking
+strings such as `'0012'` remain text. Explicitly typed columns keep their declared conversion.
+
+Sheet names: significant whitespace is preserved exactly (`' Metrics '` stays `' Metrics '` and remains distinct
+from `'Metrics'`), and XML-forbidden characters — control characters other than tab/newline/carriage return,
+U+FFFE/U+FFFF and unpaired surrogate halves — are dropped from cell text, header text and sheet names for both
+formats; complete surrogate pairs (emoji) are kept. Importer methods close the `InputStream` they are given.
+
 ## Export to multiple sheets
 
 ```groovy
@@ -180,6 +217,8 @@ See [the tests](https://github.com/Alipsa/matrix/tree/main/matrix-spreadsheet/sr
 # Handling large files
 Matrix-spreadsheet uses FastExcel for .xlsx import/export and FastOds (streaming) for .ods import/reading/export by default to keep memory usage low. If you have Excel sheets with more than 150,000 rows you might still encounter out of memory errors; if increasing RAM is not an option, consider exporting the content to CSV and use matrix-csv to import the data instead. Note that the FastExcel backend only supports .xlsx (not legacy .xls). Appending/replacing sheets in existing .xlsx files is supported via SpreadsheetWriter/FExcelAppender, and appending/replacing sheets in existing .ods files is supported via SpreadsheetWriter/FOdsAppender.
 
+When appending or replacing, the requested sheet names are cleaned first (XML-forbidden characters are dropped, invalid characters replaced with a space, empty results fall back to `empty`, then truncated to 31 code units) and matched case-insensitively against the stored sheet names, retaining the stored spelling. Cleaning happens before matching, so e.g. a request for `'a' + U+0000 + 'b'` cleans to `ab` and replaces an existing `AB` sheet, while a request whose cleaned name matches nothing adds a new sheet and leaves all existing sheets untouched.
+
 # Performance
 
 Version 2.3.0 introduced significant ODS performance optimizations:
@@ -213,6 +252,8 @@ The following table illustrates the version compatibility of the matrix-spreadsh
 
 | Matrix spreadsheet |    Matrix core |
 |-------------------:|---------------:|
+|     3.0.0-SNAPSHOT | 4.0.0-SNAPSHOT |
+|              2.5.0 |          3.9.0 |
 |              2.4.0 |          3.7.1 |
 |              2.3.0 |          3.4.1 |
 |              2.2.0 | 3.2.0 -> 3.3.0 |
