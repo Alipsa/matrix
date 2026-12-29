@@ -16,6 +16,8 @@ import java.sql.Connection
 import java.sql.DatabaseMetaData
 import java.sql.ResultSet
 import java.sql.SQLException
+import java.sql.Statement
+import java.time.LocalDate
 import java.util.concurrent.atomic.AtomicInteger
 
 class MatrixInsertResolutionTest {
@@ -226,6 +228,64 @@ class MatrixInsertResolutionTest {
       assertEquals(BigDecimal.valueOf(id) + 0.5, (rows[r, 'AMOUNT'] as BigDecimal))
     }
     assertEquals('seed', rows[0, 'NAME'])
+  }
+
+
+  @Test
+  void testDoubleInIntegerDeclaredColumnInsertsUnchangedThroughAllPaths() {
+    try (MatrixSql ms = openH2('raw_double')) {
+      ms.update('create table raw_double_t (d double)')
+      Matrix m = Matrix.builder('raw_double_t').data([d: [1.5d]]).types(Integer).build()
+      assertEquals(1.5d, m.row(0).get(0) as Double)
+
+      assertEquals(1, ms.insert('raw_double_t', m))
+      assertEquals(1, ms.insert('raw_double_t', m.row(0)))
+      assertEquals(1, ms.matrixDbUtil.insert(ms.connect(), 'raw_double_t', m))
+      assertEquals(1, ms.matrixDbUtil.insert(ms.connect(), 'raw_double_t', m.row(0)))
+
+      assertEquals([1.5d, 1.5d, 1.5d, 1.5d], readDoubles(ms, 'select d from raw_double_t'))
+    }
+  }
+
+  @Test
+  void testStringInLocalDateDeclaredColumnInsertsUnchangedThroughAllPaths() {
+    try (MatrixSql ms = openH2('raw_date')) {
+      ms.update('create table raw_date_t (d varchar(32))')
+      Matrix m = Matrix.builder('raw_date_t').data([d: ['2024-01-02']]).types(LocalDate).build()
+      assertEquals('2024-01-02', m.row(0).get(0))
+
+      assertEquals(1, ms.insert('raw_date_t', m))
+      assertEquals(1, ms.insert('raw_date_t', m.row(0)))
+      assertEquals(1, ms.matrixDbUtil.insert(ms.connect(), 'raw_date_t', m))
+      assertEquals(1, ms.matrixDbUtil.insert(ms.connect(), 'raw_date_t', m.row(0)))
+
+      assertEquals(['2024-01-02', '2024-01-02', '2024-01-02', '2024-01-02'],
+          readStrings(ms, 'select d from raw_date_t'))
+    }
+  }
+
+  private static List<Double> readDoubles(MatrixSql ms, String sql) {
+    ms.connect().createStatement().withCloseable { Statement st ->
+      st.executeQuery(sql).withCloseable { ResultSet rs ->
+        List<Double> values = []
+        while (rs.next()) {
+          values << rs.getDouble(1)
+        }
+        values
+      }
+    }
+  }
+
+  private static List<String> readStrings(MatrixSql ms, String sql) {
+    ms.connect().createStatement().withCloseable { Statement st ->
+      st.executeQuery(sql).withCloseable { ResultSet rs ->
+        List<String> values = []
+        while (rs.next()) {
+          values << rs.getString(1)
+        }
+        values
+      }
+    }
   }
 
   private static Matrix seedRef(String name) {

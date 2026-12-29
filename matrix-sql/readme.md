@@ -393,6 +393,7 @@ them with the dialect's quote character.
 - Stored table and column spellings (including primary-key metadata for updates) are resolved from JDBC
   metadata **once per insert operation**, including batch Matrix inserts. Values are bound in the original
   `Row`/`Matrix` column order, even when input columns are in a different order.
+  Raw stored cell values are bound by position (no Matrix declared-type conversion on insert).
 - Missing columns, ambiguous case-insensitive matches, or two input columns mapping to the same stored
   column throw `IllegalArgumentException` **before** any statement is prepared or any row is inserted
   (rejected mappings insert zero rows).
@@ -831,7 +832,7 @@ set -a; source ~/.config/matrix-sql-tests.env; set +a
   `byte[]` binary values (using profile-specific binary column DDL type: `bytea` on PostgreSQL,
   `varbinary(255)` on MySQL/MariaDB/SQL Server/DB2, `raw(255)` on Oracle — added via `ALTER TABLE`), and
   SQL `NULL` for decimal/temporal/binary/string values. Values are also checked to bind to the right columns
-  when input `Row`/`Matrix` column order differs from table column order.
+  when input `Row`/`Matrix` column order differs from table column order. Values are bound by position from raw cell values (no declared-type coercion).
 - **Reserved & quoted identifiers**: columns named `with` (keyword), `MixedCase`, `col space`, and `col"q`
   (embedded double quote), plus table names containing spaces; mixed-case/space/keyword table name round trip.
 - **Section 1 regression**: `createDdl()` contains backtick quoting (`` `with` ``, `` `Mixed Col` ``) for

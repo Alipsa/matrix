@@ -900,7 +900,8 @@ class MatrixDbUtil {
   }
 
   /**
-   * Insert Matrix rows using an explicit SQL dialect and quote flag.
+   * Insert Matrix rows using an explicit SQL dialect and quote flag. Raw cell values are bound
+   * by position in the caller's column order without Matrix declared-type coercion.
    *
    * @param con the db connection
    * @param tableName the name of the table to insert into
@@ -915,10 +916,11 @@ class MatrixDbUtil {
     SqlDialect effectiveDialect = dialect ?: resolveDialect(con)
     InsertPlan plan = buildInsertPlan(con, tableName, table.columnNames(), addQuotes, effectiveDialect)
     try (PreparedStatement stm = con.prepareStatement(plan.sql)) {
+      int columnCount = plan.rowColumns.size()
       for (Row row : table) {
         int i = 1
-        for (String column : plan.rowColumns) {
-          stm.setObject(i++, mapper.convertToDbValue(row[column]))
+        for (int j = 0; j < columnCount; j++) {
+          stm.setObject(i++, mapper.convertToDbValue(row.get(j)))
         }
         stm.addBatch()
       }
@@ -975,7 +977,8 @@ class MatrixDbUtil {
   }
 
   /**
-   * Insert a single Row into the named table with explicit quote flag and SQL dialect.
+   * Insert a single Row into the named table with explicit quote flag and SQL dialect. Raw cell
+   * values are bound by position in the Row's column order without Matrix declared-type coercion.
    *
    * @param con the db connection
    * @param tableName the name of the table to insert into
@@ -991,8 +994,9 @@ class MatrixDbUtil {
     InsertPlan plan = buildInsertPlan(con, tableName, row.columnNames(), addQuotes, effectiveDialect)
     try (PreparedStatement stm = con.prepareStatement(plan.sql)) {
       int i = 1
-      for (String column : plan.rowColumns) {
-        stm.setObject(i++, mapper.convertToDbValue(row[column]))
+      int columnCount = plan.rowColumns.size()
+      for (int j = 0; j < columnCount; j++) {
+        stm.setObject(i++, mapper.convertToDbValue(row.get(j)))
       }
       return stm.executeUpdate()
     }
@@ -1018,6 +1022,7 @@ class MatrixDbUtil {
     new InsertPlan(sql, columnNames)
   }
 
+  /** Insert statement plus the caller's column names in positional placeholder order. */
   private static class InsertPlan {
 
     final String sql
