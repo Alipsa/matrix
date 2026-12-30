@@ -77,6 +77,10 @@
             "datasets"
         ]
     },
+    "external.RealDatabaseExternalTest#selectedRealDatabaseProfiles": {
+        "module": ":matrix-sql",
+        "requirements": []
+    },
     "test.alipsa.matrix.bigquery.BqDataTypesTest#testBigDecimal": {
         "module": ":matrix-bigquery",
         "requirements": [
@@ -336,6 +340,54 @@
         ]
     },
     "test.alipsa.matrix.gsheets.GsUtilTest#testGetSheetNamesWithMultipleSheets": {
+        "module": ":matrix-gsheets",
+        "requirements": [
+            "gsheets"
+        ]
+    },
+    "test.alipsa.matrix.gsheets.GsheetsPolishExternalTest#confirmsDisplayBoundarySqlScalesAndScientificTinyNumbers": {
+        "module": ":matrix-gsheets",
+        "requirements": [
+            "gsheets"
+        ]
+    },
+    "test.alipsa.matrix.gsheets.GsheetsPolishExternalTest#fractionalSqlScalesAreAcceptedOnCreationAndUpdate": {
+        "module": ":matrix-gsheets",
+        "requirements": [
+            "gsheets"
+        ]
+    },
+    "test.alipsa.matrix.gsheets.GsheetsPolishExternalTest#hiddenFirstTabsAndNullHeaderKeepFormatsOnVisibleTarget": {
+        "module": ":matrix-gsheets",
+        "requirements": [
+            "gsheets"
+        ]
+    },
+    "test.alipsa.matrix.gsheets.GsheetsPolishExternalTest#negativeSerialHasExpectedSheetsCalendarInterpretation": {
+        "module": ":matrix-gsheets",
+        "requirements": [
+            "gsheets"
+        ]
+    },
+    "test.alipsa.matrix.gsheets.GsheetsPolishExternalTest#ordinaryHighPrecisionDecimalsUseFixedDisplayOnCreationAndUpdate": {
+        "module": ":matrix-gsheets",
+        "requirements": [
+            "gsheets"
+        ]
+    },
+    "test.alipsa.matrix.gsheets.GsheetsPolishExternalTest#readUpdateRoundTripPreservesDateCurrencyAndPercentFormats": {
+        "module": ":matrix-gsheets",
+        "requirements": [
+            "gsheets"
+        ]
+    },
+    "test.alipsa.matrix.gsheets.GsheetsPolishExternalTest#repeatedUpdatesResetScaleAndPreserveBackground": {
+        "module": ":matrix-gsheets",
+        "requirements": [
+            "gsheets"
+        ]
+    },
+    "test.alipsa.matrix.gsheets.GsheetsPolishExternalTest#smallDecimalsPreserveSignificantDigitsOnCreationAndUpdate": {
         "module": ":matrix-gsheets",
         "requirements": [
             "gsheets"

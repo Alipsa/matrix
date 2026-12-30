@@ -113,7 +113,7 @@ before Spotless checks and scoped `build -Pheadless=true`; this includes CSV's n
 encoding check. Unrelated module tests are not release gates. Verification builds disable the configuration cache for the existing test listeners; new planning/bundling tasks are tested with strict cache reuse. Explicit external/slow flags are passed as Gradle properties as well as environment variables. BOM/all releases also run
 the existing API verifier, with existing emulator skips and japicmp compatibility warnings.
 
-External prerequisites are based on actual enabled `@Tag('external')` test methods, checked against `scripts/release-all/external-requirements.json`. New unmapped tests block preflight; disabled, flaky and disabled slow tests add no prerequisites:
+External prerequisites are based on actual enabled `@Tag('external')` test methods, checked against `scripts/release-all/external-requirements.json`. New unmapped tests block preflight; disabled, flaky and disabled slow tests add no prerequisites. The `External test inventory` workflow (`.github/workflows/external-test-inventory.yml`) runs this check on pull requests that change `matrix-*/src/test/**` and again after merge to `main`. It flags unmapped external tests and mapping entries that no longer match an enabled external test; it is not a required status check, so a red result does not by itself block a merge:
 
 - GSheets needs noninteractive ADC with Sheets, Sheets-readonly and Drive-file grants,
   including cleanup. Broader Sheets and Drive grants satisfy their narrower scopes
@@ -127,6 +127,9 @@ External prerequisites are based on actual enabled `@Tag('external')` test metho
 - Dedicated BigQuery checks additionally require ADC, `GOOGLE_CLOUD_PROJECT` and a
   running Docker daemon. The release task excludes flaky tests; the existing
   `externalTest` task remains unchanged.
+- SQL real-database tests (`RealDatabaseExternalTest`) are mapped with no requirements:
+  `:matrix-sql:test` always excludes `external`, so a release build never runs them. They run
+  only through the separate `:matrix-sql:externalTest -PsqlTestDatabases=...` task.
 - Current BOM API tests have no external-tagged credentialed Sheets or remote dataset
   tests. A BOM/all-only release adds neither ADC nor dataset probes.
 

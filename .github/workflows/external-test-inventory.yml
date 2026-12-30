@@ -1,0 +1,46 @@
+name: External test inventory
+
+# releaseAll.sh maps every enabled @Tag('external') test to its release prerequisites through
+# scripts/release-all/external-requirements.json; an unmapped test blocks release preflight.
+# The Combined release tools workflow only runs for release-tooling changes (including the
+# inventory files and gradle/libs.versions.toml, which sets the Groovy version), so pull requests
+# here only need the module test sources.
+# The push trigger re-checks main after merge, because this check is not a required status check.
+on:
+  pull_request:
+    paths:
+      - 'matrix-*/src/test/**'
+      - '.github/actions/groovy-cli/**'
+      - '.github/workflows/external-test-inventory.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'matrix-*/src/test/**'
+      - 'scripts/release-all/external-inventory.groovy'
+      - 'scripts/release-all/external-requirements.json'
+      - 'scripts/release-all/test-inventory-inheritance.groovy'
+      - 'gradle/libs.versions.toml'
+      - '.github/actions/groovy-cli/**'
+      - '.github/workflows/external-test-inventory.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: ./.github/actions/groovy-cli
+      # Scans every module (slow tests on and off, dedicated BigQuery included). Fails on any enabled
+      # external-tagged test missing from external-requirements.json, and on mapping entries that no
+      # longer match an enabled external-tagged test.
+      - name: Check external test inventory
+        shell: bash
+        run: groovy scripts/release-all/test-inventory-inheritance.groovy .
