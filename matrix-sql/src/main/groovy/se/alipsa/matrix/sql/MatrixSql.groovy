@@ -20,6 +20,26 @@ import java.sql.Statement
 /**
  * Bridges Matrix and SQL allowing you to go back and forth between the two.
  * Note: use the MatrixSqlFactory for more flexible ways to create a MatrixSql.
+ * <p>
+ * One {@link SqlDialect} is resolved per instance (see {@link SqlDialect} for full rules) and shared
+ * by {@code createDdl()}, {@code create(...)}, inserts, updates, and drops so they always agree on
+ * identifier quote character, escaping, and keyword set. Catalog/schema are cached lazily per
+ * instance to avoid JDBC schema queries on every row insert/update. Raw SQL update/execute methods
+ * invalidate this location cache. After changing the underlying connection's catalog/schema directly,
+ * call {@link MatrixDbUtil#clearTableMetadataCache(Connection)} before further table operations.
+ * Precedence:
+ * <ol>
+ * <li>Explicit non-{@code UNKNOWN} {@code DataBaseProvider} constructor argument (provider quote style,
+ * never JDBC {@code getIdentifierQuoteString()}).</li>
+ * <li>{@code DataBaseProvider.fromUrl(ci.url)} when it yields a known provider (including H2
+ * {@code ;MODE=...} URLs).</li>
+ * <li>When only a live {@link Connection} was supplied without a known provider, JDBC metadata from
+ * that connection (cached for the life of this instance), with {@code getSQLKeywords()} added to the
+ * SQL-standard keyword baseline. A null/blank metadata quote string falls back to double quote
+ * {@code "} for explicit quoting (rule 4). For a lazy {@link ConnectionInfo} with an unrecognized
+ * URL, the standard SQL fallback dialect is used for both {@code createDdl()} and connected SQL so
+ * {@code createDdl()} never opens a connection or downloads a driver.</li>
+ * </ol>
  */
 class MatrixSql implements Closeable {
 
@@ -28,8 +48,10 @@ class MatrixSql implements Closeable {
   private static final String PROP_USER = 'user'
 
   private final ConnectionInfo ci
+  private final DataBaseProvider dbProvider
   private final SqlTypeMapper mapper
-  private final MatrixDbUtil matrixDbUtil
+  private volatile SqlDialect sqlDialect
+  private MatrixDbUtil matrixDbUtil
   private Connection con
   private final boolean closeConnectionOnClose
 
@@ -42,8 +64,10 @@ class MatrixSql implements Closeable {
   MatrixSql(ConnectionInfo ci) {
     check(ci)
     this.ci = ci
+    this.dbProvider = null
     this.mapper = SqlTypeMapper.create(ci)
-    this.matrixDbUtil = new MatrixDbUtil(mapper)
+    this.sqlDialect = resolveDialect(ci, null, null)
+    this.matrixDbUtil = MatrixDbUtil.forMatrixSql(mapper, sqlDialect)
     this.closeConnectionOnClose = true
   }
 
@@ -52,13 +76,16 @@ class MatrixSql implements Closeable {
    * A new connection will be created on first use and closed when {@link #close()} is called.
    *
    * @param ci the connection info describing the database driver, URL, and credentials
-   * @param dbProvider the database provider used for SQL type mapping
+   * @param dbProvider the database provider used for SQL type mapping and explicit SQL dialect (rule 1);
+   *                    null or {@code UNKNOWN} falls back to URL provider (rule 2) or standard fallback (rule 3)
    */
   MatrixSql(ConnectionInfo ci, DataBaseProvider dbProvider) {
     check(ci)
     this.ci = ci
+    this.dbProvider = dbProvider
     this.mapper = SqlTypeMapper.create(dbProvider)
-    this.matrixDbUtil = new MatrixDbUtil(mapper)
+    this.sqlDialect = resolveDialect(ci, dbProvider, null)
+    this.matrixDbUtil = MatrixDbUtil.forMatrixSql(mapper, sqlDialect)
     this.closeConnectionOnClose = true
   }
 
@@ -67,13 +94,16 @@ class MatrixSql implements Closeable {
    * The connection will NOT be closed when {@link #close()} is called.
    *
    * @param connection the externally managed database connection
-   * @param dbProvider the database provider used for type mapping
+   * @param dbProvider the database provider used for type mapping and explicit SQL dialect (rule 1);
+   *                    null or {@code UNKNOWN} resolves dialect from the connection's JDBC metadata (rule 3)
    */
   MatrixSql(Connection connection, DataBaseProvider dbProvider) {
     this.ci = null
     this.con = connection
+    this.dbProvider = dbProvider
     this.mapper = SqlTypeMapper.create(dbProvider)
-    this.matrixDbUtil = new MatrixDbUtil(mapper)
+    this.sqlDialect = dbProvider == null || dbProvider == DataBaseProvider.UNKNOWN ? null : SqlDialect.forProvider(dbProvider)
+    this.matrixDbUtil = MatrixDbUtil.forMatrixSql(mapper, sqlDialect)
     this.closeConnectionOnClose = false
   }
 
@@ -87,9 +117,31 @@ class MatrixSql implements Closeable {
   MatrixSql(Connection connection, SqlTypeMapper mapper) {
     this.ci = null
     this.con = connection
+    this.dbProvider = null
     this.mapper = mapper
-    this.matrixDbUtil = new MatrixDbUtil(mapper)
+    this.sqlDialect = null
+    this.matrixDbUtil = MatrixDbUtil.forMatrixSql(mapper, sqlDialect)
     this.closeConnectionOnClose = false
+  }
+
+  private static SqlDialect resolveDialect(
+      ConnectionInfo connectionInfo,
+      DataBaseProvider explicitProvider,
+      Connection connection
+  ) {
+    if (explicitProvider != null && explicitProvider != DataBaseProvider.UNKNOWN) {
+      return SqlDialect.forProvider(explicitProvider)
+    }
+    if (connectionInfo != null) {
+      DataBaseProvider urlProvider = DataBaseProvider.fromUrl(connectionInfo.getUrl())
+      if (urlProvider != DataBaseProvider.UNKNOWN) {
+        return SqlDialect.forProvider(urlProvider)
+      }
+    }
+    if (connection != null) {
+      return SqlDialect.fromConnection(connection)
+    }
+    SqlDialect.standard()
   }
 
   /**
@@ -116,7 +168,7 @@ class MatrixSql implements Closeable {
    * @throws SQLException if a database access error occurs
    */
   Matrix select(String sqlQuery, String matrixName = 'myMatrix') throws SQLException {
-    matrixDbUtil.select(connect(), sqlQuery).withMatrixName(matrixName)
+    getMatrixDbUtil().select(connect(), sqlQuery).withMatrixName(matrixName)
   }
 
   /**
@@ -191,7 +243,7 @@ class MatrixSql implements Closeable {
    *         primary key exists
    */
   int update(String tableName, Row row) throws SQLException {
-    SqlGenerator.PreparedUpdate prepared = matrixDbUtil.createPreparedUpdate(connect(), tableName, row)
+    SqlGenerator.PreparedUpdate prepared = getMatrixDbUtil().createPreparedUpdate(connect(), tableName, row)
     executePreparedUpdate(prepared)
   }
 
@@ -220,7 +272,7 @@ class MatrixSql implements Closeable {
    *                                  or if a row column cannot be mapped unambiguously to a table column
    */
   int update(String tableName, Row row, String... matchColumnName) throws SQLException {
-    SqlGenerator.PreparedUpdate prepared = matrixDbUtil.createPreparedUpdate(connect(), tableName, row, matchColumnName)
+    SqlGenerator.PreparedUpdate prepared = getMatrixDbUtil().createPreparedUpdate(connect(), tableName, row, matchColumnName)
     executePreparedUpdate(prepared)
   }
 
@@ -295,7 +347,7 @@ class MatrixSql implements Closeable {
    * @throws SQLException if a database access error occurs
    */
   boolean tableExists(String tableName) throws SQLException {
-    return matrixDbUtil.tableExists(connect(), tableName)
+    return getMatrixDbUtil().tableExists(connect(), tableName)
   }
 
   /**
@@ -317,7 +369,7 @@ class MatrixSql implements Closeable {
    * @throws SQLException if a database access error occurs
    */
   Set<String> getTableNames() throws SQLException {
-    matrixDbUtil.getTableNames(connect())
+    getMatrixDbUtil().getTableNames(connect())
   }
 
   /**
@@ -330,7 +382,7 @@ class MatrixSql implements Closeable {
    * @throws SQLException if a database access error occurs
    */
   Object executeQuery(String sql) throws SQLException {
-    matrixDbUtil.dbExecuteSql(connect(), sql)
+    getMatrixDbUtil().dbExecuteSql(connect(), sql)
   }
 
   /**
@@ -348,7 +400,7 @@ class MatrixSql implements Closeable {
    * @throws SQLException
    */
   Map create(Matrix table, int scanNumRows, boolean addQuotes = true, String... primaryKey) throws SQLException {
-    matrixDbUtil.create(connect(), table, scanNumRows, addQuotes, primaryKey)
+    getMatrixDbUtil().create(connect(), table, scanNumRows, addQuotes, primaryKey)
   }
 
   /**
@@ -367,7 +419,7 @@ class MatrixSql implements Closeable {
    * @throws SQLException
    */
   Map create(String tableName, Matrix table, int scanNumRows, boolean addQuotes = true, String... primaryKey) throws SQLException {
-    matrixDbUtil.create(tableName, connect(), table, scanNumRows, addQuotes, primaryKey)
+    getMatrixDbUtil().create(tableName, connect(), table, scanNumRows, addQuotes, primaryKey)
   }
 
   /**
@@ -422,7 +474,7 @@ class MatrixSql implements Closeable {
    </ul>
    */
   Map create(Matrix table, Map<String, Map<String, Integer>> props, String... primaryKey) throws SQLException {
-    matrixDbUtil.create(connect(), table, props, primaryKey)
+    getMatrixDbUtil().create(connect(), table, props, primaryKey)
   }
 
   /**
@@ -442,8 +494,8 @@ class MatrixSql implements Closeable {
    * @return the DDL string
    */
   String createDdl(Matrix table, boolean addQuotes = true, int... scanNumrows) {
-    Map mappings = matrixDbUtil.createMappings(table, scanNumrows.length > 0 ? scanNumrows[0] : Math.min(MatrixDbUtil.DEFAULT_SCAN_ROWS, table.rowCount()))
-    matrixDbUtil.createTableDdl(tableName(table), table, mappings, addQuotes)
+    Map mappings = getMatrixDbUtil().createMappings(table, scanNumrows.length > 0 ? scanNumrows[0] : Math.min(MatrixDbUtil.DEFAULT_SCAN_ROWS, table.rowCount()))
+    getMatrixDbUtil().createTableDdl(tableName(table), table, mappings, addQuotes)
   }
 
   /**
@@ -464,7 +516,7 @@ class MatrixSql implements Closeable {
    * @throws SQLException if a database access error occurs
    */
   Object dropTable(String tableName) {
-    matrixDbUtil.dropTable(connect(), tableName)
+    getMatrixDbUtil().dropTable(connect(), tableName)
   }
 
   /**
@@ -482,17 +534,21 @@ class MatrixSql implements Closeable {
   /**
    * Insert a single row into the named table using a prepared statement.
    *
+   * Column names are resolved to the stored table's spellings from JDBC metadata (case-insensitively
+   * when no exact match exists) and quoted with the instance dialect's quote character, while values
+   * are bound in the Row's original column order. Unknown or ambiguous columns fail with
+   * {@link IllegalArgumentException} before any data is inserted. If the table is not visible in
+   * metadata, the original names are rendered with the dialect as fallback. Catalog/schema are cached
+   * until a raw SQL operation or explicit metadata invalidation. For bulk loads, prefer
+   * {@link #insert(String, Matrix)} to reuse one prepared statement.
+   *
    * @param tableName the name of the table to insert into
    * @param row the row to insert; column names are taken from the Row
    * @return the number of rows inserted
    * @throws SQLException if a database access error occurs
    */
   int insert(String tableName, Row row) throws SQLException {
-    String sql = SqlGenerator.createPreparedInsertSql(tableName, row)
-    try(PreparedStatement stm = connect().prepareStatement(sql)) {
-      bindParams(stm, row)
-      stm.executeUpdate()
-    }
+    getMatrixDbUtil().insert(connect(), tableName, row, true, getSqlDialect())
   }
 
   /**
@@ -517,7 +573,7 @@ class MatrixSql implements Closeable {
    * @throws SQLException if any sql error occurs
    */
   int insert(String tableName, Matrix table) throws SQLException {
-    matrixDbUtil.insert(connect(), tableName, table)
+    getMatrixDbUtil().insert(connect(), tableName, table)
   }
 
   /**
@@ -529,7 +585,7 @@ class MatrixSql implements Closeable {
    * @throws SQLException if a database access error occurs
    */
   int insert(Matrix table) throws SQLException {
-    matrixDbUtil.insert(connect(), table)
+    getMatrixDbUtil().insert(connect(), table)
   }
 
   /**
@@ -615,7 +671,7 @@ class MatrixSql implements Closeable {
       return 0
     }
     Connection connection = connect()
-    SqlGenerator.PreparedUpdate prepared = matrixDbUtil.createPreparedUpdate(
+    SqlGenerator.PreparedUpdate prepared = getMatrixDbUtil().createPreparedUpdate(
         connection,
         tableName(table),
         table.row(0),
@@ -634,7 +690,9 @@ class MatrixSql implements Closeable {
 
   /**
    * Return an open connection, creating one from the configured {@link ConnectionInfo} if needed.
-   * Reuses an existing open connection if one is already held.
+   * Reuses an existing open connection if one is already held. After directly changing its catalog,
+   * schema, or table definitions, call {@link MatrixDbUtil#clearTableMetadataCache(Connection)}
+   * before further MatrixSql table operations.
    *
    * @return an open database connection
    * @throws SQLException if no connection is available and no ConnectionInfo is configured,
@@ -788,12 +846,39 @@ class MatrixSql implements Closeable {
   }
 
   /**
-   * Return the MatrixDbUtil used for low-level database operations.
+   * Return the MatrixDbUtil used for low-level database operations. This instance shares MatrixSql's
+   * location caching; construct a separate MatrixDbUtil to read catalog/schema live on every call.
    *
    * @return the MatrixDbUtil
    */
   MatrixDbUtil getMatrixDbUtil() {
-    return matrixDbUtil
+    getSqlDialect()
+    matrixDbUtil
+  }
+
+  /**
+   * Return the explicit {@code DataBaseProvider} supplied to the constructor, or null when this
+   * instance was created without an explicit provider.
+   *
+   * @return the declared database provider, or null
+   */
+  DataBaseProvider getDbProvider() {
+    dbProvider
+  }
+
+  /**
+   * Return the resolved {@link SqlDialect} shared by {@code createDdl()} and connected SQL operations
+   * on this instance. Rule-3 metadata is read lazily from the supplied connection on first use
+   * and cached thereafter; constructors perform no JDBC metadata reads.
+   *
+   * @return the immutable dialect for this MatrixSql instance
+   */
+  synchronized SqlDialect getSqlDialect() {
+    if (sqlDialect == null) {
+      sqlDialect = resolveDialect(ci, dbProvider, con)
+      matrixDbUtil = MatrixDbUtil.forMatrixSql(mapper, sqlDialect)
+    }
+    sqlDialect
   }
 
   /**

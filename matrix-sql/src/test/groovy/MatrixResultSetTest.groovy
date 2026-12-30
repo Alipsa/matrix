@@ -23,6 +23,24 @@ import java.time.format.DateTimeParseException
 class MatrixResultSetTest {
 
   @Test
+  void testColumnLabelsPreferExactCaseForReadsAndUpdates() {
+    Matrix data = Matrix.builder().data([id: [1], ID: [2], Mixed: [3]]).types(int, int, int).build()
+    try (ResultSet rs = new MatrixResultSet(data)) {
+      assertTrue(rs.next())
+      assertEquals(1, rs.getObject('id'))
+      assertEquals(2, rs.getObject('ID'))
+      assertEquals(1, rs.findColumn('id'))
+      assertEquals(2, rs.findColumn('ID'))
+      assertEquals(3, rs.getInt('mixed'))
+      rs.updateInt('ID', 20)
+      assertEquals(1, rs.getInt('id'))
+      assertEquals(20, rs.getInt('ID'))
+      rs.updateInt('MIXED', 30)
+      assertEquals(30, rs.getInt('Mixed'))
+    }
+  }
+
+  @Test
   void testSimple() {
     Matrix mtcars = Dataset.mtcars()
     ResultSet rs = new MatrixResultSet(mtcars)

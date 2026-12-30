@@ -5,6 +5,7 @@ import static se.alipsa.groovy.datautil.sqltypes.SqlTypeMapper.getDECIMAL_SCALE
 import static se.alipsa.groovy.datautil.sqltypes.SqlTypeMapper.getVARCHAR_SIZE
 
 import groovy.transform.CompileDynamic
+import groovy.transform.PackageScope
 
 import se.alipsa.groovy.datautil.DataBaseProvider
 import se.alipsa.groovy.datautil.sqltypes.SqlTypeMapper
@@ -42,20 +43,85 @@ class MatrixDbUtil {
   private static final String COL_COLUMN_NAME = 'COLUMN_NAME'
   private static final String COMMA_SEPARATOR = ', '
   private static final String UNDERSCORE = '_'
+  private static final String PERCENT = '%'
   private static final String[] TABLE_TYPES = ['TABLE', 'BASE TABLE'] as String[]
 
   private static final Logger log = Logger.getLogger(MatrixDbUtil)
 
   private static final Map<Connection, ConnectionMetadataCache> TABLE_METADATA_CACHE = new WeakHashMap<>()
 
-  SqlTypeMapper mapper
+  private static final String OP_INSERT = 'insert'
+  private static final String PK_PREFIX = 'pk'
 
+  SqlTypeMapper mapper
+  private final SqlDialect dialectContext
+  private final boolean cacheConnectionLocation
+  private Connection locationConnection
+  private ConnectionLocation cachedLocation
+  private long locationGeneration
+
+  /**
+   * Create a MatrixDbUtil using a type mapper without a declared dialect. Methods receiving a
+   * {@link Connection} resolve their dialect from that connection's JDBC metadata (rule 3/4) and
+   * cache it per connection; connection-free methods use {@link SqlDialect#standard()} unless
+   * an explicit dialect/provider overload is used.
+   *
+   * @param mapper the SQL type mapper to use
+   */
   MatrixDbUtil(SqlTypeMapper mapper) {
-    this.mapper = mapper
+    this(mapper, null)
   }
 
+  /**
+   * Create a MatrixDbUtil with an explicit dialect context (for example resolved by
+   * {@link MatrixSql} via the dialect precedence rules). A non-null {@code dialectContext} is used
+   * for all calls on this instance; when null, calls receiving a {@link Connection} use per-connection
+   * metadata dialect and connection-free calls use the standard fallback dialect.
+   *
+   * @param mapper the SQL type mapper to use
+   * @param dialectContext resolved dialect context, or null to resolve per connection
+   */
+  MatrixDbUtil(SqlTypeMapper mapper, SqlDialect dialectContext) {
+    this(mapper, dialectContext, false)
+  }
+
+  private MatrixDbUtil(SqlTypeMapper mapper, SqlDialect dialectContext, boolean cacheConnectionLocation) {
+    this.mapper = mapper
+    this.dialectContext = dialectContext
+    this.cacheConnectionLocation = cacheConnectionLocation
+  }
+
+  /**
+   * Create MatrixSql's internal utility with lazy, per-instance location caching.
+   *
+   * @param mapper SQL type mapper
+   * @param dialectContext resolved dialect, or null to resolve from the connection
+   * @return the utility whose location cache follows shared metadata invalidation
+   */
+  @PackageScope
+  static MatrixDbUtil forMatrixSql(SqlTypeMapper mapper, SqlDialect dialectContext) {
+    new MatrixDbUtil(mapper, dialectContext, true)
+  }
+
+  /**
+   * Create a MatrixDbUtil for an explicit database provider (rule 1). All generated SQL uses that
+   * provider's dialect ({@link SqlDialect#forProvider(DataBaseProvider)}) regardless of JDBC metadata
+   * quote string. A null or {@code UNKNOWN} provider behaves like {@link #MatrixDbUtil(SqlTypeMapper)}.
+   *
+   * @param db the database provider
+   */
   MatrixDbUtil(DataBaseProvider db) {
-    this.mapper = SqlTypeMapper.create(db)
+    this(SqlTypeMapper.create(db), db == null || db == DataBaseProvider.UNKNOWN ? null : SqlDialect.forProvider(db))
+  }
+
+  /**
+   * Return the explicit dialect context for this instance, or null when constructed from a
+   * {@link SqlTypeMapper} without a dialect context.
+   *
+   * @return the dialect context or null
+   */
+  SqlDialect getDialectContext() {
+    dialectContext
   }
 
   /**
@@ -68,7 +134,8 @@ class MatrixDbUtil {
    * @param primaryKey name(s) of the primary key columns
    */
   Map create(Connection con, Matrix table, Map<String, Map<String, Integer>> props, boolean addQuotes = true, String... primaryKey) throws SQLException {
-    create(tableName(table), con, table, props, addQuotes, primaryKey)
+    SqlDialect dialect = resolveDialect(con)
+    doCreate(tableName(table), con, table, props, addQuotes, primaryKey.toList(), dialect)
   }
 
   /**
@@ -81,14 +148,26 @@ class MatrixDbUtil {
    * @param primaryKey name(s) of the primary key columns
    */
   Map create(String tableName, Connection con, Matrix table, Map<String, Map<String, Integer>> props, boolean addQuotes = true, String... primaryKey) throws SQLException {
-    Map result = [:]
+    SqlDialect dialect = resolveDialect(con)
+    doCreate(tableName, con, table, props, addQuotes, primaryKey.toList(), dialect)
+  }
 
-    String sql = createTableDdl(tableName, table, props, addQuotes, primaryKey)
+  private Map doCreate(
+      String tableName,
+      Connection con,
+      Matrix table,
+      Map<String, Map<String, Integer>> props,
+      boolean addQuotes,
+      List<String> primaryKey,
+      SqlDialect dialect
+  ) throws SQLException {
+    Map result = [:]
+    String sql = buildCreateTableDdl(tableName, table, props, addQuotes, dialect, primaryKey)
     result.sql = sql
     if (tableExists(con, tableName)) {
       throw new SQLException("Table $tableName already exists")
     }
-    try(Statement stm = con.createStatement()) {
+    try (Statement stm = con.createStatement()) {
       result.ddlResult = stm.execute(sql)
     } catch (SQLException e) {
       log.error("Failed to create table $tableName using ddl: $sql", e)
@@ -97,7 +176,7 @@ class MatrixDbUtil {
       clearTableMetadataCache(con)
     }
     try {
-      result.inserted = insert(con, tableName, table, addQuotes)
+      result.inserted = insert(con, tableName, table, addQuotes, dialect)
     } catch (SQLException e) {
       log.error("Failed to insert data to table $tableName: ${e.message}", e)
       throw e
@@ -106,30 +185,126 @@ class MatrixDbUtil {
   }
 
   /**
-   * Create a create table ddl statement for the given table.
+   * Generate CREATE TABLE DDL using the instance context without a primary key.
    *
-   * @param tableName the name of the table to create
-   * @param table the table to create
-   * @param props a map containing the column name and a map containing sizing information using the SqlTypeMapper
-   * @param addQuotes whether to add quotes around column names
-   * @param primaryKey name(s) of the primary key columns
-   * @return the create table ddl statement
+   * @param tableName table name
+   * @param table Matrix defining columns and types
+   * @param props sizing properties keyed by column name
+   * @param addQuotes whether to quote identifiers
+   * @return the CREATE TABLE statement
    */
+  String createTableDdl(String tableName, Matrix table, Map<String, Map<String, Integer>> props, boolean addQuotes) {
+    createTableDdl(tableName, table, props, addQuotes, (SqlDialect) null)
+  }
+
+  /**
+   * Generate CREATE TABLE DDL without opening a connection.
+   *
+   * @param tableName table name
+   * @param table Matrix defining columns and types
+   * @param props sizing properties keyed by column name
+   * @param addQuotes whether to quote identifiers
+   * @param dialectOrPrimaryKey dialect, provider, first primary key, or primary key array;
+   *        null uses this instance's context or the standard dialect
+   * @param primaryKey remaining primary key names (default empty)
+   * @return the CREATE TABLE statement
+   */
+  String createTableDdl(String tableName, Matrix table, Map<String, Map<String, Integer>> props,
+                        boolean addQuotes, Object dialectOrPrimaryKey, String... primaryKey) {
+    if (dialectOrPrimaryKey instanceof String) {
+      return buildCreateTableDdl(tableName, table, props, addQuotes, contextOrStandardDialect(),
+          [dialectOrPrimaryKey] + primaryKey.toList())
+    }
+    if (dialectOrPrimaryKey instanceof String[]) {
+      return buildCreateTableDdl(tableName, table, props, addQuotes, contextOrStandardDialect(),
+          (dialectOrPrimaryKey as String[]).toList() + primaryKey.toList())
+    }
+    createTableDdl(tableName, table, props, addQuotes, dialectOrPrimaryKey, primaryKey.toList())
+  }
+
+  /**
+   * Generate CREATE TABLE DDL with an explicit dialect or provider and primary keys.
+   *
+   * @param tableName table name
+   * @param table Matrix defining columns and types
+   * @param props sizing properties keyed by column name
+   * @param addQuotes whether to quote identifiers
+   * @param dialectOrProvider SqlDialect or DataBaseProvider; null uses the instance context or standard dialect
+   * @param primaryKey primary key column names; null or empty means no primary key
+   * @return the CREATE TABLE statement
+   */
+  String createTableDdl(String tableName, Matrix table, Map<String, Map<String, Integer>> props,
+                        boolean addQuotes, Object dialectOrProvider, List<String> primaryKey) {
+    createTableDdl(tableName, table, props, addQuotes, explicitDialect(dialectOrProvider), primaryKey)
+  }
+
+  /**
+   * Generate DDL with a typed dialect, falling back to the instance context when null.
+   *
+   * @param tableName table name
+   * @param table Matrix defining columns and types
+   * @param props sizing properties keyed by column name
+   * @param addQuotes whether to quote identifiers
+   * @param dialect explicit dialect, or null for the instance context
+   * @return the CREATE TABLE statement without a primary key
+   */
+  String createTableDdl(String tableName, Matrix table, Map<String, Map<String, Integer>> props,
+                        boolean addQuotes, SqlDialect dialect) {
+    createTableDdl(tableName, table, props, addQuotes, dialect, [])
+  }
+
+  /**
+   * Generate DDL with a typed dialect and primary keys.
+   *
+   * @param tableName table name
+   * @param table Matrix defining columns and types
+   * @param props sizing properties keyed by column name
+   * @param addQuotes whether to quote identifiers
+   * @param dialect explicit dialect, or null for the instance context
+   * @param primaryKey primary key column names; null or empty means no primary key
+   * @return the CREATE TABLE statement
+   */
+  String createTableDdl(String tableName, Matrix table, Map<String, Map<String, Integer>> props,
+                        boolean addQuotes, SqlDialect dialect, List<String> primaryKey) {
+    buildCreateTableDdl(tableName, table, props, addQuotes, dialect ?: contextOrStandardDialect(), primaryKey ?: [])
+  }
+
+  private static SqlDialect explicitDialect(Object dialectOrProvider) {
+    if (dialectOrProvider == null) {
+      return null
+    }
+    if (dialectOrProvider instanceof SqlDialect) {
+      return dialectOrProvider
+    }
+    if (dialectOrProvider instanceof DataBaseProvider) {
+      return dialectOrProvider == DataBaseProvider.UNKNOWN ? null : SqlDialect.forProvider(dialectOrProvider)
+    }
+    throw new IllegalArgumentException('Expected a SqlDialect or DataBaseProvider')
+  }
+
   @CompileDynamic
-  String createTableDdl(String tableName, Matrix table, Map<String, Map<String, Integer>> props, boolean addQuotes, String... primaryKey) {
-    String sql = "create table ${SqlIdentifier.renderTable(tableName, addQuotes)} (\n"
+  private String buildCreateTableDdl(
+      String tableName,
+      Matrix table,
+      Map<String, Map<String, Integer>> props,
+      boolean addQuotes,
+      SqlDialect dialect,
+      List<String> primaryKey
+  ) {
+    SqlDialect effectiveDialect = dialect ?: contextOrStandardDialect()
+    String sql = "create table ${SqlIdentifier.renderTable(tableName, addQuotes, effectiveDialect)} (\n"
 
     List<String> columns = []
     int i = 0
     List<Class> types = table.types()
     for (String name : table.columnNames()) {
       Class type = types.get(i++)
-      columns.add("${SqlIdentifier.render(name, addQuotes)} ${mapper.sqlType(type, props[name])}")
+      columns.add("${SqlIdentifier.render(name, addQuotes, effectiveDialect)} ${mapper.sqlType(type, props[name])}")
     }
     sql += String.join(',\n', columns)
-    if (primaryKey.length > 0) {
-      sql += "\n , CONSTRAINT ${SqlIdentifier.constraintName('pk', tableName, addQuotes)} PRIMARY KEY ("
-      sql += SqlIdentifier.renderAll(primaryKey.toList(), addQuotes).join(COMMA_SEPARATOR)
+    if (primaryKey != null && !primaryKey.isEmpty()) {
+      sql += "\n , CONSTRAINT ${SqlIdentifier.constraintName(PK_PREFIX, tableName, addQuotes, effectiveDialect)} PRIMARY KEY ("
+      sql += SqlIdentifier.renderAll(primaryKey, addQuotes, effectiveDialect).join(COMMA_SEPARATOR)
       sql += ')'
     }
     sql += '\n)'
@@ -229,7 +404,35 @@ class MatrixDbUtil {
    * @return the result of the drop operation
    */
   Object dropTable(Connection con, String tableName) {
-    dbExecuteSql(con, "drop table ${SqlIdentifier.renderTable(tableName)}")
+    dropTable(con, tableName, resolveDialect(con))
+  }
+
+  /**
+   * Drop a table using its stored name and an optional dialect or provider.
+   *
+   * @param con database connection
+   * @param tableName name to resolve case-insensitively, preferring an exact match
+   * @param dialectOrProvider SqlDialect or DataBaseProvider; null uses the instance or connection dialect
+   * @return the result of the drop operation
+   */
+  Object dropTable(Connection con, String tableName, Object dialectOrProvider) {
+    dropTable(con, tableName, explicitDialect(dialectOrProvider))
+  }
+
+  /**
+   * Drop a table using its stored name.
+   *
+   * @param con database connection
+   * @param tableName table name, resolved against stored metadata
+   * @param dialect explicit dialect; null uses the instance or connection dialect
+   * @return the result of the drop operation
+   */
+  Object dropTable(Connection con, String tableName, SqlDialect dialect) {
+    SqlDialect effectiveDialect = dialect ?: resolveDialect(con)
+    ConnectionLocation location = connectionLocation(con)
+    TableReference stored = findTable(con.metaData, location.catalog, location.schema, tableName, false)
+    String rendered = stored == null ? effectiveDialect.renderTable(tableName, true) : effectiveDialect.quote(stored.name)
+    dbExecuteSql(con, "drop table ${rendered}")
   }
 
   /**
@@ -278,7 +481,8 @@ class MatrixDbUtil {
    * @throws SQLException if any sql error occurs
    */
   boolean tableExists(Connection con, String tableName) throws SQLException {
-    !findTables(con.getMetaData(), con.catalog, con.schema, tableName).isEmpty()
+    ConnectionLocation location = connectionLocation(con)
+    !findTables(con.getMetaData(), location.catalog, location.schema, tableName).isEmpty()
   }
 
   /**
@@ -289,7 +493,8 @@ class MatrixDbUtil {
    * @throws SQLException if any sql error occurs
    */
   Set<String> getTableNames(Connection con) throws SQLException {
-    findTables(con.getMetaData(), con.catalog, con.schema, null)*.name as Set<String>
+    ConnectionLocation location = connectionLocation(con)
+    findTables(con.getMetaData(), location.catalog, location.schema, null)*.name as Set<String>
   }
 
   /**
@@ -344,7 +549,7 @@ class MatrixDbUtil {
       throw new IllegalArgumentException(
           "Cannot update $tableName: row is missing primary key column(s): ${missingPrimaryKeyColumns.join(COMMA_SEPARATOR)}")
     }
-    SqlGenerator.createPreparedUpdate(table.name, row, matchColumns as String[], storedColumnNames)
+    SqlGenerator.createPreparedUpdate(table.name, row, matchColumns as String[], storedColumnNames, resolveDialect(con))
   }
 
   /**
@@ -368,14 +573,18 @@ class MatrixDbUtil {
   ) throws SQLException {
     TableMetadata table = tableMetadata(con, tableName)
     if (table == null) {
-      return SqlGenerator.createPreparedUpdate(tableName, row, matchColumnNames)
+      return SqlGenerator.createPreparedUpdate(tableName, row, matchColumnNames, resolveDialect(con))
     }
     Map<String, String> storedColumnNames = resolveStoredColumnNames(tableName, row.columnNames(), table.columnNames)
-    SqlGenerator.createPreparedUpdate(table.name, row, matchColumnNames, storedColumnNames)
+    SqlGenerator.createPreparedUpdate(table.name, row, matchColumnNames, storedColumnNames, resolveDialect(con))
   }
 
   /**
-   * Clear resolved table metadata for a connection after schema changes.
+   * Clear resolved table metadata and invalidate MatrixSql's cached connection location after
+   * DDL or catalog/schema changes performed directly through JDBC. Standalone MatrixDbUtil
+   * instances read the location live. The cached per-connection
+   * SQL dialect (quote character and vendor keywords) is retained because DDL does not change the
+   * connection's SQL dialect.
    *
    * @param con the connection whose cached metadata should be discarded
    */
@@ -389,18 +598,54 @@ class MatrixDbUtil {
     }
   }
 
-  private TableMetadata tableMetadata(Connection con, String tableName) throws SQLException {
-    String catalog = con.catalog
-    String schema = con.schema
-    String cacheKey = [catalog, schema, tableName].join('\u0000')
+  private ConnectionLocation connectionLocation(Connection con) {
+    if (!cacheConnectionLocation) {
+      return new ConnectionLocation(con.catalog, con.schema)
+    }
+    cachedConnectionLocation(con)
+  }
+
+  private synchronized ConnectionLocation cachedConnectionLocation(Connection con) {
     while (true) {
+      long generation = metadataGeneration(con)
+      if (cachedLocation != null && locationConnection.is(con) && locationGeneration == generation) {
+        return cachedLocation
+      }
+      // Only this instance's lock is held during JDBC I/O, never the shared connection-cache lock.
+      ConnectionLocation location = new ConnectionLocation(con.catalog, con.schema)
+      if (metadataGeneration(con) != generation) {
+        continue
+      }
+      locationConnection = con
+      locationGeneration = generation
+      cachedLocation = location
+      return location
+    }
+  }
+
+  private static long metadataGeneration(Connection con) {
+    synchronized (TABLE_METADATA_CACHE) {
+      connectionCache(con).generation
+    }
+  }
+
+  // Call only while holding TABLE_METADATA_CACHE's monitor.
+  private static ConnectionMetadataCache connectionCache(Connection con) {
+    ConnectionMetadataCache cache = TABLE_METADATA_CACHE[con]
+    if (cache == null) {
+      cache = new ConnectionMetadataCache()
+      TABLE_METADATA_CACHE[con] = cache
+    }
+    cache
+  }
+
+  private TableMetadata tableMetadata(Connection con, String tableName) throws SQLException {
+    while (true) {
+      ConnectionLocation location = connectionLocation(con)
+      List<String> cacheKey = [location.catalog, location.schema, tableName]
       long generation
       synchronized (TABLE_METADATA_CACHE) {
-        ConnectionMetadataCache cache = TABLE_METADATA_CACHE[con]
-        if (cache == null) {
-          cache = new ConnectionMetadataCache()
-          TABLE_METADATA_CACHE[con] = cache
-        }
+        ConnectionMetadataCache cache = connectionCache(con)
         TableMetadata cached = cache.tableMetadata[cacheKey]
         if (cached != null) {
           return cached
@@ -408,7 +653,7 @@ class MatrixDbUtil {
         generation = cache.generation
       }
 
-      TableMetadata resolved = loadTableMetadata(con.getMetaData(), catalog, schema, tableName)
+      TableMetadata resolved = loadTableMetadata(con.getMetaData(), location.catalog, location.schema, tableName)
 
       synchronized (TABLE_METADATA_CACHE) {
         ConnectionMetadataCache cache = TABLE_METADATA_CACHE[con]
@@ -433,8 +678,11 @@ class MatrixDbUtil {
     if (table == null) {
       return null
     }
+    String escape = searchStringEscape(metadata)
+    String schemaPattern = table.schema == null ? null : escapeSearchPattern(table.schema, escape)
+    String tablePattern = escapeSearchPattern(table.name, escape)
     List<String> columnNames = []
-    try (ResultSet rs = metadata.getColumns(table.catalog, table.schema, table.name, null)) {
+    try (ResultSet rs = metadata.getColumns(table.catalog, schemaPattern, tablePattern, null)) {
       while (rs.next()) {
         if (sameMetadataTable(rs, table)) {
           columnNames << rs.getString(COL_COLUMN_NAME)
@@ -465,7 +713,8 @@ class MatrixDbUtil {
   private static Map<String, String> resolveStoredColumnNames(
       String tableName,
       List<String> rowColumnNames,
-      List<String> storedColumnNames
+      List<String> storedColumnNames,
+      String operation = 'update'
   ) {
     Map<String, String> resolved = [:]
     List<String> missing = []
@@ -475,7 +724,7 @@ class MatrixDbUtil {
         List<String> caseInsensitiveMatches = storedColumnNames.findAll { it.equalsIgnoreCase(rowColumn) }
         if (caseInsensitiveMatches.size() > 1) {
           throw new IllegalArgumentException(
-              "Cannot update $tableName: row column $rowColumn is ambiguous; matches: ${caseInsensitiveMatches.join(COMMA_SEPARATOR)}")
+              "Cannot ${operation} $tableName: row column $rowColumn is ambiguous; matches: ${caseInsensitiveMatches.join(COMMA_SEPARATOR)}")
         }
         storedColumn = caseInsensitiveMatches.find()
       }
@@ -487,7 +736,7 @@ class MatrixDbUtil {
     }
     if (!missing.isEmpty()) {
       throw new IllegalArgumentException(
-          "Cannot update $tableName: row column(s) not found in table: ${missing.join(COMMA_SEPARATOR)}")
+          "Cannot ${operation} $tableName: row column(s) not found in table: ${missing.join(COMMA_SEPARATOR)}")
     }
     Map<String, List<String>> rowColumnsByStoredColumn = resolved.keySet().groupBy { String rowColumn ->
       resolved[rowColumn]
@@ -497,7 +746,7 @@ class MatrixDbUtil {
     }
     if (duplicate != null) {
       throw new IllegalArgumentException(
-          "Cannot update $tableName: row columns ${duplicate.value.join(COMMA_SEPARATOR)} " +
+          "Cannot ${operation} $tableName: row columns ${duplicate.value.join(COMMA_SEPARATOR)} " +
           "resolve to the same table column ${duplicate.key}")
     }
     resolved
@@ -507,7 +756,8 @@ class MatrixDbUtil {
       DatabaseMetaData metadata,
       String catalog,
       String schema,
-      String tableName
+      String tableName,
+      boolean failOnAmbiguous = true
   ) throws SQLException {
     List<TableReference> matches = findTables(metadata, catalog, schema, tableName)
     if (matches.isEmpty()) {
@@ -520,6 +770,9 @@ class MatrixDbUtil {
     if (matches.size() == 1) {
       return matches.first()
     }
+    if (!failOnAmbiguous) {
+      return null
+    }
     String locations = matches*.qualifiedName().join(COMMA_SEPARATOR)
     throw new SQLException("Ambiguous table name $tableName; matches: $locations")
   }
@@ -531,19 +784,92 @@ class MatrixDbUtil {
       String tableName
   ) throws SQLException {
     List<TableReference> matches = []
-    try (ResultSet rs = metadata.getTables(catalog, schema, null, TABLE_TYPES)) {
+    String schemaPattern = escapeSearchPattern(schema, searchStringEscape(metadata))
+    try (ResultSet rs = metadata.getTables(catalog, schemaPattern, null, TABLE_TYPES)) {
       while (rs.next()) {
         String name = rs.getString(COL_TABLE_NAME)
-        if (tableName == null || name.equalsIgnoreCase(tableName)) {
-          matches << new TableReference(
-              rs.getString(COL_TABLE_CATALOG),
-              rs.getString(COL_TABLE_SCHEMA),
-              name
-          )
+        String rowCatalog = rs.getString(COL_TABLE_CATALOG)
+        String rowSchema = rs.getString(COL_TABLE_SCHEMA)
+        if ((tableName == null || name.equalsIgnoreCase(tableName))
+            && locationMatchesPart(rowCatalog, catalog)
+            && locationMatchesPart(rowSchema, schema)) {
+          matches << new TableReference(rowCatalog, rowSchema, name)
         }
       }
     }
     matches
+  }
+
+  private static boolean locationMatchesPart(String returnedLocation, String intendedLocation) {
+    intendedLocation == null || intendedLocation.isEmpty()
+        || returnedLocation == null || returnedLocation.isBlank()
+        || returnedLocation.equalsIgnoreCase(intendedLocation)
+  }
+
+  /**
+   * Escape a literal schema or table name for use as a JDBC search pattern using the driver's
+   * search string escape character. Null stays null, empty string stays empty string, and a
+   * null/empty escape character leaves the value unchanged (callers also apply exact result filtering).
+   *
+   * @param value literal name to escape; may be null or empty
+   * @param escape JDBC search escape character (typically backslash); may be null or empty
+   * @return the escaped pattern, or the original value when escaping is not applicable
+   */
+  static String escapeSearchPattern(String value, String escape) {
+    if (value == null || escape == null || escape.isEmpty()) {
+      return value
+    }
+    value.replace(escape, escape + escape)
+        .replace(PERCENT, escape + PERCENT)
+        .replace(UNDERSCORE, escape + UNDERSCORE)
+  }
+
+  private static String searchStringEscape(DatabaseMetaData metadata) {
+    try {
+      return metadata.getSearchStringEscape()
+    } catch (SQLException e) {
+      log.warn("JDBC driver failed to provide getSearchStringEscape(); relying on exact metadata row filtering: ${e.message}")
+    }
+    return null
+  }
+
+  private SqlDialect contextOrStandardDialect() {
+    dialectContext ?: SqlDialect.standard()
+  }
+
+  private SqlDialect resolveDialect(Connection con) {
+    dialectContext ?: connectionDialect(con)
+  }
+
+  private static SqlDialect connectionDialect(Connection con) {
+    if (con == null) {
+      return SqlDialect.standard()
+    }
+    synchronized (TABLE_METADATA_CACHE) {
+      ConnectionMetadataCache cache = TABLE_METADATA_CACHE[con]
+      if (cache?.dialect != null) {
+        return cache.dialect
+      }
+    }
+    SqlDialect resolved = SqlDialect.fromConnection(con)
+    synchronized (TABLE_METADATA_CACHE) {
+      ConnectionMetadataCache cache = connectionCache(con)
+      if (cache.dialect == null) {
+        cache.dialect = resolved
+      }
+      return cache.dialect
+    }
+  }
+
+  private static class ConnectionLocation {
+
+    final String catalog
+    final String schema
+
+    ConnectionLocation(String catalog, String schema) {
+      this.catalog = catalog
+      this.schema = schema
+    }
   }
 
   private static class TableReference {
@@ -578,7 +904,8 @@ class MatrixDbUtil {
 
   private static class ConnectionMetadataCache {
 
-    final Map<String, TableMetadata> tableMetadata = [:]
+    final Map<List<String>, TableMetadata> tableMetadata = [:]
+    volatile SqlDialect dialect
     long generation
   }
 
@@ -591,7 +918,7 @@ class MatrixDbUtil {
    * @throws SQLException if any sql error occurs
    */
   int insert(Connection con, Matrix table) throws SQLException {
-    insert(con, tableName(table), table)
+    insert(con, tableName(table), table, true)
   }
 
   /**
@@ -608,28 +935,175 @@ class MatrixDbUtil {
   }
 
   /**
-   * Insert the data from the given table into the given table in the database.
+   * Insert the data from the given table into the given table in the database using a dialect.
    *
    * @param con the db connection
    * @param tableName the name of the table to insert into
    * @param table the table containing the data to insert
-   * @param addQuotes whether to quote identifiers
+   * @param dialect the SQL dialect to use; null resolves per connection or dialect context
    * @return the number of inserted rows
    * @throws SQLException if any sql error occurs
    */
+  int insert(Connection con, String tableName, Matrix table, SqlDialect dialect) throws SQLException {
+    insert(con, tableName, table, true, dialect ?: resolveDialect(con))
+  }
+
+  /**
+   * Insert the data from the given table into the given table in the database.
+   * <p>
+   * When {@code addQuotes} is true (default), stored table and column spellings are resolved from
+   * JDBC metadata once per insert: stored names are quoted with the resolved dialect's quote
+   * character, while values are bound in the original Matrix column order. Row/Matrix columns that
+   * are missing, ambiguous, or map to the same stored column cause an {@link IllegalArgumentException}
+   * before any statement is prepared or row inserted. If the table is not visible in metadata
+   * (metadata returns null), original names are rendered with the dialect as fallback. Metadata read
+   * {@link SQLException}s propagate without fallback. With {@code addQuotes=false}, identifiers are
+   * rendered unquoted exactly as given so unquoted DDL and unquoted insert fold identically.
+   *
+   * @param con the db connection
+   * @param tableName the name of the table to insert into
+   * @param table the table containing the data to insert
+   * @param addQuotes whether to quote identifiers using stored metadata spellings
+   * @return the number of inserted rows
+   * @throws SQLException if any sql error occurs
+   * @throws IllegalArgumentException if a column cannot be mapped unambiguously to a stored column
+   */
   int insert(Connection con, String tableName, Matrix table, boolean addQuotes) throws SQLException {
-    String insertSql = SqlGenerator.createPreparedInsertSql(tableName, table, addQuotes)
-    try(PreparedStatement stm = con.prepareStatement(insertSql)) {
+    insert(con, tableName, table, addQuotes, resolveDialect(con))
+  }
+
+  /**
+   * Insert Matrix rows using an explicit SQL dialect and quote flag. Raw cell values are bound
+   * by position in the caller's column order without Matrix declared-type coercion.
+   *
+   * @param con the db connection
+   * @param tableName the name of the table to insert into
+   * @param table the Matrix containing the data to insert
+   * @param addQuotes true to resolve and quote stored names from metadata, false to render names unquoted
+   * @param dialect the SQL dialect to use; null falls back to resolved context/connection dialect
+   * @return the number of inserted rows
+   * @throws SQLException if any sql error occurs
+   * @throws IllegalArgumentException if a column cannot be mapped unambiguously to a stored column
+   */
+  int insert(Connection con, String tableName, Matrix table, boolean addQuotes, SqlDialect dialect) throws SQLException {
+    SqlDialect effectiveDialect = dialect ?: resolveDialect(con)
+    InsertPlan plan = buildInsertPlan(con, tableName, table.columnNames(), addQuotes, effectiveDialect)
+    try (PreparedStatement stm = con.prepareStatement(plan.sql)) {
+      int columnCount = plan.rowColumns.size()
       for (Row row : table) {
         int i = 1
-        row.each {
-          // if there are issues we could use the setObject method that also takes a java.sql.Types
-          stm.setObject(i++, mapper.convertToDbValue(it))
+        for (int j = 0; j < columnCount; j++) {
+          stm.setObject(i++, mapper.convertToDbValue(row.get(j)))
         }
         stm.addBatch()
       }
       int[] results = stm.executeBatch()
       return batchResultCount(results)
+    }
+  }
+
+  /**
+   * Insert a single Row into the named table using stored column spellings and the resolved dialect.
+   * Column mappings are validated before preparing the statement, and values are bound in the Row's
+   * original column order.
+   *
+   * @param con the db connection
+   * @param tableName the name of the table to insert into
+   * @param row the Row containing the data to insert
+   * @return the number of inserted rows (normally 1)
+   * @throws SQLException if any sql error occurs
+   * @throws IllegalArgumentException if a row column cannot be mapped unambiguously to a stored column
+   */
+  int insert(Connection con, String tableName, Row row) throws SQLException {
+    insert(con, tableName, row, true)
+  }
+
+  /**
+   * Insert a single Row into the named table, optionally resolving stored spellings from metadata.
+   * With {@code addQuotes=false}, identifiers are rendered unquoted as given (no metadata quoting).
+   *
+   * @param con the db connection
+   * @param tableName the name of the table to insert into
+   * @param row the Row containing the data to insert
+   * @param addQuotes true to resolve and quote stored names from metadata, false to render names unquoted
+   * @return the number of inserted rows
+   * @throws SQLException if any sql error occurs
+   * @throws IllegalArgumentException if a row column cannot be mapped unambiguously to a stored column
+   */
+  int insert(Connection con, String tableName, Row row, boolean addQuotes) throws SQLException {
+    insert(con, tableName, row, addQuotes, resolveDialect(con))
+  }
+
+  /**
+   * Insert a single Row into the named table using an explicit SQL dialect.
+   *
+   * @param con the db connection
+   * @param tableName the name of the table to insert into
+   * @param row the Row containing the data to insert
+   * @param dialect the SQL dialect to use; null resolves per connection or dialect context
+   * @return the number of inserted rows
+   * @throws SQLException if any sql error occurs
+   * @throws IllegalArgumentException if a row column cannot be mapped unambiguously to a stored column
+   */
+  int insert(Connection con, String tableName, Row row, SqlDialect dialect) throws SQLException {
+    insert(con, tableName, row, true, dialect ?: resolveDialect(con))
+  }
+
+  /**
+   * Insert a single Row into the named table with explicit quote flag and SQL dialect. Raw cell
+   * values are bound by position in the Row's column order without Matrix declared-type coercion.
+   *
+   * @param con the db connection
+   * @param tableName the name of the table to insert into
+   * @param row the Row containing the data to insert
+   * @param addQuotes true to resolve and quote stored names from metadata, false to render names unquoted
+   * @param dialect the SQL dialect to use; null falls back to resolved context/connection dialect
+   * @return the number of inserted rows
+   * @throws SQLException if any sql error occurs
+   * @throws IllegalArgumentException if a row column cannot be mapped unambiguously to a stored column
+   */
+  int insert(Connection con, String tableName, Row row, boolean addQuotes, SqlDialect dialect) throws SQLException {
+    SqlDialect effectiveDialect = dialect ?: resolveDialect(con)
+    InsertPlan plan = buildInsertPlan(con, tableName, row.columnNames(), addQuotes, effectiveDialect)
+    try (PreparedStatement stm = con.prepareStatement(plan.sql)) {
+      int i = 1
+      int columnCount = plan.rowColumns.size()
+      for (int j = 0; j < columnCount; j++) {
+        stm.setObject(i++, mapper.convertToDbValue(row.get(j)))
+      }
+      return stm.executeUpdate()
+    }
+  }
+
+  private InsertPlan buildInsertPlan(
+      Connection con,
+      String tableName,
+      List<String> columnNames,
+      boolean addQuotes,
+      SqlDialect dialect
+  ) throws SQLException {
+    if (!addQuotes) {
+      return new InsertPlan(SqlGenerator.createPreparedInsertSql(tableName, columnNames, false, dialect), columnNames)
+    }
+    TableMetadata table = tableMetadata(con, tableName)
+    if (table == null) {
+      return new InsertPlan(SqlGenerator.createPreparedInsertSql(tableName, columnNames, true, dialect), columnNames)
+    }
+    Map<String, String> mapping = resolveStoredColumnNames(tableName, columnNames, table.columnNames, OP_INSERT)
+    List<String> storedColumnsInRowOrder = columnNames.collect { String column -> mapping[column] }
+    String sql = SqlGenerator.createPreparedStoredInsertSql(table.name, storedColumnsInRowOrder, dialect)
+    new InsertPlan(sql, columnNames)
+  }
+
+  /** Insert statement plus the caller's column names in positional placeholder order. */
+  private static class InsertPlan {
+
+    final String sql
+    final List<String> rowColumns
+
+    InsertPlan(String sql, List<String> rowColumns) {
+      this.sql = sql
+      this.rowColumns = rowColumns.asImmutable()
     }
   }
 

@@ -94,7 +94,7 @@ assert table.row(0)[1] == 21000 // get the first row and then the second column
 ### Creating from a result set:
 
 ```groovy
-@Grab('com.h2database:h2:2.4.240')
+@Grab('com.h2database:h2:2.6.260')
 
 import se.alipsa.matrix.core.Matrix
 import se.alipsa.groovy.datautil.SqlUtil

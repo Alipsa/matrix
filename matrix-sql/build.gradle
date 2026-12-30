@@ -1,3 +1,4 @@
+import org.gradle.api.tasks.testing.Test
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.gradle.api.tasks.testing.logging.TestLogEvent
 plugins {
@@ -33,6 +34,13 @@ compileGroovy {
     groovyOptions.configurationScript = rootProject.file('config/groovy/compileStatic.groovy')
 }
 
+configurations {
+    derbyNetworkServer {
+        canBeConsumed = false
+        canBeResolved = true
+    }
+}
+
 dependencies {
     compileOnly libs.groovy
     compileOnly libs.groovy.sql
@@ -46,14 +54,63 @@ dependencies {
     testImplementation libs.groovy
     testImplementation libs.groovy.sql
 
+    testImplementation libs.testcontainers.core
+    testImplementation libs.testcontainers.postgresql
+    testImplementation libs.testcontainers.mysql
+    testImplementation libs.testcontainers.mariadb
+
     testImplementation libs.junit.jupiter.api
     testImplementation libs.groovier.junit
     testRuntimeOnly libs.junit.jupiter.engine
     testRuntimeOnly libs.junit.platform.launcher
+
+    derbyNetworkServer "org.apache.derby:derby:${libs.versions.v.derby.get()}"
+    derbyNetworkServer "org.apache.derby:derbytools:${libs.versions.v.derby.get()}"
+    derbyNetworkServer "org.apache.derby:derbyshared:${libs.versions.v.derby.get()}"
+    derbyNetworkServer "org.apache.derby:derbynet:${libs.versions.v.derby.get()}"
 }
 
+def h2CatalogVersion = libs.versions.v.h2.get()
+def derbyCatalogVersion = libs.versions.v.derby.get()
+def fallbackVersionsOutputDir = layout.buildDirectory.dir('generated/fallbackVersions/resources')
+def generateFallbackVersionsResource = tasks.register('generateFallbackVersionsResource') {
+    inputs.property('h2Version', providers.provider { h2CatalogVersion })
+    inputs.property('derbyVersion', providers.provider { derbyCatalogVersion })
+    outputs.dir(fallbackVersionsOutputDir)
+    doLast {
+        File packageDir = new File(fallbackVersionsOutputDir.get().asFile, 'se/alipsa/matrix/sql')
+        packageDir.mkdirs()
+        File propsFile = new File(packageDir, 'fallback-versions.properties')
+        propsFile.setText("h2=${h2CatalogVersion}\nderby=${derbyCatalogVersion}\n", 'UTF-8')
+    }
+}
+
+sourceSets.main.output.dir(fallbackVersionsOutputDir, builtBy: generateFallbackVersionsResource)
+
+tasks.named('classes') {
+    dependsOn generateFallbackVersionsResource
+}
+
+def derbyServerConfig = configurations.derbyNetworkServer
+def jarTaskProvider = tasks.named('jar', Jar)
+def configureSqlTestVersions = { Test t ->
+    t.systemProperty 'matrix.sql.test.h2.version', libs.versions.v.h2.get()
+    t.systemProperty 'matrix.sql.test.derby.version', libs.versions.v.derby.get()
+    t.jvmArgumentProviders.add(new DerbyServerArguments(classpath: derbyServerConfig))
+    t.systemProperty 'matrix.sql.built.jar.path', jarTaskProvider.get().archiveFile.get().asFile.absolutePath
+    t.systemProperty 'matrix.sql.external.postgresql.driverVersion', libs.versions.v.postgresql.get()
+    t.systemProperty 'matrix.sql.external.mysql.driverVersion', libs.versions.v.mysql.connector.get()
+    t.systemProperty 'matrix.sql.external.mariadb.driverVersion', libs.versions.v.mariadb.jdbc.get()
+    t.systemProperty 'matrix.sql.external.sqlserver.driverVersion', libs.versions.v.mssql.jdbc.get()
+    t.systemProperty 'matrix.sql.external.oracle.driverVersion', libs.versions.v.ojdbc11.get()
+    t.systemProperty 'matrix.sql.external.db2.driverVersion', libs.versions.v.db2.jcc.get()
+}
+ext.configureSqlTestVersions = configureSqlTestVersions
+
 test {
-    useJUnitPlatform()
+    useJUnitPlatform {
+        excludeTags 'external'
+    }
     testLogging {
         // set options for log level LIFECYCLE
         events TestLogEvent.FAILED,
@@ -78,6 +135,68 @@ test {
         }
         info.events = debug.events
         info.exceptionFormat = debug.exceptionFormat
+    }
+}
+
+tasks.named('test', Test).configure { Test t ->
+    t.dependsOn(tasks.named('jar'))
+    configureSqlTestVersions(t)
+}
+
+// Opt-in real server/driver round-trip tests; never wired into check or build.
+// Selecting sqlserver accepts the Microsoft SQL Server container EULA (ACCEPT_EULA=Y is set on the
+// container); selecting db2 accepts the IBM Db2 Community license (LICENSE=accept is set on the container).
+def sqlExternalProfiles = ['postgresql', 'mysql', 'mariadb', 'sqlserver', 'oracle', 'db2']
+tasks.register('externalTest', Test) { Test t ->
+    t.description = 'Runs opt-in real database server/driver round-trip tests selected by -PsqlTestDatabases.'
+    t.group = 'verification'
+    t.dependsOn testClasses
+    t.dependsOn(tasks.named('jar'))
+    t.testClassesDirs = sourceSets.test.output.classesDirs
+    t.classpath = sourceSets.test.runtimeClasspath
+    configureSqlTestVersions(t)
+    t.outputs.upToDateWhen { false }
+    t.useJUnitPlatform {
+        includeTags 'external'
+    }
+
+    // Forward sql.* configuration from -D system properties or -P project properties to the forked
+    // test JVM, but never allow sql.requireExternalTests to be overridden (also enforced in doFirst).
+    Class externalTestPropsClass = new GroovyClassLoader(this.class.classLoader)
+        .parseClass(new File(projectDir, 'gradle/external/ExternalTestProperties.groovy'))
+    String selection = project.findProperty('sqlTestDatabases')?.toString() ?: System.getProperty('sql.test.databases')
+    Map<String, String> forwardedProps = (Map<String, String>) externalTestPropsClass
+        .testJvmProperties(System.getProperties(), project.properties, selection)
+    forwardedProps.each { String k, String v -> t.systemProperty(k, v) }
+
+    t.doFirst { Task task ->
+        Test testTask = (Test) task
+        testTask.systemProperty('sql.requireExternalTests', 'true')
+        String raw = testTask.systemProperties.get('sql.test.databases')?.toString()
+        if (raw == null || raw.trim().isEmpty()) {
+            throw new GradleException(
+                'externalTest requires a non-blank profile selection. ' +
+                'Usage: ./gradlew :matrix-sql:externalTest -PsqlTestDatabases=postgresql,mysql,mariadb ' +
+                "(supported profiles: ${sqlExternalProfiles.join(', ')})")
+        }
+        List<String> tokens = raw.split(',', -1).collect { String s -> s.trim().toLowerCase(Locale.ROOT) }
+        if (tokens.any { String s -> s.isEmpty() }) {
+            throw new GradleException("externalTest profile selection '$raw' contains a blank entry after splitting on commas")
+        }
+        List<String> unknown = tokens.findAll { String s -> !sqlExternalProfiles.contains(s) }.unique()
+        if (!unknown.isEmpty()) {
+            throw new GradleException(
+                "Unknown external SQL profile(s): ${unknown.join(', ')}. " +
+                "Supported profiles: ${sqlExternalProfiles.join(', ')}")
+        }
+        List<String> normalized = tokens.unique()
+        testTask.systemProperty 'sql.test.databases', normalized.join(',')
+        if (normalized.contains('sqlserver')) {
+            testTask.logger.lifecycle('Selecting sqlserver accepts the Microsoft SQL Server container EULA (ACCEPT_EULA=Y).')
+        }
+        if (normalized.contains('db2')) {
+            testTask.logger.lifecycle('Selecting db2 accepts the IBM Db2 Community license (LICENSE=accept).')
+        }
     }
 }
 
@@ -152,4 +271,15 @@ nexusReleasePlugin {
     userName = project.ext.properties.sonatypeUsername
     password = project.ext.properties.sonatypePassword
     mavenPublication = publishing.publications.maven
+}
+
+/** Defers resolving the Derby server artifacts until a test JVM is launched. */
+class DerbyServerArguments implements CommandLineArgumentProvider {
+    @Classpath
+    FileCollection classpath
+
+    @Override
+    Iterable<String> asArguments() {
+        ["-Dmatrix.sql.derby.server.classpath=${classpath.asPath}".toString()]
+    }
 }

@@ -40,7 +40,11 @@ import java.util.Date as UtilDate
 /**
  * This is Result set representation of a Matrix.
  * It is detached from the Matrix used to clone it so any update operation or similar will
- * not affect the underlying Matrix. To get the Matrix from this resultset you call unwrap. E.g:
+ * not affect the underlying Matrix.
+ * Column labels are resolved case-insensitively (using {@link String#equalsIgnoreCase(String)})
+ * to the first matching column in column order; missing or null labels and closed result sets
+ * throw {@link java.sql.SQLException}.
+ * To get the Matrix from this resultset you call unwrap. E.g:
  * <code><pre>
  * // update the first column in the first row:
  * rs.first().updateString(1, "Foo")
@@ -114,16 +118,111 @@ class MatrixResultSet implements ResultSet {
 
   private int checkedColumnIndex(String columnLabel) throws SQLException {
     ensureOpen()
-    int columnIndex = matrix.columnIndex(columnLabel)
-    if (columnIndex < 0) {
-      throw new SQLException("Column not found: $columnLabel")
+    if (columnLabel == null) {
+      throw new SQLException('Column not found: null')
     }
-    columnIndex
+    int exactIndex = matrix.columnIndex(columnLabel)
+    if (exactIndex >= 0) {
+      return exactIndex
+    }
+    for (int i = 0; i < matrix.columnCount(); i++) {
+      String name = matrix.columnName(i)
+      if (name?.equalsIgnoreCase(columnLabel)) {
+        return i
+      }
+    }
+    throw new SQLException("Column not found: $columnLabel")
   }
 
   private int checkedUpdateColumnIndex(String columnLabel) throws SQLException {
     ensureCurrentRow()
     checkedColumnIndex(columnLabel)
+  }
+
+  private static void checkStreamLength(long length) throws SQLException {
+    if (length < 0L) {
+      throw new SQLException("Stream length must not be negative: $length")
+    }
+  }
+
+  private void doUpdateAsciiStream(int columnIdx, InputStream x, long length) throws SQLException {
+    checkStreamLength(length)
+    if (x == null) {
+      matrix[rowIdx, columnIdx] = null
+      return
+    }
+    byte[] bytes = JdbcStreamReader.readBytes(x, length)
+    matrix[rowIdx, columnIdx] = new String(bytes, StandardCharsets.US_ASCII)
+  }
+
+  private void doUpdateBinaryStream(int columnIdx, InputStream x, long length) throws SQLException {
+    checkStreamLength(length)
+    if (x == null) {
+      matrix[rowIdx, columnIdx] = null
+      return
+    }
+    matrix[rowIdx, columnIdx] = JdbcStreamReader.readBytes(x, length)
+  }
+
+  private void doUpdateCharacterStream(int columnIdx, Reader x, long length) throws SQLException {
+    checkStreamLength(length)
+    if (x == null) {
+      matrix[rowIdx, columnIdx] = null
+      return
+    }
+    matrix[rowIdx, columnIdx] = JdbcStreamReader.readChars(x, length)
+  }
+
+  private void doUpdateAsciiStreamAll(int columnIdx, InputStream x) throws SQLException {
+    if (x == null) {
+      matrix[rowIdx, columnIdx] = null
+      return
+    }
+    byte[] bytes = JdbcStreamReader.readAllBytes(x)
+    matrix[rowIdx, columnIdx] = new String(bytes, StandardCharsets.US_ASCII)
+  }
+
+  private void doUpdateBinaryStreamAll(int columnIdx, InputStream x) throws SQLException {
+    if (x == null) {
+      matrix[rowIdx, columnIdx] = null
+      return
+    }
+    matrix[rowIdx, columnIdx] = JdbcStreamReader.readAllBytes(x)
+  }
+
+  private void doUpdateCharacterStreamAll(int columnIdx, Reader x) throws SQLException {
+    if (x == null) {
+      matrix[rowIdx, columnIdx] = null
+      return
+    }
+    matrix[rowIdx, columnIdx] = JdbcStreamReader.readAllChars(x)
+  }
+
+  private void applyUpdateObject(int columnIdx, Object x, int scaleOrLength) throws SQLException {
+    if (x instanceof InputStream) {
+      doUpdateBinaryStream(columnIdx, x as InputStream, scaleOrLength as long)
+      return
+    }
+    if (x instanceof Reader) {
+      doUpdateCharacterStream(columnIdx, x as Reader, scaleOrLength as long)
+      return
+    }
+    if (x instanceof BigDecimal) {
+      x = x.setScale(scaleOrLength, RoundingMode.HALF_UP)
+    }
+    matrix[rowIdx, columnIdx] = x
+  }
+
+  private void applyUpdateObject(int columnIdx, Object x) throws SQLException {
+    if (x instanceof InputStream) {
+      doUpdateBinaryStreamAll(columnIdx, x as InputStream)
+      return
+    }
+    if (x instanceof Reader) {
+      doUpdateCharacterStreamAll(columnIdx, x as Reader)
+      return
+    }
+    matrix[rowIdx, columnIdx] = x
   }
 
   private Object readValue(int columnIndex) throws SQLException {
@@ -1047,7 +1146,9 @@ class MatrixResultSet implements ResultSet {
 
   /**
    * Maps the given {@code ResultSet} column label to its
-   * {@code ResultSet} column index.
+   * {@code ResultSet} column index. Labels are matched case-insensitively and the first
+   * matching column in column order is returned, even if a later column matches case exactly.
+   * A null or unknown label, or a closed result set, causes a {@link SQLException}.
    *
    * @param columnLabel the label for the column specified with the SQL AS clause.  If the SQL AS clause was not specified, then the label is the name of the column
    * @return the column index of the given column name
@@ -1944,16 +2045,22 @@ class MatrixResultSet implements ResultSet {
   }
 
   /**
-   * Updates the designated column with an ascii stream value, which will have
-   * the specified number of bytes.
+   * Updates the designated column with an ascii stream value of the specified number of bytes.
    * The updater methods are used to update column values in the
    * current row or the insert row.  The updater methods do not
    * update the underlying database; instead the {@code updateRow} or
    * {@code insertRow} methods are called to update the database.
    *
+   * <p>Reads exactly {@code length} bytes and stores the bytes as a US_ASCII String.
+   * The caller owns the stream and this method never closes it; any input beyond {@code length} remains unread.
+   * Null stream sets the column to SQL NULL without consuming or closing the stream. Zero length consumes no input
+   * and stores an empty string. Negative length or input shorter than {@code length} (premature EOF) throws
+   * {@link SQLException} without changing the cell. I/O failures throw {@link SQLException} with their cause
+   * and leave the cell unchanged.
+   *
    * @param columnIndex the first column is 1, the second is 2, ...
-   * @param x the new column value
-   * @param length the length of the stream
+   * @param x the new column value stream (never closed by this method)
+   * @param length the exact number of bytes to read; must be non-negative
    * @throws SQLException if the columnIndex is not valid;
    * if a database access error occurs;
    * the result set concurrency is {@code CONCUR_READ_ONLY}
@@ -1964,20 +2071,27 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateAsciiStream(int columnIndex, InputStream x, int length) throws SQLException {
-    matrix[rowIdx, checkedColumnIndex(columnIndex)] = x.getText()
+    int columnIdx = checkedColumnIndex(columnIndex)
+    doUpdateAsciiStream(columnIdx, x, length)
   }
 
   /**
-   * Updates the designated column with a binary stream value, which will have
-   * the specified number of bytes.
+   * Updates the designated column with a binary stream value of the specified number of bytes.
    * The updater methods are used to update column values in the
    * current row or the insert row.  The updater methods do not
    * update the underlying database; instead the {@code updateRow} or
    * {@code insertRow} methods are called to update the database.
    *
+   * <p>Reads exactly {@code length} bytes and stores the bytes as a byte array.
+   * The caller owns the stream and this method never closes it; any input beyond {@code length} remains unread.
+   * Null stream sets the column to SQL NULL without consuming or closing the stream. Zero length consumes no input
+   * and stores an empty byte array. Negative length or input shorter than {@code length} (premature EOF) throws
+   * {@link SQLException} without changing the cell. I/O failures throw {@link SQLException} with their cause
+   * and leave the cell unchanged.
+   *
    * @param columnIndex the first column is 1, the second is 2, ...
-   * @param x the new column value
-   * @param length the length of the stream
+   * @param x the new column value stream (never closed by this method)
+   * @param length the exact number of bytes to read; must be non-negative
    * @throws SQLException if the columnIndex is not valid;
    * if a database access error occurs;
    * the result set concurrency is {@code CONCUR_READ_ONLY}
@@ -1988,20 +2102,27 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateBinaryStream(int columnIndex, InputStream x, int length) throws SQLException {
-    matrix[rowIdx, checkedColumnIndex(columnIndex)] = x.getBytes()
+    int columnIdx = checkedColumnIndex(columnIndex)
+    doUpdateBinaryStream(columnIdx, x, length)
   }
 
   /**
-   * Updates the designated column with a character stream value, which will have
-   * the specified number of bytes.
+   * Updates the designated column with a character stream value of the specified number of characters.
    * The updater methods are used to update column values in the
    * current row or the insert row.  The updater methods do not
    * update the underlying database; instead the {@code updateRow} or
    * {@code insertRow} methods are called to update the database.
    *
+   * <p>Reads exactly {@code length} characters and stores the characters as a String.
+   * The caller owns the stream and this method never closes it; any input beyond {@code length} remains unread.
+   * Null stream sets the column to SQL NULL without consuming or closing the stream. Zero length consumes no input
+   * and stores an empty string. Negative length or input shorter than {@code length} (premature EOF) throws
+   * {@link SQLException} without changing the cell. I/O failures throw {@link SQLException} with their cause
+   * and leave the cell unchanged.
+   *
    * @param columnIndex the first column is 1, the second is 2, ...
-   * @param x the new column value
-   * @param length the length of the stream
+   * @param x the new column value stream (never closed by this method)
+   * @param length the exact number of characters to read; must be non-negative
    * @throws SQLException if the columnIndex is not valid;
    * if a database access error occurs;
    * the result set concurrency is {@code CONCUR_READ_ONLY}
@@ -2012,7 +2133,8 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateCharacterStream(int columnIndex, Reader x, int length) throws SQLException {
-    matrix[rowIdx, checkedColumnIndex(columnIndex)] = x.getText()
+    int columnIdx = checkedColumnIndex(columnIndex)
+    doUpdateCharacterStream(columnIdx, x, length)
   }
 
   /**
@@ -2029,8 +2151,15 @@ class MatrixResultSet implements ResultSet {
    * by scaleOrLength. If these conditions are not true the driver will generate a
    * {@code SQLException} when the statement is executed.
    *
+   * <p>If {@code x} is an {@link java.io.InputStream}, reads exactly {@code scaleOrLength} bytes and stores a byte array;
+   * if {@code x} is a {@link java.io.Reader}, reads exactly {@code scaleOrLength} characters and stores a String.
+   * Caller-owned streams/readers are never closed and trailing input remains unread. For stream/reader values,
+   * negative {@code scaleOrLength} or premature EOF throws {@link SQLException} without changing the cell, zero length
+   * consumes nothing and stores an empty byte array/String, and null {@code x} sets SQL NULL. For {@link java.math.BigDecimal},
+   * {@code setScale(scaleOrLength, HALF_UP)} is preserved including negative scales; for other types {@code scaleOrLength} is ignored.
+   *
    * @param columnIndex the first column is 1, the second is 2, ...
-   * @param x the new column value
+   * @param x the new column value stream (never closed by this method)
    * @param scaleOrLength for an object of {@code java.math.BigDecimal} ,
    *          this is the number of digits after the decimal point. For
    *          Java Object types {@code InputStream} and {@code Reader},
@@ -2048,10 +2177,7 @@ class MatrixResultSet implements ResultSet {
   @Override
   void updateObject(int columnIndex, Object x, int scaleOrLength) throws SQLException {
     int columnIdx = checkedColumnIndex(columnIndex)
-    if (x instanceof BigDecimal) {
-      x = x.setScale(scaleOrLength, RoundingMode.HALF_UP)
-    }
-    matrix[rowIdx, columnIdx] = x
+    applyUpdateObject(columnIdx, x, scaleOrLength)
   }
 
   /**
@@ -2062,8 +2188,12 @@ class MatrixResultSet implements ResultSet {
    * update the underlying database; instead the {@code updateRow} or
    * {@code insertRow} methods are called to update the database.
    *
+   * <p>If {@code x} is an {@link java.io.InputStream} or {@link java.io.Reader}, reads to end-of-stream without closing
+   * it and stores the result as a byte array or String respectively. Null {@code x} sets the column to SQL NULL.
+   * I/O failures throw {@link SQLException} with their cause and leave the cell unchanged. Other values are assigned directly.
+   *
    * @param columnIndex the first column is 1, the second is 2, ...
-   * @param x the new column value
+   * @param x the new column value stream (never closed by this method)
    * @throws SQLException if the columnIndex is not valid;
    * if a database access error occurs;
    * the result set concurrency is {@code CONCUR_READ_ONLY}
@@ -2074,7 +2204,8 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateObject(int columnIndex, Object x) throws SQLException {
-    matrix[rowIdx, checkedColumnIndex(columnIndex)] = x
+    int columnIdx = checkedColumnIndex(columnIndex)
+    applyUpdateObject(columnIdx, x)
   }
 
   /**
@@ -2388,16 +2519,22 @@ class MatrixResultSet implements ResultSet {
   }
 
   /**
-   * Updates the designated column with an ascii stream value, which will have
-   * the specified number of bytes.
+   * Updates the designated column with an ascii stream value of the specified number of bytes.
    * The updater methods are used to update column values in the
    * current row or the insert row.  The updater methods do not
    * update the underlying database; instead the {@code updateRow} or
    * {@code insertRow} methods are called to update the database.
    *
+   * <p>Reads exactly {@code length} bytes and stores the bytes as a US_ASCII String.
+   * The caller owns the stream and this method never closes it; any input beyond {@code length} remains unread.
+   * Null stream sets the column to SQL NULL without consuming or closing the stream. Zero length consumes no input
+   * and stores an empty string. Negative length or input shorter than {@code length} (premature EOF) throws
+   * {@link SQLException} without changing the cell. I/O failures throw {@link SQLException} with their cause
+   * and leave the cell unchanged.
+   *
    * @param columnLabel the label for the column specified with the SQL AS clause.  If the SQL AS clause was not specified, then the label is the name of the column
-   * @param x the new column value
-   * @param length the length of the stream
+   * @param x the new column value stream (never closed by this method)
+   * @param length the exact number of bytes to read; must be non-negative
    * @throws SQLException if the columnLabel is not valid;
    * if a database access error occurs;
    * the result set concurrency is {@code CONCUR_READ_ONLY}
@@ -2408,20 +2545,27 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateAsciiStream(String columnLabel, InputStream x, int length) throws SQLException {
-    matrix[rowIdx, checkedUpdateColumnIndex(columnLabel)] = x.getText()
+    int columnIdx = checkedUpdateColumnIndex(columnLabel)
+    doUpdateAsciiStream(columnIdx, x, length)
   }
 
   /**
-   * Updates the designated column with a binary stream value, which will have
-   * the specified number of bytes.
+   * Updates the designated column with a binary stream value of the specified number of bytes.
    * The updater methods are used to update column values in the
    * current row or the insert row.  The updater methods do not
    * update the underlying database; instead the {@code updateRow} or
    * {@code insertRow} methods are called to update the database.
    *
+   * <p>Reads exactly {@code length} bytes and stores the bytes as a byte array.
+   * The caller owns the stream and this method never closes it; any input beyond {@code length} remains unread.
+   * Null stream sets the column to SQL NULL without consuming or closing the stream. Zero length consumes no input
+   * and stores an empty byte array. Negative length or input shorter than {@code length} (premature EOF) throws
+   * {@link SQLException} without changing the cell. I/O failures throw {@link SQLException} with their cause
+   * and leave the cell unchanged.
+   *
    * @param columnLabel the label for the column specified with the SQL AS clause.  If the SQL AS clause was not specified, then the label is the name of the column
-   * @param x the new column value
-   * @param length the length of the stream
+   * @param x the new column value stream (never closed by this method)
+   * @param length the exact number of bytes to read; must be non-negative
    * @throws SQLException if the columnLabel is not valid;
    * if a database access error occurs;
    * the result set concurrency is {@code CONCUR_READ_ONLY}
@@ -2432,21 +2576,27 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateBinaryStream(String columnLabel, InputStream x, int length) throws SQLException {
-    matrix[rowIdx, checkedUpdateColumnIndex(columnLabel)] = x.getBytes()
+    int columnIdx = checkedUpdateColumnIndex(columnLabel)
+    doUpdateBinaryStream(columnIdx, x, length)
   }
 
   /**
-   * Updates the designated column with a character stream value, which will have
-   * the specified number of bytes.
+   * Updates the designated column with a character stream value of the specified number of characters.
    * The updater methods are used to update column values in the
    * current row or the insert row.  The updater methods do not
    * update the underlying database; instead the {@code updateRow} or
    * {@code insertRow} methods are called to update the database.
    *
+   * <p>Reads exactly {@code length} characters and stores the characters as a String.
+   * The caller owns the stream and this method never closes it; any input beyond {@code length} remains unread.
+   * Null stream sets the column to SQL NULL without consuming or closing the stream. Zero length consumes no input
+   * and stores an empty string. Negative length or input shorter than {@code length} (premature EOF) throws
+   * {@link SQLException} without changing the cell. I/O failures throw {@link SQLException} with their cause
+   * and leave the cell unchanged.
+   *
    * @param columnLabel the label for the column specified with the SQL AS clause.  If the SQL AS clause was not specified, then the label is the name of the column
-   * @param reader the {@code java.io.Reader} object containing
-   *        the new column value
-   * @param length the length of the stream
+   * @param reader the {@code java.io.Reader} containing the new column value (never closed by this method)
+   * @param length the exact number of characters to read; must be non-negative
    * @throws SQLException if the columnLabel is not valid;
    * if a database access error occurs;
    * the result set concurrency is {@code CONCUR_READ_ONLY}
@@ -2457,7 +2607,8 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateCharacterStream(String columnLabel, Reader reader, int length) throws SQLException {
-    matrix[rowIdx, checkedUpdateColumnIndex(columnLabel)] = reader.getText()
+    int columnIdx = checkedUpdateColumnIndex(columnLabel)
+    doUpdateCharacterStream(columnIdx, reader, length)
   }
 
   /**
@@ -2474,8 +2625,15 @@ class MatrixResultSet implements ResultSet {
    * by scaleOrLength. If these conditions are not true the driver will generate a
    * {@code SQLException} when the statement is executed.
    *
+   * <p>If {@code x} is an {@link java.io.InputStream}, reads exactly {@code scaleOrLength} bytes and stores a byte array;
+   * if {@code x} is a {@link java.io.Reader}, reads exactly {@code scaleOrLength} characters and stores a String.
+   * Caller-owned streams/readers are never closed and trailing input remains unread. For stream/reader values,
+   * negative {@code scaleOrLength} or premature EOF throws {@link SQLException} without changing the cell, zero length
+   * consumes nothing and stores an empty byte array/String, and null {@code x} sets SQL NULL. For {@link java.math.BigDecimal},
+   * {@code setScale(scaleOrLength, HALF_UP)} is preserved including negative scales; for other types {@code scaleOrLength} is ignored.
+   *
    * @param columnLabel the label for the column specified with the SQL AS clause.  If the SQL AS clause was not specified, then the label is the name of the column
-   * @param x the new column value
+   * @param x the new column value stream (never closed by this method)
    * @param scaleOrLength for an object of {@code java.math.BigDecimal} ,
    *          this is the number of digits after the decimal point. For
    *          Java Object types {@code InputStream} and {@code Reader},
@@ -2493,10 +2651,7 @@ class MatrixResultSet implements ResultSet {
   @Override
   void updateObject(String columnLabel, Object x, int scaleOrLength) throws SQLException {
     int columnIdx = checkedUpdateColumnIndex(columnLabel)
-    if (x instanceof BigDecimal) {
-      x = x.setScale(scaleOrLength, RoundingMode.HALF_UP)
-    }
-    matrix[rowIdx, columnIdx] = x
+    applyUpdateObject(columnIdx, x, scaleOrLength)
   }
 
   /**
@@ -2507,8 +2662,12 @@ class MatrixResultSet implements ResultSet {
    * update the underlying database; instead the {@code updateRow} or
    * {@code insertRow} methods are called to update the database.
    *
+   * <p>If {@code x} is an {@link java.io.InputStream} or {@link java.io.Reader}, reads to end-of-stream without closing
+   * it and stores the result as a byte array or String respectively. Null {@code x} sets the column to SQL NULL.
+   * I/O failures throw {@link SQLException} with their cause and leave the cell unchanged. Other values are assigned directly.
+   *
    * @param columnLabel the label for the column specified with the SQL AS clause.  If the SQL AS clause was not specified, then the label is the name of the column
-   * @param x the new column value
+   * @param x the new column value stream (never closed by this method)
    * @throws SQLException if the columnLabel is not valid;
    * if a database access error occurs;
    * the result set concurrency is {@code CONCUR_READ_ONLY}
@@ -2519,7 +2678,8 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateObject(String columnLabel, Object x) throws SQLException {
-    matrix[rowIdx, checkedUpdateColumnIndex(columnLabel)] = x
+    int columnIdx = checkedUpdateColumnIndex(columnLabel)
+    applyUpdateObject(columnIdx, x)
   }
 
   /**
@@ -2869,6 +3029,7 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   Ref getRef(String columnLabel) throws SQLException {
+    checkedColumnIndex(columnLabel)
     throw new SQLFeatureNotSupportedException(UNSUPPORTED_REF)
   }
 
@@ -2889,6 +3050,7 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   Blob getBlob(String columnLabel) throws SQLException {
+    checkedColumnIndex(columnLabel)
     throw new SQLFeatureNotSupportedException(UNSUPPORTED_BLOB)
   }
 
@@ -2909,6 +3071,7 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   Clob getClob(String columnLabel) throws SQLException {
+    checkedColumnIndex(columnLabel)
     throw new SQLFeatureNotSupportedException(UNSUPPORTED_CLOB)
   }
 
@@ -2929,6 +3092,7 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   Array getArray(String columnLabel) throws SQLException {
+    checkedColumnIndex(columnLabel)
     throw new SQLFeatureNotSupportedException(UNSUPPORTED_ARRAY)
   }
 
@@ -3281,6 +3445,7 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateRef(String columnLabel, Ref x) throws SQLException {
+    checkedUpdateColumnIndex(columnLabel)
     throw new SQLFeatureNotSupportedException(UNSUPPORTED_REF)
   }
 
@@ -3326,6 +3491,7 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateBlob(String columnLabel, Blob x) throws SQLException {
+    checkedUpdateColumnIndex(columnLabel)
     throw new SQLFeatureNotSupportedException(UNSUPPORTED_BLOB)
   }
 
@@ -3371,6 +3537,7 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateClob(String columnLabel, Clob x) throws SQLException {
+    checkedUpdateColumnIndex(columnLabel)
     throw new SQLFeatureNotSupportedException(UNSUPPORTED_CLOB)
   }
 
@@ -3416,6 +3583,7 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateArray(String columnLabel, Array x) throws SQLException {
+    checkedUpdateColumnIndex(columnLabel)
     throw new SQLFeatureNotSupportedException(UNSUPPORTED_ARRAY)
   }
 
@@ -3456,6 +3624,7 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   RowId getRowId(String columnLabel) throws SQLException {
+    checkedColumnIndex(columnLabel)
     throw new SQLFeatureNotSupportedException(UNSUPPORTED_ROWID)
   }
 
@@ -3501,6 +3670,7 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateRowId(String columnLabel, RowId x) throws SQLException {
+    checkedUpdateColumnIndex(columnLabel)
     throw new SQLFeatureNotSupportedException(UNSUPPORTED_ROWID)
   }
 
@@ -3627,6 +3797,7 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateNClob(String columnLabel, NClob nClob) throws SQLException {
+    checkedUpdateColumnIndex(columnLabel)
     throw new SQLFeatureNotSupportedException(UNSUPPORTED_CLOB)
   }
 
@@ -3671,6 +3842,7 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   NClob getNClob(String columnLabel) throws SQLException {
+    checkedColumnIndex(columnLabel)
     throw new SQLFeatureNotSupportedException(UNSUPPORTED_CLOB)
   }
 
@@ -3707,6 +3879,7 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   SQLXML getSQLXML(String columnLabel) throws SQLException {
+    checkedColumnIndex(columnLabel)
     throw new SQLFeatureNotSupportedException(UNSUPPORTED_SQLXML)
   }
 
@@ -3766,6 +3939,7 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateSQLXML(String columnLabel, SQLXML xmlObject) throws SQLException {
+    checkedUpdateColumnIndex(columnLabel)
     throw new SQLFeatureNotSupportedException(UNSUPPORTED_SQLXML)
   }
 
@@ -3864,7 +4038,7 @@ class MatrixResultSet implements ResultSet {
   }
 
   /**
-   * Updates the designated column with a character stream value, which will have
+   * Updates the designated column with a character stream value of the specified number of characters.
    * the specified number of bytes.   The
    * driver does the necessary conversion from Java character format to
    * the national character set in the database.
@@ -3877,9 +4051,16 @@ class MatrixResultSet implements ResultSet {
    * update the underlying database; instead the {@code updateRow} or
    * {@code insertRow} methods are called to update the database.
    *
+   * <p>Reads exactly {@code length} characters and stores the characters as a String.
+   * The caller owns the stream and this method never closes it; any input beyond {@code length} remains unread.
+   * Null stream sets the column to SQL NULL without consuming or closing the stream. Zero length consumes no input
+   * and stores an empty string. Negative length or input shorter than {@code length} (premature EOF) throws
+   * {@link SQLException} without changing the cell. I/O failures throw {@link SQLException} with their cause
+   * and leave the cell unchanged.
+   *
    * @param columnIndex the first column is 1, the second is 2, ...
-   * @param x the new column value
-   * @param length the length of the stream
+   * @param x the new column value stream (never closed by this method)
+   * @param length the exact number of characters to read; must be non-negative
    * @throws SQLException if the columnIndex is not valid;
    * if a database access error occurs;
    * the result set concurrency is {@code CONCUR_READ_ONLY} or this method is called on a closed result set
@@ -3889,13 +4070,13 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateNCharacterStream(int columnIndex, Reader x, long length) throws SQLException {
-    updateCharacterStream(columnIndex, x, length)
+    int columnIdx = checkedColumnIndex(columnIndex)
+    doUpdateCharacterStream(columnIdx, x, length)
   }
 
   /**
-   * Updates the designated column with a character stream value, which will have
-   * the specified number of bytes.  The
-   * driver does the necessary conversion from Java character format to
+   * Updates the designated column with a national character stream value of the specified number of characters.
+   * The driver does the necessary conversion from Java character format to
    * the national character set in the database.
    * It is intended for use when
    * updating  {@code NCHAR},{@code NVARCHAR}
@@ -3906,10 +4087,16 @@ class MatrixResultSet implements ResultSet {
    * update the underlying database; instead the {@code updateRow} or
    * {@code insertRow} methods are called to update the database.
    *
+   * <p>Reads exactly {@code length} characters and stores the characters as a String.
+   * The caller owns the stream and this method never closes it; any input beyond {@code length} remains unread.
+   * Null stream sets the column to SQL NULL without consuming or closing the stream. Zero length consumes no input
+   * and stores an empty string. Negative length or input shorter than {@code length} (premature EOF) throws
+   * {@link SQLException} without changing the cell. I/O failures throw {@link SQLException} with their cause
+   * and leave the cell unchanged.
+   *
    * @param columnLabel the label for the column specified with the SQL AS clause.  If the SQL AS clause was not specified, then the label is the name of the column
-   * @param reader the {@code java.io.Reader} object containing
-   *        the new column value
-   * @param length the length of the stream
+   * @param reader the {@code java.io.Reader} containing the new column value (never closed by this method)
+   * @param length the exact number of characters to read; must be non-negative
    * @throws SQLException if the columnLabel is not valid;
    * if a database access error occurs;
    * the result set concurrency is {@code CONCUR_READ_ONLY} or this method is called on a closed result set
@@ -3919,21 +4106,28 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateNCharacterStream(String columnLabel, Reader reader, long length) throws SQLException {
-    updateCharacterStream(columnLabel, reader, length)
+    int columnIdx = checkedUpdateColumnIndex(columnLabel)
+    doUpdateCharacterStream(columnIdx, reader, length)
   }
 
   /**
-   * Updates the designated column with an ascii stream value, which will have
-   * the specified number of bytes.
+   * Updates the designated column with an ascii stream value of the specified number of bytes.
    * <p>
    * The updater methods are used to update column values in the
    * current row or the insert row.  The updater methods do not
    * update the underlying database; instead the {@code updateRow} or
    * {@code insertRow} methods are called to update the database.
    *
+   * <p>Reads exactly {@code length} bytes and stores the bytes as a US_ASCII String.
+   * The caller owns the stream and this method never closes it; any input beyond {@code length} remains unread.
+   * Null stream sets the column to SQL NULL without consuming or closing the stream. Zero length consumes no input
+   * and stores an empty string. Negative length or input shorter than {@code length} (premature EOF) throws
+   * {@link SQLException} without changing the cell. I/O failures throw {@link SQLException} with their cause
+   * and leave the cell unchanged.
+   *
    * @param columnIndex the first column is 1, the second is 2, ...
-   * @param x the new column value
-   * @param length the length of the stream
+   * @param x the new column value stream (never closed by this method)
+   * @param length the exact number of bytes to read; must be non-negative
    * @throws SQLException if the columnIndex is not valid;
    * if a database access error occurs;
    * the result set concurrency is {@code CONCUR_READ_ONLY}
@@ -3944,21 +4138,28 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateAsciiStream(int columnIndex, InputStream x, long length) throws SQLException {
-    updateAsciiStream(columnIndex, x)
+    int columnIdx = checkedColumnIndex(columnIndex)
+    doUpdateAsciiStream(columnIdx, x, length)
   }
 
   /**
-   * Updates the designated column with a binary stream value, which will have
-   * the specified number of bytes.
+   * Updates the designated column with a binary stream value of the specified number of bytes.
    * <p>
    * The updater methods are used to update column values in the
    * current row or the insert row.  The updater methods do not
    * update the underlying database; instead the {@code updateRow} or
    * {@code insertRow} methods are called to update the database.
    *
+   * <p>Reads exactly {@code length} bytes and stores the bytes as a byte array.
+   * The caller owns the stream and this method never closes it; any input beyond {@code length} remains unread.
+   * Null stream sets the column to SQL NULL without consuming or closing the stream. Zero length consumes no input
+   * and stores an empty byte array. Negative length or input shorter than {@code length} (premature EOF) throws
+   * {@link SQLException} without changing the cell. I/O failures throw {@link SQLException} with their cause
+   * and leave the cell unchanged.
+   *
    * @param columnIndex the first column is 1, the second is 2, ...
-   * @param x the new column value
-   * @param length the length of the stream
+   * @param x the new column value stream (never closed by this method)
+   * @param length the exact number of bytes to read; must be non-negative
    * @throws SQLException if the columnIndex is not valid;
    * if a database access error occurs;
    * the result set concurrency is {@code CONCUR_READ_ONLY}
@@ -3969,21 +4170,28 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateBinaryStream(int columnIndex, InputStream x, long length) throws SQLException {
-    updateBinaryStream(columnIndex, x)
+    int columnIdx = checkedColumnIndex(columnIndex)
+    doUpdateBinaryStream(columnIdx, x, length)
   }
 
   /**
-   * Updates the designated column with a character stream value, which will have
-   * the specified number of bytes.
+   * Updates the designated column with a character stream value of the specified number of characters.
    * <p>
    * The updater methods are used to update column values in the
    * current row or the insert row.  The updater methods do not
    * update the underlying database; instead the {@code updateRow} or
    * {@code insertRow} methods are called to update the database.
    *
+   * <p>Reads exactly {@code length} characters and stores the characters as a String.
+   * The caller owns the stream and this method never closes it; any input beyond {@code length} remains unread.
+   * Null stream sets the column to SQL NULL without consuming or closing the stream. Zero length consumes no input
+   * and stores an empty string. Negative length or input shorter than {@code length} (premature EOF) throws
+   * {@link SQLException} without changing the cell. I/O failures throw {@link SQLException} with their cause
+   * and leave the cell unchanged.
+   *
    * @param columnIndex the first column is 1, the second is 2, ...
-   * @param x the new column value
-   * @param length the length of the stream
+   * @param x the new column value stream (never closed by this method)
+   * @param length the exact number of characters to read; must be non-negative
    * @throws SQLException if the columnIndex is not valid;
    * if a database access error occurs;
    * the result set concurrency is {@code CONCUR_READ_ONLY}
@@ -3994,21 +4202,28 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateCharacterStream(int columnIndex, Reader x, long length) throws SQLException {
-    updateCharacterStream(columnIndex, x)
+    int columnIdx = checkedColumnIndex(columnIndex)
+    doUpdateCharacterStream(columnIdx, x, length)
   }
 
   /**
-   * Updates the designated column with an ascii stream value, which will have
-   * the specified number of bytes.
+   * Updates the designated column with an ascii stream value of the specified number of bytes.
    * <p>
    * The updater methods are used to update column values in the
    * current row or the insert row.  The updater methods do not
    * update the underlying database; instead the {@code updateRow} or
    * {@code insertRow} methods are called to update the database.
    *
+   * <p>Reads exactly {@code length} bytes and stores the bytes as a US_ASCII String.
+   * The caller owns the stream and this method never closes it; any input beyond {@code length} remains unread.
+   * Null stream sets the column to SQL NULL without consuming or closing the stream. Zero length consumes no input
+   * and stores an empty string. Negative length or input shorter than {@code length} (premature EOF) throws
+   * {@link SQLException} without changing the cell. I/O failures throw {@link SQLException} with their cause
+   * and leave the cell unchanged.
+   *
    * @param columnLabel the label for the column specified with the SQL AS clause.  If the SQL AS clause was not specified, then the label is the name of the column
-   * @param x the new column value
-   * @param length the length of the stream
+   * @param x the new column value stream (never closed by this method)
+   * @param length the exact number of bytes to read; must be non-negative
    * @throws SQLException if the columnLabel is not valid;
    * if a database access error occurs;
    * the result set concurrency is {@code CONCUR_READ_ONLY}
@@ -4019,21 +4234,28 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateAsciiStream(String columnLabel, InputStream x, long length) throws SQLException {
-    updateAsciiStream(columnLabel, x)
+    int columnIdx = checkedUpdateColumnIndex(columnLabel)
+    doUpdateAsciiStream(columnIdx, x, length)
   }
 
   /**
-   * Updates the designated column with a binary stream value, which will have
-   * the specified number of bytes.
+   * Updates the designated column with a binary stream value of the specified number of bytes.
    * <p>
    * The updater methods are used to update column values in the
    * current row or the insert row.  The updater methods do not
    * update the underlying database; instead the {@code updateRow} or
    * {@code insertRow} methods are called to update the database.
    *
+   * <p>Reads exactly {@code length} bytes and stores the bytes as a byte array.
+   * The caller owns the stream and this method never closes it; any input beyond {@code length} remains unread.
+   * Null stream sets the column to SQL NULL without consuming or closing the stream. Zero length consumes no input
+   * and stores an empty byte array. Negative length or input shorter than {@code length} (premature EOF) throws
+   * {@link SQLException} without changing the cell. I/O failures throw {@link SQLException} with their cause
+   * and leave the cell unchanged.
+   *
    * @param columnLabel the label for the column specified with the SQL AS clause.  If the SQL AS clause was not specified, then the label is the name of the column
-   * @param x the new column value
-   * @param length the length of the stream
+   * @param x the new column value stream (never closed by this method)
+   * @param length the exact number of bytes to read; must be non-negative
    * @throws SQLException if the columnLabel is not valid;
    * if a database access error occurs;
    * the result set concurrency is {@code CONCUR_READ_ONLY}
@@ -4044,22 +4266,28 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateBinaryStream(String columnLabel, InputStream x, long length) throws SQLException {
-    updateBinaryStream(columnLabel, x)
+    int columnIdx = checkedUpdateColumnIndex(columnLabel)
+    doUpdateBinaryStream(columnIdx, x, length)
   }
 
   /**
-   * Updates the designated column with a character stream value, which will have
-   * the specified number of bytes.
+   * Updates the designated column with a character stream value of the specified number of characters.
    * <p>
    * The updater methods are used to update column values in the
    * current row or the insert row.  The updater methods do not
    * update the underlying database; instead the {@code updateRow} or
    * {@code insertRow} methods are called to update the database.
    *
+   * <p>Reads exactly {@code length} characters and stores the characters as a String.
+   * The caller owns the stream and this method never closes it; any input beyond {@code length} remains unread.
+   * Null stream sets the column to SQL NULL without consuming or closing the stream. Zero length consumes no input
+   * and stores an empty string. Negative length or input shorter than {@code length} (premature EOF) throws
+   * {@link SQLException} without changing the cell. I/O failures throw {@link SQLException} with their cause
+   * and leave the cell unchanged.
+   *
    * @param columnLabel the label for the column specified with the SQL AS clause.  If the SQL AS clause was not specified, then the label is the name of the column
-   * @param reader the {@code java.io.Reader} object containing
-   *        the new column value
-   * @param length the length of the stream
+   * @param reader the {@code java.io.Reader} containing the new column value (never closed by this method)
+   * @param length the exact number of characters to read; must be non-negative
    * @throws SQLException if the columnLabel is not valid;
    * if a database access error occurs;
    * the result set concurrency is {@code CONCUR_READ_ONLY}
@@ -4070,7 +4298,8 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateCharacterStream(String columnLabel, Reader reader, long length) throws SQLException {
-    updateCharacterStream(columnLabel, reader)
+    int columnIdx = checkedUpdateColumnIndex(columnLabel)
+    doUpdateCharacterStream(columnIdx, reader, length)
   }
 
   /**
@@ -4125,6 +4354,7 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateBlob(String columnLabel, InputStream inputStream, long length) throws SQLException {
+    checkedUpdateColumnIndex(columnLabel)
     throw new SQLFeatureNotSupportedException(UNSUPPORTED_BLOB)
   }
 
@@ -4186,6 +4416,7 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateClob(String columnLabel, Reader reader, long length) throws SQLException {
+    checkedUpdateColumnIndex(columnLabel)
     throw new SQLFeatureNotSupportedException(UNSUPPORTED_CLOB)
   }
 
@@ -4251,14 +4482,13 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateNClob(String columnLabel, Reader reader, long length) throws SQLException {
+    checkedUpdateColumnIndex(columnLabel)
     throw new SQLFeatureNotSupportedException(UNSUPPORTED_NCLOB)
   }
 
   /**
-   * Updates the designated column with a character stream value.
-   * The data will be read from the stream
-   * as needed until end-of-stream is reached.  The
-   * driver does the necessary conversion from Java character format to
+   * Updates the designated column with a national character stream value.
+   * The driver does the necessary conversion from Java character format to
    * the national character set in the database.
    * It is intended for use when
    * updating  {@code NCHAR},{@code NVARCHAR}
@@ -4273,8 +4503,13 @@ class MatrixResultSet implements ResultSet {
    * it might be more efficient to use a version of
    * {@code updateNCharacterStream} which takes a length parameter.
    *
+   * <p>Reads all remaining characters up to end-of-stream and stores the characters as a String.
+   * The caller owns the stream: it is never closed (deliberately changed from earlier versions that closed it
+   * through Groovy stream helpers). Null stream sets the column to SQL NULL without reading or closing anything.
+   * I/O failures throw {@link SQLException} with their cause and leave the cell unchanged.
+   *
    * @param columnIndex the first column is 1, the second is 2, ...
-   * @param x the new column value
+   * @param x the new column value stream (never closed by this method)
    * @throws SQLException if the columnIndex is not valid;
    * if a database access error occurs;
    * the result set concurrency is {@code CONCUR_READ_ONLY} or this method is called on a closed result set
@@ -4284,14 +4519,13 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateNCharacterStream(int columnIndex, Reader x) throws SQLException {
-    updateCharacterStream(columnIndex, x)
+    int columnIdx = checkedColumnIndex(columnIndex)
+    doUpdateCharacterStreamAll(columnIdx, x)
   }
 
   /**
-   * Updates the designated column with a character stream value.
-   * The data will be read from the stream
-   * as needed until end-of-stream is reached.  The
-   * driver does the necessary conversion from Java character format to
+   * Updates the designated column with a national character stream value.
+   * The driver does the necessary conversion from Java character format to
    * the national character set in the database.
    * It is intended for use when
    * updating  {@code NCHAR},{@code NVARCHAR}
@@ -4306,9 +4540,13 @@ class MatrixResultSet implements ResultSet {
    * it might be more efficient to use a version of
    * {@code updateNCharacterStream} which takes a length parameter.
    *
+   * <p>Reads all remaining characters up to end-of-stream and stores the characters as a String.
+   * The caller owns the stream: it is never closed (deliberately changed from earlier versions that closed it
+   * through Groovy stream helpers). Null stream sets the column to SQL NULL without reading or closing anything.
+   * I/O failures throw {@link SQLException} with their cause and leave the cell unchanged.
+   *
    * @param columnLabel the label for the column specified with the SQL AS clause.  If the SQL AS clause was not specified, then the label is the name of the column
-   * @param reader the {@code java.io.Reader} object containing
-   *        the new column value
+   * @param reader the {@code java.io.Reader} containing the new column value (never closed by this method)
    * @throws SQLException if the columnLabel is not valid;
    * if a database access error occurs;
    * the result set concurrency is {@code CONCUR_READ_ONLY} or this method is called on a closed result set
@@ -4318,13 +4556,12 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateNCharacterStream(String columnLabel, Reader reader) throws SQLException {
-    updateCharacterStream(columnLabel, reader)
+    int columnIdx = checkedUpdateColumnIndex(columnLabel)
+    doUpdateCharacterStreamAll(columnIdx, reader)
   }
 
   /**
-   * Updates the designated column with an ascii stream value.
-   * The data will be read from the stream
-   * as needed until end-of-stream is reached.
+   * Updates the designated column with an ascii stream value read until end-of-stream.
    * <p>
    * The updater methods are used to update column values in the
    * current row or the insert row.  The updater methods do not
@@ -4335,8 +4572,13 @@ class MatrixResultSet implements ResultSet {
    * it might be more efficient to use a version of
    * {@code updateAsciiStream} which takes a length parameter.
    *
+   * <p>Reads all remaining bytes up to end-of-stream and stores the bytes decoded with US_ASCII as a String.
+   * The caller owns the stream: it is never closed (deliberately changed from earlier versions that closed it
+   * through Groovy stream helpers). Null stream sets the column to SQL NULL without reading or closing anything.
+   * I/O failures throw {@link SQLException} with their cause and leave the cell unchanged.
+   *
    * @param columnIndex the first column is 1, the second is 2, ...
-   * @param x the new column value
+   * @param x the new column value stream (never closed by this method)
    * @throws SQLException if the columnIndex is not valid;
    * if a database access error occurs;
    * the result set concurrency is {@code CONCUR_READ_ONLY}
@@ -4347,13 +4589,12 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateAsciiStream(int columnIndex, InputStream x) throws SQLException {
-    matrix[rowIdx, checkedColumnIndex(columnIndex)] = x.text
+    int columnIdx = checkedColumnIndex(columnIndex)
+    doUpdateAsciiStreamAll(columnIdx, x)
   }
 
   /**
    * Updates the designated column with a binary stream value.
-   * The data will be read from the stream
-   * as needed until end-of-stream is reached.
    * <p>
    * The updater methods are used to update column values in the
    * current row or the insert row.  The updater methods do not
@@ -4364,8 +4605,13 @@ class MatrixResultSet implements ResultSet {
    * it might be more efficient to use a version of
    * {@code updateBinaryStream} which takes a length parameter.
    *
+   * <p>Reads all remaining bytes up to end-of-stream and stores the bytes as a byte array.
+   * The caller owns the stream: it is never closed (deliberately changed from earlier versions that closed it
+   * through Groovy stream helpers). Null stream sets the column to SQL NULL without reading or closing anything.
+   * I/O failures throw {@link SQLException} with their cause and leave the cell unchanged.
+   *
    * @param columnIndex the first column is 1, the second is 2, ...
-   * @param x the new column value
+   * @param x the new column value stream (never closed by this method)
    * @throws SQLException if the columnIndex is not valid;
    * if a database access error occurs;
    * the result set concurrency is {@code CONCUR_READ_ONLY}
@@ -4376,13 +4622,12 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateBinaryStream(int columnIndex, InputStream x) throws SQLException {
-    matrix[rowIdx, checkedColumnIndex(columnIndex)] = x.getBytes()
+    int columnIdx = checkedColumnIndex(columnIndex)
+    doUpdateBinaryStreamAll(columnIdx, x)
   }
 
   /**
    * Updates the designated column with a character stream value.
-   * The data will be read from the stream
-   * as needed until end-of-stream is reached.
    * <p>
    * The updater methods are used to update column values in the
    * current row or the insert row.  The updater methods do not
@@ -4393,8 +4638,13 @@ class MatrixResultSet implements ResultSet {
    * it might be more efficient to use a version of
    * {@code updateCharacterStream} which takes a length parameter.
    *
+   * <p>Reads all remaining characters up to end-of-stream and stores the characters as a String.
+   * The caller owns the stream: it is never closed (deliberately changed from earlier versions that closed it
+   * through Groovy stream helpers). Null stream sets the column to SQL NULL without reading or closing anything.
+   * I/O failures throw {@link SQLException} with their cause and leave the cell unchanged.
+   *
    * @param columnIndex the first column is 1, the second is 2, ...
-   * @param x the new column value
+   * @param x the new column value stream (never closed by this method)
    * @throws SQLException if the columnIndex is not valid;
    * if a database access error occurs;
    * the result set concurrency is {@code CONCUR_READ_ONLY}
@@ -4405,13 +4655,12 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateCharacterStream(int columnIndex, Reader x) throws SQLException {
-    matrix[rowIdx, checkedColumnIndex(columnIndex)] = x.text
+    int columnIdx = checkedColumnIndex(columnIndex)
+    doUpdateCharacterStreamAll(columnIdx, x)
   }
 
   /**
-   * Updates the designated column with an ascii stream value.
-   * The data will be read from the stream
-   * as needed until end-of-stream is reached.
+   * Updates the designated column with an ascii stream value read until end-of-stream.
    * <p>
    * The updater methods are used to update column values in the
    * current row or the insert row.  The updater methods do not
@@ -4422,8 +4671,13 @@ class MatrixResultSet implements ResultSet {
    * it might be more efficient to use a version of
    * {@code updateAsciiStream} which takes a length parameter.
    *
+   * <p>Reads all remaining bytes up to end-of-stream and stores the bytes decoded with US_ASCII as a String.
+   * The caller owns the stream: it is never closed (deliberately changed from earlier versions that closed it
+   * through Groovy stream helpers). Null stream sets the column to SQL NULL without reading or closing anything.
+   * I/O failures throw {@link SQLException} with their cause and leave the cell unchanged.
+   *
    * @param columnLabel the label for the column specified with the SQL AS clause.  If the SQL AS clause was not specified, then the label is the name of the column
-   * @param x the new column value
+   * @param x the new column value stream (never closed by this method)
    * @throws SQLException if the columnLabel is not valid;
    * if a database access error occurs;
    * the result set concurrency is {@code CONCUR_READ_ONLY}
@@ -4434,13 +4688,12 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateAsciiStream(String columnLabel, InputStream x) throws SQLException {
-    matrix[rowIdx, checkedUpdateColumnIndex(columnLabel)] = x.text
+    int columnIdx = checkedUpdateColumnIndex(columnLabel)
+    doUpdateAsciiStreamAll(columnIdx, x)
   }
 
   /**
    * Updates the designated column with a binary stream value.
-   * The data will be read from the stream
-   * as needed until end-of-stream is reached.
    * <p>
    * The updater methods are used to update column values in the
    * current row or the insert row.  The updater methods do not
@@ -4451,8 +4704,13 @@ class MatrixResultSet implements ResultSet {
    * it might be more efficient to use a version of
    * {@code updateBinaryStream} which takes a length parameter.
    *
+   * <p>Reads all remaining bytes up to end-of-stream and stores the bytes as a byte array.
+   * The caller owns the stream: it is never closed (deliberately changed from earlier versions that closed it
+   * through Groovy stream helpers). Null stream sets the column to SQL NULL without reading or closing anything.
+   * I/O failures throw {@link SQLException} with their cause and leave the cell unchanged.
+   *
    * @param columnLabel the label for the column specified with the SQL AS clause.  If the SQL AS clause was not specified, then the label is the name of the column
-   * @param x the new column value
+   * @param x the new column value stream (never closed by this method)
    * @throws SQLException if the columnLabel is not valid;
    * if a database access error occurs;
    * the result set concurrency is {@code CONCUR_READ_ONLY}
@@ -4463,13 +4721,12 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateBinaryStream(String columnLabel, InputStream x) throws SQLException {
-    matrix[rowIdx, checkedUpdateColumnIndex(columnLabel)] = x.getBytes()
+    int columnIdx = checkedUpdateColumnIndex(columnLabel)
+    doUpdateBinaryStreamAll(columnIdx, x)
   }
 
   /**
    * Updates the designated column with a character stream value.
-   * The data will be read from the stream
-   * as needed until end-of-stream is reached.
    * <p>
    * The updater methods are used to update column values in the
    * current row or the insert row.  The updater methods do not
@@ -4480,9 +4737,13 @@ class MatrixResultSet implements ResultSet {
    * it might be more efficient to use a version of
    * {@code updateCharacterStream} which takes a length parameter.
    *
+   * <p>Reads all remaining characters up to end-of-stream and stores the characters as a String.
+   * The caller owns the stream: it is never closed (deliberately changed from earlier versions that closed it
+   * through Groovy stream helpers). Null stream sets the column to SQL NULL without reading or closing anything.
+   * I/O failures throw {@link SQLException} with their cause and leave the cell unchanged.
+   *
    * @param columnLabel the label for the column specified with the SQL AS clause.  If the SQL AS clause was not specified, then the label is the name of the column
-   * @param reader the {@code java.io.Reader} object containing
-   *        the new column value
+   * @param reader the {@code java.io.Reader} containing the new column value (never closed by this method)
    * @throws SQLException if the columnLabel is not valid; if a database access error occurs;
    * the result set concurrency is {@code CONCUR_READ_ONLY}
    * or this method is called on a closed result set
@@ -4492,7 +4753,8 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateCharacterStream(String columnLabel, Reader reader) throws SQLException {
-    matrix[rowIdx, checkedUpdateColumnIndex(columnLabel)] = reader.text
+    int columnIdx = checkedUpdateColumnIndex(columnLabel)
+    doUpdateCharacterStreamAll(columnIdx, reader)
   }
 
   /**
@@ -4549,6 +4811,7 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateBlob(String columnLabel, InputStream inputStream) throws SQLException {
+    checkedUpdateColumnIndex(columnLabel)
     throw new SQLFeatureNotSupportedException(UNSUPPORTED_BLOB)
   }
 
@@ -4613,6 +4876,7 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateClob(String columnLabel, Reader reader) throws SQLException {
+    checkedUpdateColumnIndex(columnLabel)
     throw new SQLFeatureNotSupportedException(UNSUPPORTED_CLOB)
   }
 
@@ -4681,6 +4945,7 @@ class MatrixResultSet implements ResultSet {
    */
   @Override
   void updateNClob(String columnLabel, Reader reader) throws SQLException {
+    checkedUpdateColumnIndex(columnLabel)
     throw new SQLFeatureNotSupportedException(UNSUPPORTED_NCLOB)
   }
 

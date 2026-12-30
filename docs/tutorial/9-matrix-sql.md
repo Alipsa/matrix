@@ -232,7 +232,7 @@ MatrixSql matrixSql = new MatrixSql(ci)
 
 ```groovy
 ConnectionInfo ci = new ConnectionInfo()
-ci.setDependency('com.h2database:h2:2.4.240')
+ci.setDependency('com.h2database:h2:2.6.260')
 ci.setUrl("jdbc:h2:mem:testdb")
 ci.setUser('sa')
 ci.setPassword('')
@@ -244,7 +244,7 @@ MatrixSql matrixSql = new MatrixSql(ci)
 
 ```groovy
 ConnectionInfo ci = new ConnectionInfo()
-ci.setDependency('com.h2database:h2:2.4.240')
+ci.setDependency('com.h2database:h2:2.6.260')
 def tmpDb = new File(System.getProperty('java.io.tmpdir'), 'testdb').getAbsolutePath()
 ci.setUrl("jdbc:h2:file:${tmpDb}")
 ci.setUser('sa')
@@ -282,7 +282,7 @@ import se.alipsa.matrix.sql.MatrixSql
 
 // Create a connection to an H2 database
 ConnectionInfo ci = new ConnectionInfo()
-ci.setDependency('com.h2database:h2:2.4.240')
+ci.setDependency('com.h2database:h2:2.6.260')
 def tmpDb = new File(System.getProperty('java.io.tmpdir'), 'testdb').getAbsolutePath()
 ci.setUrl("jdbc:h2:file:${tmpDb}")
 ci.setUser('sa')
@@ -366,7 +366,7 @@ Matrix employees = Matrix.builder('employees').data([
 
 // Set up a connection to an H2 in-memory database
 ConnectionInfo ci = new ConnectionInfo()
-ci.setDependency('com.h2database:h2:2.4.240')
+ci.setDependency('com.h2database:h2:2.6.260')
 ci.setUrl("jdbc:h2:mem:employeedb;CASE_INSENSITIVE_IDENTIFIERS=true")
 ci.setUser('sa')
 ci.setPassword('')
