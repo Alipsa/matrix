@@ -6,7 +6,7 @@ description: >-
   PATH (preinstalled on GitHub-hosted runners) first.
 inputs:
   modules:
-    description: Space-separated org.apache.groovy artifactIds to put on the classpath.
+    description: Whitespace-separated (spaces or newlines) org.apache.groovy artifactIds to put on the classpath.
     required: false
     default: groovy groovy-json
 runs:
@@ -20,8 +20,12 @@ runs:
         version=$(sed -n 's/^v_groovy = "\(.*\)"$/\1/p' gradle/libs.versions.toml)
         [[ -n "$version" ]] || { echo 'v_groovy not found in gradle/libs.versions.toml' >&2; exit 1; }
         command -v mvn > /dev/null || { echo 'Maven (mvn) must be on PATH to resolve the Groovy jars' >&2; exit 1; }
-        # Split without filename globbing, so each module is validated exactly as given.
-        read -ra modules <<< "$GROOVY_MODULES"
+        # Split on any whitespace (spaces or newlines, e.g. a YAML block) without filename globbing,
+        # so each module is validated exactly as given.
+        set -f
+        # shellcheck disable=SC2206 # word splitting is intended; globbing is off
+        modules=($GROOVY_MODULES)
+        set +f
         (( ${#modules[@]} > 0 )) || { echo 'No Groovy modules given' >&2; exit 1; }
         cli="$RUNNER_TEMP/groovy-cli"
         mkdir -p "$cli/bin"
