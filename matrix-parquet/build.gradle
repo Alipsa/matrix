@@ -53,6 +53,57 @@ test {
         def value = providers.gradleProperty(key).orNull
         if (value != null) { systemProperty key, value }
     }
+    // ParquetLegacyCaptureTest rewrites checked-in fixtures, so a stray property (for example in
+    // ~/.gradle/gradle.properties) must not enable it: require an explicit --tests filter naming it.
+    String captureLegacy = providers.gradleProperty('parquet.captureLegacy').orNull
+    if (captureLegacy != null) {
+        // Gradle applies --tests to the task named just before it, so only count a filter that follows
+        // a request selecting this task (':matrix-parquet:test', 'matrix-parquet:test' or 'test').
+        Set<String> thisTask = [':matrix-parquet:test', 'matrix-parquet:test', 'test'] as Set<String>
+        boolean captureSelected = false
+        gradle.startParameter.taskRequests.each { request ->
+            String currentTask = null
+            List<String> args = request.args
+            int i = 0
+            while (i < args.size()) {
+                String arg = args[i]
+                String filter = null
+                if (arg == '--tests') {
+                    // The filter is the next argument; consume it so it is not mistaken for a task name.
+                    if (i + 1 < args.size()) {
+                        filter = args[i + 1]
+                        i++
+                    }
+                } else if (arg.startsWith('--tests=')) {
+                    filter = arg.substring('--tests='.length())
+                } else if (!arg.startsWith('-')) {
+                    currentTask = arg
+                }
+                if (filter != null && currentTask in thisTask && filter.contains('ParquetLegacyCaptureTest')) {
+                    captureSelected = true
+                }
+                i++
+            }
+        }
+        String captureWarning = null
+        if (captureSelected) {
+            systemProperty 'parquet.captureLegacy', captureLegacy
+            if (captureLegacy == 'true') {
+                captureWarning = 'parquet.captureLegacy=true: ParquetLegacyCaptureTest will rewrite fixtures in ' +
+                    'matrix-parquet/src/test/resources/optimized; check git status afterwards.'
+            }
+        } else {
+            captureWarning = 'Ignoring parquet.captureLegacy: it is only honored together with ' +
+                '--tests ParquetLegacyCaptureTest because that test rewrites checked-in fixtures.'
+        }
+        // Warn at execution time so the message also appears when the configuration cache is reused.
+        if (captureWarning != null) { doFirst { Task task -> task.logger.warn(captureWarning) } }
+    }
+    // Million-row benchmarks peak near 2 GB live heap; ordinary runs keep the default heap.
+    boolean benchmarkEnabled = ['parquet.baseline', 'parquet.layoutBenchmark', 'parquet.datasetBenchmark'].any { key ->
+        providers.gradleProperty(key).orNull == 'true'
+    }
+    if (benchmarkEnabled) { maxHeapSize = providers.gradleProperty('parquet.benchmarkHeap').orElse('4g').get() }
     testLogging.showStandardStreams = true
     useJUnitPlatform()
 }

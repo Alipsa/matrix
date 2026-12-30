@@ -49,22 +49,37 @@ These local measurements remain evidence, not performance guarantees or CI timin
 
 ## Reproduction
 
-Create an init file outside the repository:
+The benchmarks are opt-in JUnit tests, skipped in ordinary `test` runs. Enable each one with a
+Gradle property; `matrix-parquet/build.gradle` forwards it to the test JVM as a system property:
 
-```groovy
-// /tmp/parquet-benchmark.init.gradle
-gradle.projectsEvaluated {
-  gradle.rootProject.project(':matrix-parquet').tasks.named('test') {
-    systemProperty 'parquet.baseline', 'true'
-    maxHeapSize = '4g'
-  }
-}
-```
+| Gradle property | Enables | Default |
+|---|---|---|
+| `-Pparquet.baseline=true` | `ParquetBaselineTest`, `ParquetReadBenchmarkTest` | unset (skipped) |
+| `-Pparquet.datasetBenchmark=true` | `ParquetDatasetBenchmarkTest` | unset (skipped) |
+| `-Pparquet.layoutBenchmark=true` | `ParquetLayoutBenchmarkTest` (needs generated inputs, below) | unset (skipped) |
+| `-Pparquet.benchmarkRows=<n>` | Row count for `ParquetReadBenchmarkTest` | `1000000` |
+| `-Pparquet.benchmarkHeap=<size>` | Test JVM max heap while any benchmark property above is `true` | `4g` |
+| `-Pparquet.captureLegacy=true` | `ParquetLegacyCaptureTest`, only together with `--tests ParquetLegacyCaptureTest`; it **rewrites checked-in fixtures** (see [the plan](../req/optimized-parquet-plan.md)) | unset (skipped; ignored with a warning without that filter) |
+
+The million-row benchmarks need more than the default test heap; the mixed workload peaks near
+2 GB of sampled live heap. When `parquet.baseline`, `parquet.layoutBenchmark` or
+`parquet.datasetBenchmark` is `true`, the build raises the test heap to `parquet.benchmarkHeap`
+(4 GiB by default, as used for the published measurements). Ordinary test runs keep Gradle's
+default heap.
+
+Always combine a benchmark property with a `--tests` filter, as in the commands below. Without
+one, the whole module suite runs as well, and `-Pparquet.baseline=true` also runs
+`ParquetBaselineTest`, which always uses 1,000,000 rows and ignores `parquet.benchmarkRows`.
+
+Run from the repository root with JDK 21. `--rerun` repeats the measurement even when Gradle
+considers the test task up to date:
 
 ```bash
-./gradlew :matrix-parquet:test --tests '*ParquetReadBenchmarkTest' \
-  -I /tmp/parquet-benchmark.init.gradle --no-configuration-cache --console=plain
+./gradlew :matrix-parquet:test --tests '*ParquetReadBenchmarkTest' -Pparquet.baseline=true --rerun --console=plain
 ```
+
+For a quicker smoke run, add for example `-Pparquet.benchmarkRows=10000`; the published figures
+use the default 1,000,000 rows.
 
 The BENCH records include workload, implementation, run, rows, file bytes, elapsed milliseconds,
 thread allocation and retained heap. Avoid concurrent builds for isolated timing measurements.
@@ -100,8 +115,13 @@ maxBatchRows=65,536, all 1,000,000 rows materialized in deterministic order:
 This local workload gains about 29% median throughput time with four workers. Heap samples vary
 with collection timing; the measured queue stays bounded to one batch per worker, not a claim
 that parallel reads always use less memory. The benchmark verifies first/last IDs and row count.
-Run `*ParquetDatasetBenchmarkTest` with the same init setup but system property
-`parquet.datasetBenchmark=true` instead of `parquet.baseline`.
+Reproduce with (heap and properties as described in [Reproduction](#reproduction)):
+
+```bash
+./gradlew :matrix-parquet:test --tests '*ParquetDatasetBenchmarkTest' -Pparquet.datasetBenchmark=true --rerun --console=plain
+```
+
+The benchmark writes its four shards to `matrix-parquet/build/dataset-benchmark`.
 
 Observed deterministic I/O checks on the controlled fixtures: page-index reads 2,914 bytes
 versus 82,700 without page pruning; bloom-filter reads 16,737 versus 40,373 with statistics
@@ -132,14 +152,20 @@ The selective read benefits from row-group pruning in every layout and page prun
 indexes exist. These short timings demonstrate this workload, not a guaranteed CDC speedup;
 CDC has a larger file here. The independent page-index test isolates page pruning alone.
 
-Reproduce with pinned PyArrow and the same init script as above, replacing its system property
-with `parquet.layoutBenchmark=true`:
+Reproduce with pinned PyArrow 21.0.0 (heap and properties as described in [Reproduction](#reproduction)).
+The generator asserts the PyArrow version. Use a Python version that PyArrow 21.0.0 publishes
+wheels for (CPython 3.9–3.13; for example 3.12), in a virtual environment outside the
+repository:
 
 ```bash
+python3.12 -m venv /tmp/matrix-parquet-fixtures
+/tmp/matrix-parquet-fixtures/bin/python -m pip install pyarrow==21.0.0
 /tmp/matrix-parquet-fixtures/bin/python matrix-parquet/src/test/python/generate_benchmarks.py
-./gradlew :matrix-parquet:test --tests '*ParquetLayoutBenchmarkTest' \
-  -I /tmp/parquet-layout.init.gradle --no-configuration-cache --console=plain
+./gradlew :matrix-parquet:test --tests '*ParquetLayoutBenchmarkTest' -Pparquet.layoutBenchmark=true --rerun --console=plain
 ```
 
-The generator writes only build/layout-benchmarks. The optional test checks returned counts and
-last IDs and emits per-run time, exact input bytes and sampled live heap for every combination.
+The generator writes only `matrix-parquet/build/layout-benchmarks` (about 19 MB); `compareLayouts`
+fails with `Run src/test/python/generate_benchmarks.py first` if those inputs are missing. The same
+property also enables `wideMatrixWriteThroughput`, which needs no generated input. The optional
+test checks returned counts and last IDs and emits per-run time, exact input bytes and sampled live
+heap for every combination.
