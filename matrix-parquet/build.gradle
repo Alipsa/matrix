@@ -49,10 +49,32 @@ dependencies {
 }
 
 test {
-    ['parquet.baseline', 'parquet.layoutBenchmark', 'parquet.datasetBenchmark', 'parquet.benchmarkRows',
-        'parquet.captureLegacy'].each { key ->
+    ['parquet.baseline', 'parquet.layoutBenchmark', 'parquet.datasetBenchmark', 'parquet.benchmarkRows'].each { key ->
         def value = providers.gradleProperty(key).orNull
         if (value != null) { systemProperty key, value }
+    }
+    // ParquetLegacyCaptureTest rewrites checked-in fixtures, so a stray property (for example in
+    // ~/.gradle/gradle.properties) must not enable it: require an explicit --tests filter naming it.
+    String captureLegacy = providers.gradleProperty('parquet.captureLegacy').orNull
+    if (captureLegacy != null) {
+        List<String> requestArgs = gradle.startParameter.taskRequests.collectMany { it.args }
+        boolean captureSelected = requestArgs.withIndex().any { String arg, int index ->
+            (arg == '--tests' && requestArgs[index + 1]?.contains('ParquetLegacyCaptureTest')) ||
+                (arg.startsWith('--tests=') && arg.contains('ParquetLegacyCaptureTest'))
+        }
+        String captureWarning = null
+        if (captureSelected) {
+            systemProperty 'parquet.captureLegacy', captureLegacy
+            if (captureLegacy == 'true') {
+                captureWarning = 'parquet.captureLegacy=true: ParquetLegacyCaptureTest will rewrite fixtures in ' +
+                    'matrix-parquet/src/test/resources/optimized; check git status afterwards.'
+            }
+        } else {
+            captureWarning = 'Ignoring parquet.captureLegacy: it is only honored together with ' +
+                '--tests ParquetLegacyCaptureTest because that test rewrites checked-in fixtures.'
+        }
+        // Warn at execution time so the message also appears when the configuration cache is reused.
+        if (captureWarning != null) { doFirst { Task task -> task.logger.warn(captureWarning) } }
     }
     // Million-row benchmarks peak near 2 GB live heap; ordinary runs keep the default heap.
     boolean benchmarkEnabled = ['parquet.baseline', 'parquet.layoutBenchmark', 'parquet.datasetBenchmark'].any { key ->

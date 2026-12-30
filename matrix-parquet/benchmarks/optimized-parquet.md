@@ -59,12 +59,17 @@ Gradle property; `matrix-parquet/build.gradle` forwards it to the test JVM as a 
 | `-Pparquet.layoutBenchmark=true` | `ParquetLayoutBenchmarkTest` (needs generated inputs, below) | unset (skipped) |
 | `-Pparquet.benchmarkRows=<n>` | Row count for `ParquetReadBenchmarkTest` | `1000000` |
 | `-Pparquet.benchmarkHeap=<size>` | Test JVM max heap while any benchmark property above is `true` | `4g` |
+| `-Pparquet.captureLegacy=true` | `ParquetLegacyCaptureTest`, only together with `--tests ParquetLegacyCaptureTest`; it **rewrites checked-in fixtures** (see [the plan](../req/optimized-parquet-plan.md)) | unset (skipped; ignored with a warning without that filter) |
 
 The million-row benchmarks need more than the default test heap; the mixed workload peaks near
 2 GB of sampled live heap. When `parquet.baseline`, `parquet.layoutBenchmark` or
 `parquet.datasetBenchmark` is `true`, the build raises the test heap to `parquet.benchmarkHeap`
 (4 GiB by default, as used for the published measurements). Ordinary test runs keep Gradle's
 default heap.
+
+Always combine a benchmark property with a `--tests` filter, as in the commands below. Without
+one, the whole module suite runs as well, and `-Pparquet.baseline=true` also runs
+`ParquetBaselineTest`, which always uses 1,000,000 rows and ignores `parquet.benchmarkRows`.
 
 Run from the repository root with JDK 21. `--rerun` repeats the measurement even when Gradle
 considers the test task up to date:
@@ -149,7 +154,7 @@ CDC has a larger file here. The independent page-index test isolates page prunin
 
 Reproduce with pinned PyArrow 21.0.0 (heap and properties as described in [Reproduction](#reproduction)).
 The generator asserts the PyArrow version. Use a Python version that PyArrow 21.0.0 publishes
-wheels for (for example 3.12; there are no wheels for 3.15), in a virtual environment outside the
+wheels for (CPython 3.9–3.13; for example 3.12), in a virtual environment outside the
 repository:
 
 ```bash

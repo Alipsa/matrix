@@ -734,8 +734,10 @@ values and Matrix metadata and are reread by Java. CI runs these checks in
 recorded in src/test/resources/optimized/README.md.
 
 Original-writer capture was originally run with an init script setting test system property
-`parquet.captureLegacy=true`. The build now forwards that Gradle property, so run from the
-repository root:
+`parquet.captureLegacy=true`. The build now forwards that Gradle property, but only when the same
+command has a `--tests` filter naming `ParquetLegacyCaptureTest`. Otherwise it ignores the property
+with a warning, so a stray setting (for example in `~/.gradle/gradle.properties`) cannot rewrite
+fixtures during an ordinary build. Run from the repository root:
 
 ```bash
 ./gradlew :matrix-parquet:test --tests ParquetLegacyCaptureTest -Pparquet.captureLegacy=true --rerun --console=plain
@@ -743,8 +745,9 @@ repository root:
 
 The test overwrites the checked-in `src/test/resources/optimized/matrix-0.7-date-units.parquet` and
 `matrix-0.7-metadata.parquet` fixtures. It needs full git history containing the pinned revision
-(a shallow clone fails `git show`). Afterwards, `git status` must show no fixture changes; a
-difference means the capture is no longer byte-for-byte reproducible. The capture compiles the
+(in a shallow clone `git show` fails, and the assertion message includes git's error).
+Afterwards, `git status` must show no fixture changes; a difference means the capture is no
+longer byte-for-byte reproducible. The capture compiles the
 writer/value helper at b2095159664b34ce426685c387adf0bccdb33e01 together in an isolated loader.
 The byte[] hypothesis was corrected by this end-to-end experiment: this pinned writer throws
 InvalidSchemaException and cannot produce a valid byte[] fixture. The checked-in `[B` text footer

@@ -27,9 +27,13 @@ class ParquetLegacyCaptureTest {
       List<String> sources = ['ParquetValueWriter', 'MatrixParquetWriter'].collect { name ->
         String path = "matrix-parquet/src/main/groovy/se/alipsa/matrix/parquet/${name}.groovy"
         def process = new ProcessBuilder('git', 'show', "$REVISION:$path").start()
-        String source = process.inputStream.getText('UTF-8')
-        assertEquals(0, process.waitFor())
-        source
+        def out = new ByteArrayOutputStream()
+        def err = new ByteArrayOutputStream()
+        process.waitForProcessOutput(out, err)
+        assertEquals(0, process.exitValue(),
+            "git show $REVISION:$path failed; full git history is required (a shallow clone cannot show it): " +
+                err.toString('UTF-8').trim())
+        out.toString('UTF-8')
       }
       Set<String> imports = []
       List<String> bodies = sources.collect { source ->
