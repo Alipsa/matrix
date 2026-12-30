@@ -127,6 +127,9 @@ External prerequisites are based on actual enabled `@Tag('external')` test metho
 - Dedicated BigQuery checks additionally require ADC, `GOOGLE_CLOUD_PROJECT` and a
   running Docker daemon. The release task excludes flaky tests; the existing
   `externalTest` task remains unchanged.
+- SQL real-database tests (`RealDatabaseExternalTest`) are mapped with no requirements:
+  `:matrix-sql:test` always excludes `external`, so a release build never runs them. They run
+  only through the separate `:matrix-sql:externalTest -PsqlTestDatabases=...` task.
 - Current BOM API tests have no external-tagged credentialed Sheets or remote dataset
   tests. A BOM/all-only release adds neither ADC nor dataset probes.
 
