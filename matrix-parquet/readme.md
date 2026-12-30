@@ -1,7 +1,7 @@
 # Matrix Parquet
 
 Read and write Apache Parquet from Groovy/Java Matrix applications on JDK 21. This development
-version targets **0.8.0** and uses parquet-java 1.18.1. Include `matrix-core` and Groovy alongside
+version targets **0.8.0** and uses parquet-java 1.18.2. Include `matrix-core` and Groovy alongside
 `matrix-parquet` in your application. To test this checkout, run `./gradlew :matrix-parquet:test`.
 
 ## Optimized Parquet and selective reads
@@ -33,7 +33,10 @@ Projection accepts top-level fields in output order. Filter-only columns are rea
 `Predicates.eq/ne/lt/le/gt/ge` have Number, String, Boolean, LocalDate, LocalDateTime, Instant,
 LocalTime and byte[] overloads. Use `isNull`, `isNotNull`, `and`, `or` and `not` for composition.
 Values must match the file's logical schema. Unrepresentable numeric bounds, fractional integer values, NaN/Infinity, lossy decimal
-rescaling, and finer timestamp/time bounds use exact residual evaluation instead of pushdown.
+rescaling, finer timestamp/time bounds, and literal column names containing dots (for example `a.b`) use exact residual evaluation
+instead of pushdown. A dotted predicate column is always a literal top-level field name, never a nested
+path, so it is never treated as struct `a`/child `b` and provides no pruning; other pushable conjuncts
+in an `and` still prune independently.
 For example, `Predicates.gt('i', 1.5G)` on an integer column correctly selects integers 2 and above.
 An `and` can still push its safe child; `or` requires both children to be safe supersets, and `not`
 is always residual.
@@ -211,6 +214,22 @@ are unsupported. Character and enums become String (`name()` for enums).
 ZonedDateTime/OffsetDateTime/custom objects require explicit conversion to Instant/String/Map.
 Date/Timestamp subclasses must share a single encoding policy; mixed units fail before output.
 
+Parquet DATE stores a signed INT32 epoch day. Supported dates span `Integer.MIN_VALUE` through
+`Integer.MAX_VALUE` epoch days inclusive, i.e. `-5877641-06-23` through `+5881580-07-11`. Values outside
+that range fail before writing with a contextual `IllegalArgumentException` (column/nested path, row,
+value and the supported range) rather than wrapping to an unrelated date; supported dates round-trip
+exactly.
+
+```groovy
+import java.time.LocalDate
+import se.alipsa.matrix.core.Matrix
+import se.alipsa.matrix.parquet.MatrixParquetWriter
+
+// Epoch day 2147483648 (= +5881580-07-12) is one day past the INT32 range and is rejected:
+def overflow = Matrix.builder().types(LocalDate).columns(d: [LocalDate.ofEpochDay(2147483648L)]).build()
+MatrixParquetWriter.writeBytes(overflow) // throws IllegalArgumentException: ... DATE overflows ... 'd' ... row 0 ...
+```
+
 Object and abstract/interface declarations scan every non-null value, check assignability and
 infer one encoding; canonical metadata replaces the supertype. Concrete declarations require
 instance-compatible values and a single runtime encoding policy. Mixed numeric classes need
@@ -223,6 +242,26 @@ uniform, then inference. Nested logical paths use `.element`, `.key`, `.value`, 
 names (for example `nested.element.amount`). With inference disabled every decimal needs settings.
 All-null BigDecimal infers `(1, 0)`. There is no DOUBLE fallback. Explicit decimal conversion obeys
 roundingMode. See [migration notes](release.md) for changed 0.7.x behavior.
+
+`decimalMeta` keys are raw dotted logical paths and apply to BigDecimal and BigInteger leaves alike,
+at top level and nested (LIST element, MAP key/value, STRUCT field). BigInteger settings require scale
+`0` and a precision large enough for every value; invalid nested settings fail before output instead of
+being ignored. A key that matches more than one decimal field (for example `v.element` matching both a
+literal `v.element` column and an element inside LIST `v`) is rejected as ambiguous.
+
+```groovy
+import java.math.BigInteger
+import se.alipsa.matrix.core.Matrix
+import se.alipsa.matrix.parquet.MatrixParquetWriter
+
+// LIST element: an explicit DECIMAL(20, 0) BigInteger element, not the inferred width.
+def list = Matrix.builder().types(List).columns(v: [[new BigInteger('12345')]]).build()
+MatrixParquetWriter.builder(list).decimalMeta(['v.element': [20, 0] as int[]]).write(new File('list.parquet'))
+
+// MAP key: a DECIMAL(20, 0) BigInteger key is accepted and applied.
+def keyed = Matrix.builder().types(Map).columns(m: [[(new BigInteger('12345678901234567890')): 'a']]).build()
+MatrixParquetWriter.builder(keyed).decimalMeta(['m.key': [20, 0] as int[]]).write(new File('map.parquet'))
+```
 
 Nested collections with different concrete implementations share one LIST/MAP policy. Map values
 with different logical policies become STRUCT fields and therefore require String keys. Maps in
@@ -283,9 +322,12 @@ data.write([timestampUnit: 'NANOS'], new File('timestamps.parquet'))
 
 ## CDC output, tests and benchmarks
 
-Native CDC writing is deferred: [parquet-java #3818](https://github.com/apache/parquet-java/pull/3818)
-was open/unmerged when checked on 2026-10-17. Tuning pages/row groups is not CDC. For CDC output,
-rewrite with PyArrow and preserve metadata:
+Native CDC writing is deferred until a stable upstream release contains it: parquet-java
+[CDC support (#3818)](https://github.com/apache/parquet-java/pull/3818) is merged (2026-11-25, commit
+`71cb91e6`), but as of 2026-12-30 no stable release on Maven Central contains it — the latest stable
+1.18.2 (released 2026-11-11, before the merge) lacks the CDC API, and 1.19.0 is only a prerelease
+(RC11). Matrix targets stable releases only and does not vendor the chunker or depend on snapshots/RCs.
+Tuning pages/row groups is not CDC. For CDC output, rewrite with PyArrow and preserve metadata:
 
 ```bash
 python3 -m venv /tmp/matrix-parquet-fixtures

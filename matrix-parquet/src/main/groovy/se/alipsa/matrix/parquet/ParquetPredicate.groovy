@@ -104,6 +104,10 @@ final class ParquetPredicate {
       return operation == 'or' ? FilterApi.or(predicates[0], predicates[1]) : null
     }
     TypeCheck.validate(this, schema)
+    // FilterApi.column splits dotted names into nested paths, but Matrix predicate columns are
+    // literal top-level field names, so a dotted name can never be pushed down; the residual
+    // filter decides. See req/v0.8.0-polish.md section 1.
+    if (column.contains('.')) { return null }
     PrimitiveType field = schema.getType(column).asPrimitiveType()
     def logical = field.logicalTypeAnnotation
     if (operation in [KEY_NE, IS_NOT_NULL]) { return null }
@@ -173,7 +177,7 @@ final class ParquetPredicate {
       return field.primitiveTypeName == PrimitiveType.PrimitiveTypeName.INT32 ? (Object) unscaled.intValueExact() :
           field.primitiveTypeName == PrimitiveType.PrimitiveTypeName.INT64 ? (Object) unscaled.longValueExact() : unscaled
     }
-    if (value instanceof LocalDate) { return Math.toIntExact(value.toEpochDay()) }
+    if (value instanceof LocalDate) { return TemporalUnits.epochDays(value) }
     if (logical instanceof LogicalTypeAnnotation.TimeLogicalTypeAnnotation) {
       long nanos = ((LocalTime) value).toNanoOfDay()
       long divisor = logical.unit == LogicalTypeAnnotation.TimeUnit.MILLIS ? 1_000_000L : logical.unit == LogicalTypeAnnotation.TimeUnit.MICROS ? 1000L : 1L

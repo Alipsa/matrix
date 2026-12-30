@@ -47,6 +47,9 @@ final class ColumnTypePolicy {
       } else if (value instanceof Timestamp) {
         try { TemporalUnits.epochUnits(((Timestamp) value).toInstant(), unit) }
         catch (ArithmeticException failure) { throw new IllegalArgumentException("Column '$name', row $row: Timestamp overflows epoch $unit", failure) }
+      } else if (value instanceof LocalDate || value instanceof java.sql.Date) {
+        try { value instanceof LocalDate ? TemporalUnits.epochDays((LocalDate) value) : TemporalUnits.epochDays((java.sql.Date) value) }
+        catch (ArithmeticException failure) { throw new IllegalArgumentException("Column '$name', row $row: DATE overflows the supported INT32 epoch-day range", failure) }
       }
       Class current = policyType(value.getClass())
       if (current == null || (policy != null && policy != current)) {
@@ -113,5 +116,48 @@ final class ColumnTypePolicy {
       }
     }
     [left + scale, scale] as int[]
+  }
+
+  /**
+   * Infers the {@code [precision, 0]} metadata of BigInteger values: enough precision for the
+   * absolute value of every non-null entry, and at least one digit.
+   *
+   * @param values the BigInteger values (nulls and other types are skipped)
+   * @return inferred {@code [precision, 0]} metadata
+   */
+  static int[] inferBigIntegerPrecision(List<?> values) {
+    [bigIntegerDigits(values), 0] as int[]
+  }
+
+  /**
+   * Validates an explicit BigInteger {@code [precision, scale]} setting against the leaf values:
+   * the scale must be zero and the precision must hold every non-null value.
+   *
+   * @param path the raw dotted logical path used in diagnostics
+   * @param meta the explicit {@code [precision, scale]} setting
+   * @param values the BigInteger values (nulls and other types are skipped)
+   * @throws IllegalArgumentException if the scale is nonzero or the precision is too small
+   */
+  static void validateBigInteger(String path, int[] meta, List<?> values) {
+    if (meta[1] != 0) {
+      throw new IllegalArgumentException(
+          "decimalMeta['$path'] scale must be 0 for BigInteger columns but was ${meta[1]}")
+    }
+    int requiredPrecision = bigIntegerDigits(values)
+    if (meta[0] < requiredPrecision) {
+      throw new IllegalArgumentException(
+          "decimalMeta['$path'] precision (${meta[0]}) is too small to hold the data in this " +
+          "column (requires at least $requiredPrecision digits)")
+    }
+  }
+
+  private static int bigIntegerDigits(List<?> values) {
+    int maxDigits = 1
+    values.each { value ->
+      if (value instanceof BigInteger) {
+        maxDigits = Math.max(maxDigits, ((BigInteger) value).abs().toString().length())
+      }
+    }
+    maxDigits
   }
 }

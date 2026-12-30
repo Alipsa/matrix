@@ -5,6 +5,36 @@
 
 - Built with Groovy 6.0.2. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.
 
+December polish (v0.8.0 review findings):
+
+- Fix filters on literal column names containing dots. A predicate on a column whose name contains `.`
+  (for example `a.b`) now returns the correct rows. The reader previously handed such names to the
+  Parquet filter API, which splits dots into nested-path separators, so a literal `a.b` column could be
+  matched against struct `a`/child `b` (or not at all) and return the wrong rows. Dotted-name predicates
+  are now residual-only and provide no row-group or page-index pruning; the residual filter still decides
+  the returned rows exactly, and other pushable conjuncts in an `AND` still prune independently. A file
+  containing both a literal `a.b` column and a struct `a` with child `b` no longer collides.
+- Honor nested `decimalMeta` for `BigInteger`. Explicit precision/scale settings now apply to `BigInteger`
+  leaves at every path (top-level column, LIST element, MAP key, MAP value and STRUCT field), not only at
+  the top level. Invalid nested settings that were previously ignored now fail before any output is
+  created: a nonzero scale, or a precision too small to hold every value, is rejected with the logical
+  path and the offending precision/scale. Valid `BigInteger` MAP-key settings such as
+  `.decimalMeta(['m.key': [20, 0] as int[]])`, previously rejected as unknown/non-decimal, are now
+  accepted and applied. LIST elements work the same way, e.g. `.decimalMeta(['v.element': [20, 0] as int[]])`.
+  There is still no maximum precision; the existing `0 < precision` and `0 <= scale <= precision` rules
+  apply to nested paths too. A supplied raw dotted metadata key that matches more than one decimal field
+  (for example `v.element` matching both a literal `v.element` column and an element inside LIST `v`) now
+  fails as ambiguous before any setting is applied, naming the key and the distinct fields, rather than
+  applying the setting to both or silently preferring one.
+- Reject DATE epoch-day overflow. Parquet DATE stores a signed INT32 epoch day. `LocalDate` and
+  `java.sql.Date` values outside `Integer.MIN_VALUE`..`Integer.MAX_VALUE` epoch days
+  (`-5877641-06-23` through `+5881580-07-11`) now fail before writing with a contextual
+  `IllegalArgumentException` (column/nested path, row, value and the supported range) instead of silently
+  wrapping to an unrelated date. Supported dates round-trip exactly.
+- Upgrade dependencies
+  - org.apache.parquet:parquet-column 1.18.1 -> 1.18.2
+  - org.apache.parquet:parquet-hadoop 1.18.1 -> 1.18.2
+
 Add CDC/page-index interoperability fixtures; a column-oriented row-group reader; typed predicates,
 projection, limits and closeable batches; strict sharded datasets with bounded parallel decoding;
 HTTP range reads; Hub dataset URI resolution; and shared writer tuning. Local files and byte arrays
@@ -44,6 +74,9 @@ Complete defaults, supported types and end-to-end examples are in [the module gu
 | Concrete Date column mixing Date/Timestamp or sql.Date/Timestamp | Validation error before writing | Runtime encoding policies differ; normalize every value to one supported temporal class before writing |
 | All-null Object column | STRING/BINARY with canonical String metadata | Retain current text schema behavior; reads back as String-typed column |
 | Mixed/unsupported Object column or other custom types | Contextual validation error before writing | Name the first offending row/class; explicitly normalize values or map to String |
+| Predicate on a literal column name containing a dot (e.g. `a.b`) | Returns the correct rows; dotted-name predicates are residual-only | No row-group/page-index pruning for dotted names; other pushable conjuncts in an `AND` still prune independently; a literal `a.b` is never treated as struct `a`/child `b` |
+| Nested `decimalMeta` for `BigInteger`; ambiguous raw dotted metadata keys | Nested settings honored at every leaf path; invalid settings and ambiguous keys fail before output | Previously ignored invalid nested settings now fail; valid `BigInteger` MAP-key settings are now accepted; a BigDecimal write whose raw dotted key previously applied the same setting to a top-level column and a nested path now fails as ambiguous — rename the dotted column or the nested key to disambiguate |
+| DATE outside the signed INT32 epoch-day range (`-5877641-06-23`..`+5881580-07-11`) | Fails before writing with column/path, row, value and range | Rejected instead of wrapping to an unrelated date; supported dates round-trip exactly |
 
 Unknown metadata class names are never loaded and fall back to physical/logical schema inference.
 Incompatible metadata declarations also fall back rather than creating falsely typed columns.
@@ -73,8 +106,15 @@ validation, secure read spooling, bounded cross-platform glob parsing, weak-ETag
 legacy MAP layouts, and indexed column access in the write loop; dead reader/POJO paths were removed.
 A null `timestampUnit` option-map entry now means the MICROS default.
 
-Native CDC writing remains deferred to upstream parquet-java #3818; the Python rewrite preserves
-custom metadata. Hadoop stays as a runtime dependency because codec initialization still loads it.
+Native CDC writing remains deferred to a stable upstream release. Upstream parquet-java
+[CDC support (#3818)](https://github.com/apache/parquet-java/pull/3818) is merged (2026-11-25, commit
+`71cb91e6`, API `ContentDefinedChunkingOptions` / `withContentDefinedChunking()`), but as of 2026-12-30
+no stable release on Maven Central contains it: the latest stable,
+[1.18.2](https://github.com/apache/parquet-java/releases/tag/apache-parquet-1.18.2) (released 2026-11-11,
+before the merge), lacks the CDC API, and [1.19.0](https://github.com/apache/parquet-java/releases) is
+only available as a prerelease (RC11). Matrix targets stable releases only and does not vendor the
+chunker or depend on snapshots/RCs; the Python rewrite preserves custom metadata. Hadoop stays as a
+runtime dependency because codec initialization still loads it.
 
 ## v0.7.0, 2026-09-22
 - SPI `inferPrecisionAndScale` parsing is now strict: Boolean values and trimmed, case-insensitive `true`/`false` strings are accepted; former truthy inputs are rejected.

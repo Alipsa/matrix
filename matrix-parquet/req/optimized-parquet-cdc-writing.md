@@ -1,9 +1,11 @@
 # Content-defined chunking (CDC) writing: requirements and plan
 
-Status date: 2026-10-17. Scope: native CDC output from `MatrixParquetWriter`, so Matrix can write
-Hugging Face "optimized" Parquet (CDC + page indexes) without a Python rewrite step. This follows
-up on item 5.2 of [optimized-parquet-plan.md](optimized-parquet-plan.md), which deferred native
-CDC until a supported parquet-java release exposes it.
+Status date: 2026-12-30 (upstream state in §1.1 rechecked; native CDC writing remains deferred — no
+stable parquet-java release on Maven Central contains #3818 as of this date). Scope: native CDC output
+from `MatrixParquetWriter`, so Matrix can write Hugging Face "optimized" Parquet (CDC + page indexes)
+without a Python rewrite step. This follows up on item 5.2 of
+[optimized-parquet-plan.md](optimized-parquet-plan.md), which deferred native CDC until a supported
+parquet-java release exposes it.
 
 ## 1. Background
 
@@ -15,18 +17,19 @@ those pages between revisions
 Parquet; readers need no changes. matrix-parquet 0.8.0 already reads CDC files and writes page
 indexes by default.
 
-### 1.1 Upstream state (verified 2026-10-17)
+### 1.1 Upstream state (rechecked 2026-12-30)
 
 | Item | State | Relevance |
 |---|---|---|
-| parquet-java release | 1.18.1 is the latest on Maven Central; 1.19.0 is at rc9 (2026-09-16) and not published | Matrix pins `v_parquet = "1.18.1"` in `gradle/libs.versions.toml`; no CDC API exists in it |
+| parquet-java release | 1.18.2 is the latest stable on Maven Central (released 2026-11-11); 1.19.0 is only a prerelease (RC11) and is not published as stable | Matrix pins `v_parquet = "1.18.2"` in `gradle/libs.versions.toml`; 1.18.2 has no CDC API, so the stable-release gate is unmet |
 | [apache/parquet-java#3817](https://github.com/apache/parquet-java/issues/3817) | Open feature request | Tracking issue |
-| [apache/parquet-java#3818](https://github.com/apache/parquet-java/pull/3818) | Open, no reviews yet, last updated 2026-10-17; targets the main branch, not 1.19.0 | Ports Arrow C++/arrow-rs chunker; adds `CdcOptions` and `ParquetWriter.Builder.withContentDefinedChunking(CdcOptions)`, marked EXPERIMENTAL and off by default |
+| [apache/parquet-java#3818](https://github.com/apache/parquet-java/pull/3818) | Merged 2026-11-25 (commit `71cb91e6`); contained only in the 1.19.0 RC11 prerelease, not in any stable release | Ports the Arrow C++/arrow-rs chunker; adds `ContentDefinedChunkingOptions` and `ParquetWriter.Builder.withContentDefinedChunking()` (plus an options overload), marked EXPERIMENTAL and off by default. Dictionary fallback is unchanged by CDC |
 | Arrow C++ / PyArrow | CDC since 21.0.0 ([apache/arrow#45750](https://github.com/apache/arrow/issues/45750)) | Reference implementation and interop oracle |
 | [apache/arrow#51685](https://github.com/apache/arrow/pull/51685) | Merged 2026-10-12, after Arrow 26.0.0 (2026-10-09) | Arrow ≤ 26 restarts the chunker for every row group; later Arrow, arrow-rs and #3818 keep the state across row groups within a file |
 
-Facts from #3818 that this plan relies on. Recheck them against the merged and released code
-(task 1.3):
+Facts below were taken from the #3818 proposal and must be re-confirmed against the merged code and
+the gating stable release (task 1.3) before any CDC implementation; the merged PR reports dictionary
+fallback is unchanged, so the earlier "CDC changes dictionary fallback" note is removed.
 
 - Defaults: `minChunkSize` 256 KiB, `maxChunkSize` 1 MiB, `normLevel` 0, as in Arrow.
 - Validation: `minChunkSize >= 0` and `maxChunkSize > minChunkSize`, and the derived mask must be
@@ -34,8 +37,10 @@ Facts from #3818 that this plan relies on. Recheck them against the merged and r
 - One chunker per leaf column. Definition and repetition levels are hashed, and cuts happen only
   at `repetitionLevel == 0`, so a page never splits a nested record.
 - The page-size, value-count and row-count limits still apply, counted from the start of the page.
-- With CDC on, dictionary fallback is decided by dictionary size rather than by parquet-java's
-  first-page compression check. All-null column chunks get an empty dictionary page.
+- Dictionary fallback is unchanged by CDC: parquet-java's existing first-page compression check still
+  decides it. (The #3818 proposal once suggested fallback would instead be decided by dictionary size;
+  the merged PR states fallback is unchanged. Re-confirm in the gating release.) All-null column chunks
+  still get an empty dictionary page.
 - Boundaries match Arrow C++ for the same physical values. Arrow types hashed at their own width
   (narrow integers, decimals, dictionary arrays) chunk differently.
 - Upstream reports 12–30% extra write time.
@@ -49,7 +54,8 @@ Facts from #3818 that this plan relies on. Recheck them against the merged and r
 - R1. CDC is opt-in, and it is off by default. Output with CDC off must stay byte-identical to the
   0.8.0 writer for the same inputs and options.
 - R2. Expose CDC through Matrix-owned types on `ParquetWriteOptions`,
-  `MatrixParquetWriter.WriterBuilder` and the SPI option map. Do not expose parquet-java types (`CdcOptions`) in public signatures; the
+  `MatrixParquetWriter.WriterBuilder` and the SPI option map. Do not expose parquet-java types
+  (`ContentDefinedChunkingOptions`) in public signatures; the
   `compileConsumerApi` probe must keep compiling without parquet-java/Hadoop.
 - R3. Parameters: `minChunkSize` (long, default 262144), `maxChunkSize` (long, default 1048576),
   `normLevel` (int, default 0). The defaults must equal the upstream defaults of the release
@@ -140,10 +146,10 @@ the existing case-insensitive normalisation, and null values keep the defaults, 
 
 ### 3.2 Writer integration
 
-`MatrixParquetWriter.configureWriter` maps the options to
-`withContentDefinedChunking(CdcOptions.builder()...build())` when they are enabled and passes
-`null` otherwise. This one shared method already serves the file and bytes paths. Atomic
-replacement, permission handling and symlink resolution are unchanged.
+`MatrixParquetWriter.configureWriter` maps the options to the merged upstream
+`withContentDefinedChunking(...)` overload that takes a `ContentDefinedChunkingOptions` when they are
+enabled, and leaves CDC unset otherwise. This one shared method already serves the file and bytes
+paths. Atomic replacement, permission handling and symlink resolution are unchanged.
 
 ### 3.3 Optional preset (decision 6.3)
 
@@ -154,8 +160,8 @@ documented as exactly that; codec and row-group settings stay the caller's choic
 
 | Alternative | Reason |
 |---|---|
-| Port the chunker into Matrix | Needs per-column page-boundary control inside `ColumnWriteStore`/`ColumnWriterBase`, which is not public API in 1.18.1; duplicates upstream maintenance |
-| Depend on a fork or snapshot of #3818 | Unreleased, EXPERIMENTAL, may change; unsuitable for a published library |
+| Port the chunker into Matrix | Needs per-column page-boundary control inside `ColumnWriteStore`/`ColumnWriterBase`, which is not public API in 1.18.2; duplicates upstream maintenance |
+| Depend on a fork, snapshot or RC of #3818 | Not in any stable Maven Central release; EXPERIMENTAL, may change; unsuitable for a published library |
 | Arrow Java / JNI writer | Native dependency and a different value model; not verified to expose CDC options |
 | PyArrow subprocess | Contradicts the no-mandatory-Python rule; stays as documented manual rewrite |
 
@@ -172,7 +178,7 @@ documented as exactly that; codec and row-group settings stay the caller's choic
   in this document is enough until then.
 - 1.3 [ ] Gate: CDC is in a parquet-java release published on Maven Central. Before upgrading,
   confirm in that release:
-  - the `CdcOptions` and builder API names;
+  - the `ContentDefinedChunkingOptions` and builder API names;
   - the defaults and validation rules from 1.1;
   - the cross-row-group behaviour;
   - the dictionary-fallback behaviour;
