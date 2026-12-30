@@ -57,10 +57,23 @@ test {
     // ~/.gradle/gradle.properties) must not enable it: require an explicit --tests filter naming it.
     String captureLegacy = providers.gradleProperty('parquet.captureLegacy').orNull
     if (captureLegacy != null) {
-        List<String> requestArgs = gradle.startParameter.taskRequests.collectMany { it.args }
-        boolean captureSelected = requestArgs.withIndex().any { String arg, int index ->
-            (arg == '--tests' && requestArgs[index + 1]?.contains('ParquetLegacyCaptureTest')) ||
-                (arg.startsWith('--tests=') && arg.contains('ParquetLegacyCaptureTest'))
+        // Gradle applies --tests to the task named just before it, so only count a filter that follows
+        // a request selecting this task (':matrix-parquet:test', 'matrix-parquet:test' or 'test').
+        Set<String> thisTask = [':matrix-parquet:test', 'matrix-parquet:test', 'test'] as Set<String>
+        boolean captureSelected = false
+        gradle.startParameter.taskRequests.each { request ->
+            String currentTask = null
+            List<String> args = request.args
+            for (int i = 0; i < args.size(); i++) {
+                String arg = args[i]
+                String filter = arg == '--tests' ? (i + 1 < args.size() ? args[++i] : null) :
+                    arg.startsWith('--tests=') ? arg.substring('--tests='.length()) : null
+                if (filter != null) {
+                    if (currentTask in thisTask && filter.contains('ParquetLegacyCaptureTest')) { captureSelected = true }
+                } else if (!arg.startsWith('-')) {
+                    currentTask = arg
+                }
+            }
         }
         String captureWarning = null
         if (captureSelected) {
