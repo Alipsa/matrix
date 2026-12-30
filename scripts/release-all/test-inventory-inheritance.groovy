@@ -1,5 +1,6 @@
 #!/usr/bin/env groovy
 import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
 import java.nio.file.Files
 
 File root = new File(args ? args[0] : '.').canonicalFile
@@ -86,11 +87,19 @@ try {
   List<String> modules = root.listFiles().findAll { it.directory && it.name.startsWith('matrix-') && it.name != 'matrix-examples' }.collect { ':' + it.name }
   assert !modules.empty
   manifest.text = JsonOutput.toJson([verificationScope: modules])
+  // Collect every registered site across slow on/off (dedicated BigQuery included) so the
+  // mapping cannot keep entries for deleted, renamed, disabled or untagged tests.
+  String prefix = 'External prerequisite triggered by '
+  Set<String> triggered = []
   [true, false].each { slow ->
     def result = scan(root, slow)
     assert result.code == 0: result.output
+    result.output.eachLine { String line -> if (line.startsWith(prefix)) triggered.add(line.substring(prefix.length())) }
   }
-  println 'Inheritance inventory checks passed: untagged helpers, ancestor tags, disabled bases, generic Java bases, qualified/imported library names, composed tags, interface trees/diamonds/cycles and all repository modules with slow tests on/off.'
+  Set<String> mapped = (new JsonSlurper().parse(new File(root, 'scripts/release-all/external-requirements.json')) as Map).keySet()
+  Set<String> stale = mapped - triggered
+  assert stale.empty: "Stale external-requirements.json entries match no enabled external-tagged test: ${stale.sort()}"
+  println 'Inheritance inventory checks passed: untagged helpers, ancestor tags, disabled bases, generic Java bases, qualified/imported library names, composed tags, interface trees/diamonds/cycles and all repository modules with slow tests on/off; no stale mapping entries.'
 } finally {
   temporary.deleteDir()
 }

@@ -1,16 +1,24 @@
 name: External test inventory
 
 # releaseAll.sh maps every enabled @Tag('external') test to its release prerequisites through
-# scripts/release-all/external-requirements.json, and an unmapped test blocks release preflight.
-# The Combined release tools workflow only runs for release-tooling changes, so check the
-# inventory whenever any module's test sources change.
+# scripts/release-all/external-requirements.json; an unmapped test blocks release preflight.
+# The Combined release tools workflow only runs for release-tooling changes (including the
+# inventory files themselves), so pull requests here only need the module test sources.
+# The push trigger re-checks main after merge, because this check is not a required status check.
 on:
   pull_request:
+    paths:
+      - 'matrix-*/src/test/**'
+      - '.github/actions/groovy-cli/**'
+      - '.github/workflows/external-test-inventory.yml'
+  push:
+    branches: [main]
     paths:
       - 'matrix-*/src/test/**'
       - 'scripts/release-all/external-inventory.groovy'
       - 'scripts/release-all/external-requirements.json'
       - 'scripts/release-all/test-inventory-inheritance.groovy'
+      - '.github/actions/groovy-cli/**'
       - '.github/workflows/external-test-inventory.yml'
   workflow_dispatch:
 
@@ -27,28 +35,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      # Same Groovy 6.0.0 CLI setup as the Combined release tools workflow.
-      - name: Prepare Groovy CLI
-        shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/release-cli/bin"
-          cat > "$RUNNER_TEMP/release-cli/pom.xml" <<'XML'
-          <project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>
-          <groupId>release.tools</groupId><artifactId>cli</artifactId><version>1</version>
-          <dependencies>
-          <dependency><groupId>org.apache.groovy</groupId><artifactId>groovy</artifactId><version>6.0.0</version></dependency>
-          <dependency><groupId>org.apache.groovy</groupId><artifactId>groovy-json</artifactId><version>6.0.0</version></dependency>
-          </dependencies></project>
-          XML
-          mvn -B -q -f "$RUNNER_TEMP/release-cli/pom.xml" org.apache.maven.plugins:maven-dependency-plugin:3.11.0:copy-dependencies -DoutputDirectory="$RUNNER_TEMP/release-cli/lib"
-          cat > "$RUNNER_TEMP/release-cli/bin/groovy" <<'SH'
-          #!/usr/bin/env bash
-          exec java -cp "$RUNNER_TEMP/release-cli/lib/*" groovy.ui.GroovyMain "$@"
-          SH
-          chmod +x "$RUNNER_TEMP/release-cli/bin/groovy"
-          echo "$RUNNER_TEMP/release-cli/bin" >> "$GITHUB_PATH"
-      # Scans every module (slow tests on and off, dedicated BigQuery included) and fails on any
-      # enabled external-tagged test missing from external-requirements.json.
+      - uses: ./.github/actions/groovy-cli
+      # Scans every module (slow tests on and off, dedicated BigQuery included). Fails on any enabled
+      # external-tagged test missing from external-requirements.json, and on mapping entries that no
+      # longer match an enabled external-tagged test.
       - name: Check external test inventory
         shell: bash
         run: groovy scripts/release-all/test-inventory-inheritance.groovy .

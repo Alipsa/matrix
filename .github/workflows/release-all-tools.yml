@@ -7,6 +7,7 @@ on:
       - 'releaseAll.sh'
       - 'scripts/release-all/**'
       - 'matrix-bom/verifyBomApi.sh'
+      - '.github/actions/groovy-cli/**'
       - '.github/workflows/release-all-tools.yml'
   workflow_dispatch:
 
@@ -36,26 +37,9 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y shellcheck
           fi
-      - name: Prepare Groovy CLI
-        shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/release-cli/bin"
-          cat > "$RUNNER_TEMP/release-cli/pom.xml" <<'XML'
-          <project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>
-          <groupId>release.tools</groupId><artifactId>cli</artifactId><version>1</version>
-          <dependencies>
-          <dependency><groupId>org.apache.groovy</groupId><artifactId>groovy</artifactId><version>6.0.0</version></dependency>
-          <dependency><groupId>org.apache.groovy</groupId><artifactId>groovy-json</artifactId><version>6.0.0</version></dependency>
-          <dependency><groupId>org.apache.groovy</groupId><artifactId>groovy-xml</artifactId><version>6.0.0</version></dependency>
-          </dependencies></project>
-          XML
-          mvn -B -f "$RUNNER_TEMP/release-cli/pom.xml" org.apache.maven.plugins:maven-dependency-plugin:3.11.0:copy-dependencies -DoutputDirectory="$RUNNER_TEMP/release-cli/lib"
-          cat > "$RUNNER_TEMP/release-cli/bin/groovy" <<'SH'
-          #!/usr/bin/env bash
-          exec java -cp "$RUNNER_TEMP/release-cli/lib/*" groovy.ui.GroovyMain "$@"
-          SH
-          chmod +x "$RUNNER_TEMP/release-cli/bin/groovy"
-          echo "$RUNNER_TEMP/release-cli/bin" >> "$GITHUB_PATH"
+      - uses: ./.github/actions/groovy-cli
+        with:
+          modules: groovy groovy-json groovy-xml
       - name: Verify portable helpers and workflow
         shell: bash
         run: |
