@@ -106,7 +106,7 @@ final class ParquetPredicate {
     TypeCheck.validate(this, schema)
     // FilterApi.column splits dotted names into nested paths, but Matrix predicate columns are
     // literal top-level field names, so a dotted name can never be pushed down; the residual
-    // filter decides. See req/v0.8.0-polish.md section 1.
+    // filter decides.
     if (column.contains('.')) { return null }
     PrimitiveType field = schema.getType(column).asPrimitiveType()
     def logical = field.logicalTypeAnnotation

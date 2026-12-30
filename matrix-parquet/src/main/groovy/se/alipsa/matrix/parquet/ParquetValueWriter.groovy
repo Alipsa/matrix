@@ -111,8 +111,8 @@ final class ParquetValueWriter {
       case Double, double -> group.append(fieldName, ((Number) value).doubleValue())
       case BigDecimal -> writeBigDecimalValue(group, fieldName, field, (BigDecimal) value, roundingMode, path, row)
       case Boolean, boolean -> group.append(fieldName, (boolean) value)
-      case LocalDate -> group.append(fieldName, checkedEpochDays((LocalDate) value, path, row))
-      case java.sql.Date -> group.append(fieldName, checkedEpochDays((java.sql.Date) value, path, row))
+      case LocalDate -> group.append(fieldName, checkedEpochDays(value, path, row))
+      case java.sql.Date -> group.append(fieldName, checkedEpochDays(value, path, row))
       case Time -> group.append(fieldName, timeToMillis((Time) value))
       case LocalDateTime -> group.append(fieldName, TemporalUnits.epochUnits(((LocalDateTime) value).atZone(getZoneId()).toInstant(), ((LogicalTypeAnnotation.TimestampLogicalTypeAnnotation) field.logicalTypeAnnotation).unit))
       case Timestamp -> group.append(fieldName, TemporalUnits.epochUnits(((Timestamp) value).toInstant(), ((LogicalTypeAnnotation.TimestampLogicalTypeAnnotation) field.logicalTypeAnnotation).unit))
@@ -136,33 +136,17 @@ final class ParquetValueWriter {
   }
 
   /**
-   * Narrows a {@link LocalDate} epoch day to the signed INT32 Parquet DATE storage, reporting a
-   * DATE-specific overflow diagnostic instead of the generic timestamp-overflow one.
+   * Narrows a {@link LocalDate} or {@link java.sql.Date} epoch day to the signed INT32 Parquet
+   * DATE storage, reporting the shared DATE-specific overflow diagnostic. Schema-time validation
+   * ({@link ColumnTypePolicy}) normally rejects such values first; this is a defensive second
+   * check that produces the identical message.
    */
-  private static int checkedEpochDays(LocalDate date, String path, int row) {
+  private static int checkedEpochDays(Object date, String path, int row) {
     try {
-      TemporalUnits.epochDays(date)
+      return date instanceof LocalDate ? TemporalUnits.epochDays((LocalDate) date) : TemporalUnits.epochDays((java.sql.Date) date)
     } catch (ArithmeticException failure) {
-      throw dateOverflow(path, row, date, failure)
+      throw TemporalUnits.dateOverflow(path, 'row', row, date, failure)
     }
-  }
-
-  /**
-   * Narrows a {@link java.sql.Date} epoch day to the signed INT32 Parquet DATE storage, reporting
-   * a DATE-specific overflow diagnostic instead of the generic timestamp-overflow one.
-   */
-  private static int checkedEpochDays(java.sql.Date date, String path, int row) {
-    try {
-      TemporalUnits.epochDays(date)
-    } catch (ArithmeticException failure) {
-      throw dateOverflow(path, row, date, failure)
-    }
-  }
-
-  private static IllegalArgumentException dateOverflow(String path, int row, Object date, ArithmeticException failure) {
-    new IllegalArgumentException(
-        "Column '$path', row $row: DATE value '$date' overflows the supported INT32 epoch-day range " +
-        '(Integer.MIN_VALUE..Integer.MAX_VALUE, -5877641-06-23..+5881580-07-11)', failure)
   }
 
   private static void writeBigDecimalValue(Group group, String fieldName, PrimitiveType field, BigDecimal value,

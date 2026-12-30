@@ -29,8 +29,16 @@ December polish (v0.8.0 review findings):
 - Reject DATE epoch-day overflow. Parquet DATE stores a signed INT32 epoch day. `LocalDate` and
   `java.sql.Date` values outside `Integer.MIN_VALUE`..`Integer.MAX_VALUE` epoch days
   (`-5877641-06-23` through `+5881580-07-11`) now fail before writing with a contextual
-  `IllegalArgumentException` (column/nested path, row, value and the supported range) instead of silently
-  wrapping to an unrelated date. Supported dates round-trip exactly.
+  `IllegalArgumentException` naming the column/nested path, the position, the offending value and the
+  supported range instead of silently wrapping to an unrelated date. A `java.sql.Date` is displayed
+  through its `toLocalDate()` value because `java.sql.Date.toString()` drops leading year digits
+  beyond four. Supported dates round-trip exactly.
+- Label nested validation positions accurately. Temporal overflow and mixed-type diagnostics for
+  nested values previously labelled the index within the flattened nested list as a `row`; they now
+  report the position's role: `row` for row-aligned lists (top-level columns and STRUCT fields of
+  row-aligned maps), `element` for LIST elements and `key`/`value` for flattened MAP samples. The
+  DATE overflow message additionally gained the offending value and the supported range. Top-level
+  messages are unchanged.
 - Upgrade dependencies
   - org.apache.parquet:parquet-column 1.18.1 -> 1.18.2
   - org.apache.parquet:parquet-hadoop 1.18.1 -> 1.18.2
@@ -55,7 +63,7 @@ Complete defaults, supported types and end-to-end examples are in [the module gu
 | FLOAT16 | Contextual unsupported-type error | No UTF-8 fallback; convert explicitly before reading |
 | External INT96 | Read-only UTC timestamp support, returned in reader zone or as compatible metadata type | Residual filters; writer never emits INT96 |
 | Unsigned integers | UINT8/16 → Integer, UINT32 → Long, UINT64 → BigInteger | Correct unsigned values; residual-only predicates |
-| Timestamp precision | LocalDateTime/Timestamp/Instant default to TIMESTAMP(MICROS), consistently truncating sub-microsecond digits; Instant.now() works on Linux/Windows | timestampUnit('NANOS') preserves precision within int64 range (1677-09-21 to 2262-04-11); out-of-range values of every temporal class fail before writing with column/row context; intentional exception to lossless-decimal default, bounded below 1 µs |
+| Timestamp precision | LocalDateTime/Timestamp/Instant default to TIMESTAMP(MICROS), consistently truncating sub-microsecond digits; Instant.now() works on Linux/Windows | timestampUnit('NANOS') preserves precision within int64 range (1677-09-21 to 2262-04-11); out-of-range values of every temporal class fail before writing with column/path and position context (Matrix row at top level, element/key/value position for nested validation); intentional exception to lossless-decimal default, bounded below 1 µs |
 | Dataset names | Directory name for directory reads; first filename without extension for lists/globs | matrixName overrides collected/batched names |
 | String-declared GString | CharSequence values accepted and converted to text | Other declared-type checks remain strict |
 | Nested type metadata | matrix.nestedTypes preserves canonical nested leaf classes; path segments escape `.` and `\` (`\.`, `\\`) so dotted names cannot collide | Older readers ignore key; missing/unknown/incompatible metadata retains inference; `decimalMeta` keys remain raw dotted paths |
@@ -76,7 +84,7 @@ Complete defaults, supported types and end-to-end examples are in [the module gu
 | Mixed/unsupported Object column or other custom types | Contextual validation error before writing | Name the first offending row/class; explicitly normalize values or map to String |
 | Predicate on a literal column name containing a dot (e.g. `a.b`) | Returns the correct rows; dotted-name predicates are residual-only | No row-group/page-index pruning for dotted names; other pushable conjuncts in an `AND` still prune independently; a literal `a.b` is never treated as struct `a`/child `b` |
 | Nested `decimalMeta` for `BigInteger`; ambiguous raw dotted metadata keys | Nested settings honored at every leaf path; invalid settings and ambiguous keys fail before output | Previously ignored invalid nested settings now fail; valid `BigInteger` MAP-key settings are now accepted; a BigDecimal write whose raw dotted key previously applied the same setting to a top-level column and a nested path now fails as ambiguous — rename the dotted column or the nested key to disambiguate |
-| DATE outside the signed INT32 epoch-day range (`-5877641-06-23`..`+5881580-07-11`) | Fails before writing with column/path, row, value and range | Rejected instead of wrapping to an unrelated date; supported dates round-trip exactly |
+| DATE outside the signed INT32 epoch-day range (`-5877641-06-23`..`+5881580-07-11`) | Fails before writing with column/path, position, value and range; top-level columns report the Matrix row, nested validation reports the element/key/value position within the validated nested list | Rejected instead of wrapping to an unrelated date; supported dates round-trip exactly; nested temporal/mixed diagnostics no longer label flattened indices as rows |
 
 Unknown metadata class names are never loaded and fall back to physical/logical schema inference.
 Incompatible metadata declarations also fall back rather than creating falsely typed columns.

@@ -31,6 +31,8 @@ class ParquetDateOverflowTest {
       }
       assertTrue(failure.message.contains('DATE'), failure.message)
       assertTrue(failure.message.contains('d') && failure.message.contains('row 0'), failure.message)
+      assertTrue(failure.message.contains(value.toString()), failure.message)
+      assertTrue(failure.message.contains('-5877641-06-23..+5881580-07-11'), failure.message)
     }
   }
 
@@ -49,19 +51,27 @@ class ParquetDateOverflowTest {
     }
     assertTrue(failure.message.contains('DATE'), failure.message)
     assertTrue(failure.message.contains('row 0'), failure.message)
+    // The message displays the exact LocalDate epochDays validates; java.sql.Date's own
+    // toString() drops leading year digits beyond four and must not be relied upon.
+    assertTrue(failure.message.contains(overflow.toLocalDate().toString()), failure.message)
+    assertTrue(failure.message.contains('-5877641-06-23..+5881580-07-11'), failure.message)
   }
 
   @Test
   void nestedDateLeavesAreValidatedWithTheirLogicalPaths() {
     LocalDate tooLarge = LocalDate.ofEpochDay(Integer.MAX_VALUE + 1L)
     LocalDate tooSmall = LocalDate.ofEpochDay(Integer.MIN_VALUE - 1L)
-    [[Matrix.builder().types(List).columns(l: [[[tooLarge]]]).build(), 'l.element.element'],
-     [Matrix.builder().types(Map).columns(m: [[k: tooSmall]]).build(), 'm.value'],
-     [Matrix.builder().types(List).columns(s: [[[d: tooLarge]]]).build(), 's.element.d'],
-     [Matrix.builder().types(Map).columns(m: [[k: [tooSmall]]]).build(), 'm.value.element']].each { matrix, path ->
+    // Each entry: matrix, logical path, position label and the value the message must quote.
+    [[Matrix.builder().types(List).columns(l: [[[tooLarge]]]).build(), 'l.element.element', "'l.element.element', element 0", tooLarge],
+     [Matrix.builder().types(Map).columns(m: [[k: tooSmall]]).build(), 'm.value', "'m.value', value 0", tooSmall],
+     [Matrix.builder().types(List).columns(s: [[[d: tooLarge]]]).build(), 's.element.d', "'s.element.d', element 0", tooLarge],
+     [Matrix.builder().types(Map).columns(m: [[k: [tooSmall]]]).build(), 'm.value.element', "'m.value.element', element 0", tooSmall]].each { matrix, path, position, value ->
       def failure = assertThrows(IllegalArgumentException) { MatrixParquetWriter.writeBytes(matrix) }
       assertTrue(failure.message.contains('DATE'), failure.message)
       assertTrue(failure.message.contains(path), failure.message)
+      assertTrue(failure.message.contains(position), failure.message)
+      assertTrue(failure.message.contains(value.toString()), failure.message)
+      assertTrue(failure.message.contains('-5877641-06-23..+5881580-07-11'), failure.message)
     }
     // In-range nested dates round-trip through LIST, MAP and STRUCT leaves.
     def ok = Matrix.builder().columns(l: [[[LocalDate.ofEpochDay(Integer.MIN_VALUE)]]],
@@ -71,6 +81,37 @@ class ParquetDateOverflowTest {
     assertEquals([[[LocalDate.ofEpochDay(Integer.MIN_VALUE)]]], read.column('l'))
     assertEquals([[k: LocalDate.ofEpochDay(Integer.MAX_VALUE)]], read.column('m'))
     assertEquals([[[d: LocalDate.ofEpochDay(0)]]], read.column('s'))
+  }
+
+  @Test
+  void multiRowMessagesReportTheMatrixRowOrTheNestedElementPosition() {
+    LocalDate tooLarge = LocalDate.ofEpochDay(Integer.MAX_VALUE + 1L)
+    String range = '-5877641-06-23..+5881580-07-11'
+
+    // Top level: the offending value sits in Matrix row 1 and the message reports that row.
+    def top = Matrix.builder().types([LocalDate]).columns(
+        d: [LocalDate.ofEpochDay(0), tooLarge, LocalDate.ofEpochDay(1)]).build()
+    def topFailure = assertThrows(IllegalArgumentException) { MatrixParquetWriter.writeBytes(top) }
+    assertTrue(topFailure.message.contains("'d', row 1"), topFailure.message)
+    assertTrue(topFailure.message.contains(tooLarge.toString()), topFailure.message)
+    assertTrue(topFailure.message.contains(range), topFailure.message)
+
+    // Nested LIST: the position counts flattened elements, reported as 'element', never as a row.
+    def nested = Matrix.builder().types(List).columns(
+        l: [[LocalDate.ofEpochDay(0), LocalDate.ofEpochDay(1)], [LocalDate.ofEpochDay(2), tooLarge]]).build()
+    def nestedFailure = assertThrows(IllegalArgumentException) { MatrixParquetWriter.writeBytes(nested) }
+    assertTrue(nestedFailure.message.contains("'l.element', element 3"), nestedFailure.message)
+    assertTrue(nestedFailure.message.contains(tooLarge.toString()), nestedFailure.message)
+    assertTrue(nestedFailure.message.contains(range), nestedFailure.message)
+    assertFalse(nestedFailure.message.contains('row 3'), nestedFailure.message)
+
+    // MAP values: the position counts flattened map values.
+    def mapped = Matrix.builder().types(Map).columns(
+        m: [[k: LocalDate.ofEpochDay(0)], [k: tooLarge]]).build()
+    def mapFailure = assertThrows(IllegalArgumentException) { MatrixParquetWriter.writeBytes(mapped) }
+    assertTrue(mapFailure.message.contains("'m.value', value 1"), mapFailure.message)
+    assertTrue(mapFailure.message.contains(tooLarge.toString()), mapFailure.message)
+    assertTrue(mapFailure.message.contains(range), mapFailure.message)
   }
 
   @Test

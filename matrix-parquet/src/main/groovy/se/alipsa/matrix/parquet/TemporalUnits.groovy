@@ -10,7 +10,36 @@ import java.time.LocalDate
 /** Overflow-safe epoch conversion shared by writers and exact predicate conversion. */
 @PackageScope
 final class TemporalUnits {
+
+  /** Inclusive bounds of the signed INT32 epoch-day range Parquet DATE stores. */
+  private static final String DATE_EPOCH_DAY_RANGE =
+      LocalDate.ofEpochDay(Integer.MIN_VALUE).toString() + '..' + LocalDate.ofEpochDay(Integer.MAX_VALUE).toString()
+
   private TemporalUnits() {}
+
+  /**
+   * Builds the DATE epoch-day overflow diagnostic shared by schema-time validation
+   * ({@link ColumnTypePolicy}) and value writing ({@link ParquetValueWriter}), so every rejected
+   * DATE reports the same column or nested path, position label, offending value and supported
+   * range.
+   *
+   * @param name the column name or nested logical path
+   * @param position the label of the validated position ('row', 'element', 'key' or 'value')
+   * @param row the zero-based position of the offending entry in the validated list
+   * @param date the offending {@link LocalDate} or {@link java.sql.Date} value; a
+   *        {@link java.sql.Date} is displayed through its {@code toLocalDate()} value, the exact
+   *        value {@link #epochDays(java.sql.Date)} validates, because {@code java.sql.Date}'s own
+   *        {@code toString()} drops leading year digits beyond four
+   * @param cause the {@link ArithmeticException} raised by the exact epoch-day conversion
+   * @return the exception to throw
+   */
+  static IllegalArgumentException dateOverflow(String name, String position, int row, Object date,
+      ArithmeticException cause) {
+    Object display = date instanceof java.sql.Date ? ((java.sql.Date) date).toLocalDate() : date
+    new IllegalArgumentException(
+        "Column '$name', $position $row: DATE value '$display' overflows the supported " +
+        "INT32 epoch-day range ($DATE_EPOCH_DAY_RANGE)", cause)
+  }
 
   static long nanosPerUnit(TimeUnit unit) {
     unit == TimeUnit.MILLIS ? 1_000_000L : unit == TimeUnit.MICROS ? 1000L : 1L
