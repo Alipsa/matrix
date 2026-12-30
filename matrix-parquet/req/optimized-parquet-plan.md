@@ -733,14 +733,18 @@ values and Matrix metadata and are reread by Java. CI runs these checks in
 .github/workflows/release-all-tools.yml. Fixture provenance and client-version differences are
 recorded in src/test/resources/optimized/README.md.
 
-Original-writer capture was run successfully with:
+Original-writer capture was originally run with an init script setting test system property
+`parquet.captureLegacy=true`. The build now forwards that Gradle property, so run from the
+repository root:
 
 ```bash
-./gradlew :matrix-parquet:test --tests ParquetLegacyCaptureTest \
-  -I /tmp/parquet-legacy.init.gradle --no-configuration-cache --console=plain
+./gradlew :matrix-parquet:test --tests ParquetLegacyCaptureTest -Pparquet.captureLegacy=true --rerun --console=plain
 ```
 
-That init script sets test system property parquet.captureLegacy=true. The capture compiles the
+The test overwrites the checked-in `src/test/resources/optimized/matrix-0.7-date-units.parquet` and
+`matrix-0.7-metadata.parquet` fixtures. It needs full git history containing the pinned revision
+(a shallow clone fails `git show`). Afterwards, `git status` must show no fixture changes; a
+difference means the capture is no longer byte-for-byte reproducible. The capture compiles the
 writer/value helper at b2095159664b34ce426685c387adf0bccdb33e01 together in an isolated loader.
 The byte[] hypothesis was corrected by this end-to-end experiment: this pinned writer throws
 InvalidSchemaException and cannot produce a valid byte[] fixture. The checked-in `[B` text footer
@@ -769,16 +773,18 @@ pruning reads 16,737 versus 40,373 bytes. HTTP ranges transfer 88,476 bytes of a
 including footer overhead. Four-worker shard decoding measured a 242 ms warm median versus 341 ms
 sequentially. These are local observations, not timing assertions or general speed guarantees.
 
-Benchmark commands (init-file setup is fully documented in the report):
+Benchmark commands, run from the repository root with JDK 21. The
+[benchmark report](../benchmarks/optimized-parquet.md#reproduction) documents the property table,
+the `/tmp/parquet-benchmark-heap.init.gradle` 4 GiB heap file and the pinned PyArrow environment:
 
 ```bash
-./gradlew :matrix-parquet:test --tests '*ParquetReadBenchmarkTest' \
-  -I /tmp/parquet-baseline.init.gradle --no-configuration-cache --console=plain
-./gradlew :matrix-parquet:test --tests '*ParquetDatasetBenchmarkTest' \
-  -I /tmp/parquet-dataset.init.gradle --no-configuration-cache --console=plain
+./gradlew :matrix-parquet:test --tests '*ParquetReadBenchmarkTest' -Pparquet.baseline=true --rerun \
+  -I /tmp/parquet-benchmark-heap.init.gradle --no-configuration-cache --console=plain
+./gradlew :matrix-parquet:test --tests '*ParquetDatasetBenchmarkTest' -Pparquet.datasetBenchmark=true --rerun \
+  -I /tmp/parquet-benchmark-heap.init.gradle --no-configuration-cache --console=plain
 /tmp/matrix-parquet-fixtures/bin/python matrix-parquet/src/test/python/generate_benchmarks.py
-./gradlew :matrix-parquet:test --tests '*ParquetLayoutBenchmarkTest' \
-  -I /tmp/parquet-layout.init.gradle --no-configuration-cache --console=plain
+./gradlew :matrix-parquet:test --tests '*ParquetLayoutBenchmarkTest' -Pparquet.layoutBenchmark=true --rerun \
+  -I /tmp/parquet-benchmark-heap.init.gradle --no-configuration-cache --console=plain
 ```
 
 
