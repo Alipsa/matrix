@@ -64,15 +64,25 @@ test {
         gradle.startParameter.taskRequests.each { request ->
             String currentTask = null
             List<String> args = request.args
-            for (int i = 0; i < args.size(); i++) {
+            int i = 0
+            while (i < args.size()) {
                 String arg = args[i]
-                String filter = arg == '--tests' ? (i + 1 < args.size() ? args[++i] : null) :
-                    arg.startsWith('--tests=') ? arg.substring('--tests='.length()) : null
-                if (filter != null) {
-                    if (currentTask in thisTask && filter.contains('ParquetLegacyCaptureTest')) { captureSelected = true }
+                String filter = null
+                if (arg == '--tests') {
+                    // The filter is the next argument; consume it so it is not mistaken for a task name.
+                    if (i + 1 < args.size()) {
+                        filter = args[i + 1]
+                        i++
+                    }
+                } else if (arg.startsWith('--tests=')) {
+                    filter = arg.substring('--tests='.length())
                 } else if (!arg.startsWith('-')) {
                     currentTask = arg
                 }
+                if (filter != null && currentTask in thisTask && filter.contains('ParquetLegacyCaptureTest')) {
+                    captureSelected = true
+                }
+                i++
             }
         }
         String captureWarning = null
