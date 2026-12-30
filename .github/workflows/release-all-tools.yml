@@ -7,6 +7,8 @@ on:
       - 'releaseAll.sh'
       - 'scripts/release-all/**'
       - 'matrix-bom/verifyBomApi.sh'
+      # The Groovy CLI version (v_groovy) and the BOM contents come from the version catalog.
+      - 'gradle/libs.versions.toml'
       - '.github/actions/groovy-cli/**'
       - '.github/workflows/release-all-tools.yml'
   workflow_dispatch:

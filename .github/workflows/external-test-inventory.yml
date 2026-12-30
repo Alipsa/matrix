@@ -3,7 +3,8 @@ name: External test inventory
 # releaseAll.sh maps every enabled @Tag('external') test to its release prerequisites through
 # scripts/release-all/external-requirements.json; an unmapped test blocks release preflight.
 # The Combined release tools workflow only runs for release-tooling changes (including the
-# inventory files themselves), so pull requests here only need the module test sources.
+# inventory files and gradle/libs.versions.toml, which sets the Groovy version), so pull requests
+# here only need the module test sources.
 # The push trigger re-checks main after merge, because this check is not a required status check.
 on:
   pull_request:
@@ -18,6 +19,7 @@ on:
       - 'scripts/release-all/external-inventory.groovy'
       - 'scripts/release-all/external-requirements.json'
       - 'scripts/release-all/test-inventory-inheritance.groovy'
+      - 'gradle/libs.versions.toml'
       - '.github/actions/groovy-cli/**'
       - '.github/workflows/external-test-inventory.yml'
   workflow_dispatch:
