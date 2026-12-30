@@ -54,6 +54,11 @@ test {
         def value = providers.gradleProperty(key).orNull
         if (value != null) { systemProperty key, value }
     }
+    // Million-row benchmarks peak near 2 GB live heap; ordinary runs keep the default heap.
+    boolean benchmarkEnabled = ['parquet.baseline', 'parquet.layoutBenchmark', 'parquet.datasetBenchmark'].any { key ->
+        providers.gradleProperty(key).orNull == 'true'
+    }
+    if (benchmarkEnabled) { maxHeapSize = providers.gradleProperty('parquet.benchmarkHeap').orElse('4g').get() }
     testLogging.showStandardStreams = true
     useJUnitPlatform()
 }

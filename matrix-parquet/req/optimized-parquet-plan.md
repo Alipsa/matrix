@@ -775,16 +775,13 @@ sequentially. These are local observations, not timing assertions or general spe
 
 Benchmark commands, run from the repository root with JDK 21. The
 [benchmark report](../benchmarks/optimized-parquet.md#reproduction) documents the property table,
-the `/tmp/parquet-benchmark-heap.init.gradle` 4 GiB heap file and the pinned PyArrow environment:
+the automatic 4 GiB benchmark heap (`-Pparquet.benchmarkHeap` overrides it) and the pinned PyArrow environment:
 
 ```bash
-./gradlew :matrix-parquet:test --tests '*ParquetReadBenchmarkTest' -Pparquet.baseline=true --rerun \
-  -I /tmp/parquet-benchmark-heap.init.gradle --no-configuration-cache --console=plain
-./gradlew :matrix-parquet:test --tests '*ParquetDatasetBenchmarkTest' -Pparquet.datasetBenchmark=true --rerun \
-  -I /tmp/parquet-benchmark-heap.init.gradle --no-configuration-cache --console=plain
+./gradlew :matrix-parquet:test --tests '*ParquetReadBenchmarkTest' -Pparquet.baseline=true --rerun --console=plain
+./gradlew :matrix-parquet:test --tests '*ParquetDatasetBenchmarkTest' -Pparquet.datasetBenchmark=true --rerun --console=plain
 /tmp/matrix-parquet-fixtures/bin/python matrix-parquet/src/test/python/generate_benchmarks.py
-./gradlew :matrix-parquet:test --tests '*ParquetLayoutBenchmarkTest' -Pparquet.layoutBenchmark=true --rerun \
-  -I /tmp/parquet-benchmark-heap.init.gradle --no-configuration-cache --console=plain
+./gradlew :matrix-parquet:test --tests '*ParquetLayoutBenchmarkTest' -Pparquet.layoutBenchmark=true --rerun --console=plain
 ```
 
 
