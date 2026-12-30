@@ -164,103 +164,101 @@ class MatrixDbUtil {
   }
 
   /**
-   * Create a create table ddl statement for the given table.
+   * Generate CREATE TABLE DDL using the instance context without a primary key.
    *
-   * @param tableName the name of the table to create
-   * @param table the table to create
-   * @param props a map containing the column name and a map containing sizing information using the SqlTypeMapper
-   * @param addQuotes whether to add quotes around column names
-   * @param primaryKey name(s) of the primary key columns
-   * @return the create table ddl statement
+   * @param tableName table name
+   * @param table Matrix defining columns and types
+   * @param props sizing properties keyed by column name
+   * @param addQuotes whether to quote identifiers
+   * @return the CREATE TABLE statement
    */
-  @CompileDynamic
-  String createTableDdl(String tableName, Matrix table, Map<String, Map<String, Integer>> props, boolean addQuotes, String... primaryKey) {
-    buildCreateTableDdl(tableName, table, props, addQuotes, contextOrStandardDialect(), primaryKey.toList())
+  String createTableDdl(String tableName, Matrix table, Map<String, Map<String, Integer>> props, boolean addQuotes) {
+    createTableDdl(tableName, table, props, addQuotes, (SqlDialect) null)
   }
 
   /**
-   * Create a CREATE TABLE DDL statement using an explicit SQL dialect and no primary key.
+   * Generate CREATE TABLE DDL without opening a connection.
    *
-   * @param tableName the name of the table to create
-   * @param table the Matrix defining columns and types
-   * @param props sizing properties per column name (SqlTypeMapper constants as keys)
-   * @param addQuotes whether to quote identifiers (false never quotes)
-   * @param dialect the SQL dialect to use; null falls back to this instance's dialect context or standard dialect
-   * @return the create table DDL statement
+   * @param tableName table name
+   * @param table Matrix defining columns and types
+   * @param props sizing properties keyed by column name
+   * @param addQuotes whether to quote identifiers
+   * @param dialectOrPrimaryKey dialect, provider, first primary key, or primary key array;
+   *        null uses this instance's context or the standard dialect
+   * @param primaryKey remaining primary key names (default empty)
+   * @return the CREATE TABLE statement
    */
-  String createTableDdl(
-      String tableName,
-      Matrix table,
-      Map<String, Map<String, Integer>> props,
-      boolean addQuotes,
-      SqlDialect dialect
-  ) {
-    buildCreateTableDdl(tableName, table, props, addQuotes, dialect ?: contextOrStandardDialect(), [])
+  String createTableDdl(String tableName, Matrix table, Map<String, Map<String, Integer>> props,
+                        boolean addQuotes, Object dialectOrPrimaryKey, String... primaryKey) {
+    if (dialectOrPrimaryKey instanceof String) {
+      return buildCreateTableDdl(tableName, table, props, addQuotes, contextOrStandardDialect(),
+          [dialectOrPrimaryKey] + primaryKey.toList())
+    }
+    if (dialectOrPrimaryKey instanceof String[]) {
+      return buildCreateTableDdl(tableName, table, props, addQuotes, contextOrStandardDialect(),
+          (dialectOrPrimaryKey as String[]).toList() + primaryKey.toList())
+    }
+    createTableDdl(tableName, table, props, addQuotes, dialectOrPrimaryKey, primaryKey.toList())
   }
 
   /**
-   * Create a CREATE TABLE DDL statement using an explicit SQL dialect and primary key columns.
+   * Generate CREATE TABLE DDL with an explicit dialect or provider and primary keys.
    *
-   * @param tableName the name of the table to create
-   * @param table the Matrix defining columns and types
-   * @param props sizing properties per column name (SqlTypeMapper constants as keys)
-   * @param addQuotes whether to quote identifiers (false never quotes)
-   * @param dialect the SQL dialect to use; null falls back to this instance's dialect context or standard dialect
-   * @param primaryKey primary key column names (empty list for no primary key constraint)
-   * @return the create table DDL statement
+   * @param tableName table name
+   * @param table Matrix defining columns and types
+   * @param props sizing properties keyed by column name
+   * @param addQuotes whether to quote identifiers
+   * @param dialectOrProvider SqlDialect or DataBaseProvider; null uses the instance context or standard dialect
+   * @param primaryKey primary key column names; null or empty means no primary key
+   * @return the CREATE TABLE statement
    */
-  String createTableDdl(
-      String tableName,
-      Matrix table,
-      Map<String, Map<String, Integer>> props,
-      boolean addQuotes,
-      SqlDialect dialect,
-      List<String> primaryKey
-  ) {
+  String createTableDdl(String tableName, Matrix table, Map<String, Map<String, Integer>> props,
+                        boolean addQuotes, Object dialectOrProvider, List<String> primaryKey) {
+    createTableDdl(tableName, table, props, addQuotes, explicitDialect(dialectOrProvider), primaryKey)
+  }
+
+  /**
+   * Generate DDL with a typed dialect, falling back to the instance context when null.
+   *
+   * @param tableName table name
+   * @param table Matrix defining columns and types
+   * @param props sizing properties keyed by column name
+   * @param addQuotes whether to quote identifiers
+   * @param dialect explicit dialect, or null for the instance context
+   * @return the CREATE TABLE statement without a primary key
+   */
+  String createTableDdl(String tableName, Matrix table, Map<String, Map<String, Integer>> props,
+                        boolean addQuotes, SqlDialect dialect) {
+    createTableDdl(tableName, table, props, addQuotes, dialect, [])
+  }
+
+  /**
+   * Generate DDL with a typed dialect and primary keys.
+   *
+   * @param tableName table name
+   * @param table Matrix defining columns and types
+   * @param props sizing properties keyed by column name
+   * @param addQuotes whether to quote identifiers
+   * @param dialect explicit dialect, or null for the instance context
+   * @param primaryKey primary key column names; null or empty means no primary key
+   * @return the CREATE TABLE statement
+   */
+  String createTableDdl(String tableName, Matrix table, Map<String, Map<String, Integer>> props,
+                        boolean addQuotes, SqlDialect dialect, List<String> primaryKey) {
     buildCreateTableDdl(tableName, table, props, addQuotes, dialect ?: contextOrStandardDialect(), primaryKey ?: [])
   }
 
-  /**
-   * Create a CREATE TABLE DDL statement for a database provider's dialect without a connection.
-   * Useful for callers with {@code MatrixDbUtil(SqlTypeMapper)} needing provider-specific quoting.
-   *
-   * @param tableName the name of the table to create
-   * @param table the Matrix defining columns and types
-   * @param props sizing properties per column name (SqlTypeMapper constants as keys)
-   * @param addQuotes whether to quote identifiers (false never quotes)
-   * @param provider the explicit database provider (MySQL/MariaDB use backticks, others double quotes)
-   * @param primaryKey primary key column names (empty list for no primary key constraint)
-   * @return the create table DDL statement
-   */
-  String createTableDdl(
-      String tableName,
-      Matrix table,
-      Map<String, Map<String, Integer>> props,
-      boolean addQuotes,
-      DataBaseProvider provider,
-      List<String> primaryKey
-  ) {
-    buildCreateTableDdl(tableName, table, props, addQuotes, SqlDialect.forProvider(provider), primaryKey ?: [])
-  }
-
-  /**
-   * Create a CREATE TABLE DDL statement for a database provider's dialect without a connection and without a primary key.
-   *
-   * @param tableName the name of the table to create
-   * @param table the Matrix defining columns and types
-   * @param props sizing properties per column name (SqlTypeMapper constants as keys)
-   * @param addQuotes whether to quote identifiers (false never quotes)
-   * @param provider the explicit database provider; null defaults to standard dialect
-   * @return the create table DDL statement
-   */
-  String createTableDdl(
-      String tableName,
-      Matrix table,
-      Map<String, Map<String, Integer>> props,
-      boolean addQuotes,
-      DataBaseProvider provider
-  ) {
-    buildCreateTableDdl(tableName, table, props, addQuotes, SqlDialect.forProvider(provider), [])
+  private static SqlDialect explicitDialect(Object dialectOrProvider) {
+    if (dialectOrProvider == null) {
+      return null
+    }
+    if (dialectOrProvider instanceof SqlDialect) {
+      return dialectOrProvider
+    }
+    if (dialectOrProvider instanceof DataBaseProvider) {
+      return dialectOrProvider == DataBaseProvider.UNKNOWN ? null : SqlDialect.forProvider(dialectOrProvider)
+    }
+    throw new IllegalArgumentException('Expected a SqlDialect or DataBaseProvider')
   }
 
   @CompileDynamic
@@ -389,28 +387,30 @@ class MatrixDbUtil {
   }
 
   /**
-   * Drop the given table using an explicit SQL dialect for identifier rendering.
+   * Drop a table using its stored name and an optional dialect or provider.
    *
-   * @param con the db connection
-   * @param tableName the name of the table to drop
-   * @param dialect the SQL dialect to render the table name with; null defaults to resolved context dialect
+   * @param con database connection
+   * @param tableName name to resolve case-insensitively, preferring an exact match
+   * @param dialectOrProvider SqlDialect or DataBaseProvider; null uses the instance or connection dialect
+   * @return the result of the drop operation
+   */
+  Object dropTable(Connection con, String tableName, Object dialectOrProvider) {
+    dropTable(con, tableName, explicitDialect(dialectOrProvider))
+  }
+
+  /**
+   * Drop a table using its stored name.
+   *
+   * @param con database connection
+   * @param tableName table name, resolved against stored metadata
+   * @param dialect explicit dialect; null uses the instance or connection dialect
    * @return the result of the drop operation
    */
   Object dropTable(Connection con, String tableName, SqlDialect dialect) {
     SqlDialect effectiveDialect = dialect ?: resolveDialect(con)
-    dbExecuteSql(con, "drop table ${SqlIdentifier.renderTable(tableName, true, effectiveDialect)}")
-  }
-
-  /**
-   * Drop the given table using an explicit database provider's dialect.
-   *
-   * @param con the db connection
-   * @param tableName the name of the table to drop
-   * @param provider the database provider whose quote style should be used; null defaults to standard
-   * @return the result of the drop operation
-   */
-  Object dropTable(Connection con, String tableName, DataBaseProvider provider) {
-    dropTable(con, tableName, SqlDialect.forProvider(provider))
+    TableReference stored = findTable(con.metaData, con.catalog, con.schema, tableName)
+    String rendered = stored == null ? effectiveDialect.renderTable(tableName, true) : effectiveDialect.quote(stored.name)
+    dbExecuteSql(con, "drop table ${rendered}")
   }
 
   /**
@@ -556,7 +556,8 @@ class MatrixDbUtil {
   }
 
   /**
-   * Clear resolved table metadata for a connection after schema changes. The cached per-connection
+   * Clear resolved table metadata and cached catalog/schema after DDL or changes to the
+   * connection catalog/schema made directly by the caller. The cached per-connection
    * SQL dialect (quote character and vendor keywords) is retained because DDL does not change the
    * connection's SQL dialect.
    *
@@ -566,6 +567,7 @@ class MatrixDbUtil {
     synchronized (TABLE_METADATA_CACHE) {
       ConnectionMetadataCache cache = TABLE_METADATA_CACHE[con]
       if (cache != null) {
+        cache.locationResolved = false
         cache.tableMetadata.clear()
         cache.generation++
       }
@@ -573,18 +575,24 @@ class MatrixDbUtil {
   }
 
   private TableMetadata tableMetadata(Connection con, String tableName) throws SQLException {
-    String catalog = con.catalog
-    String schema = con.schema
-    String cacheKey = [catalog, schema, tableName].join('\u0000')
     while (true) {
       long generation
+      String catalog
+      String schema
       synchronized (TABLE_METADATA_CACHE) {
         ConnectionMetadataCache cache = TABLE_METADATA_CACHE[con]
         if (cache == null) {
           cache = new ConnectionMetadataCache()
           TABLE_METADATA_CACHE[con] = cache
         }
-        TableMetadata cached = cache.tableMetadata[cacheKey]
+        if (!cache.locationResolved) {
+          cache.catalog = con.catalog
+          cache.schema = con.schema
+          cache.locationResolved = true
+        }
+        catalog = cache.catalog
+        schema = cache.schema
+        TableMetadata cached = cache.tableMetadata[tableName]
         if (cached != null) {
           return cached
         }
@@ -599,7 +607,7 @@ class MatrixDbUtil {
           continue
         }
         if (resolved != null) {
-          cache.tableMetadata[cacheKey] = resolved
+          cache.tableMetadata[tableName] = resolved
         }
         return resolved
       }
@@ -737,7 +745,7 @@ class MatrixDbUtil {
   private static boolean locationMatchesPart(String returnedLocation, String intendedLocation) {
     intendedLocation == null || intendedLocation.isEmpty()
         || returnedLocation == null || returnedLocation.isBlank()
-        || returnedLocation == intendedLocation
+        || returnedLocation.equalsIgnoreCase(intendedLocation)
   }
 
   /**
@@ -833,6 +841,9 @@ class MatrixDbUtil {
 
     final Map<String, TableMetadata> tableMetadata = [:]
     volatile SqlDialect dialect
+    String catalog
+    String schema
+    boolean locationResolved
     long generation
   }
 

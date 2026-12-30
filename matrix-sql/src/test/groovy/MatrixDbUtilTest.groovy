@@ -29,6 +29,21 @@ import java.util.concurrent.atomic.AtomicInteger
 class MatrixDbUtilTest {
 
   @Test
+  void testNullDialectAndProviderUseContextWithoutOverloadAmbiguity() {
+    Matrix data = Matrix.builder('with').data([id: [1]]).types(int).build()
+    MatrixDbUtil util = new MatrixDbUtil(DataBaseProvider.MYSQL)
+    Map props = util.createMappings(data, 1)
+    String expected = util.createTableDdl('with', data, props, true)
+    assertEquals(expected, util.createTableDdl('with', data, props, true, null))
+    assertEquals(expected, util.createTableDdl('with', data, props, true, (SqlDialect) null))
+    assertEquals(expected, util.createTableDdl('with', data, props, true, (DataBaseProvider) null))
+    assertEquals(expected, util.createTableDdl('with', data, props, true, null, []))
+    assertEquals(expected, util.createTableDdl('with', data, props, true, (DataBaseProvider) null, []))
+    assertTrue(util.createTableDdl('with', data, props, true, 'id').contains('PRIMARY KEY (`id`)'))
+    assertTrue(util.createTableDdl('with', data, props, true, ['id'] as String[]).contains('PRIMARY KEY (`id`)'))
+  }
+
+  @Test
   void testBatchResultCountHandlesJdbcSentinels() {
     assertEquals(5, MatrixDbUtil.batchResultCount([2, Statement.SUCCESS_NO_INFO, 0, 2] as int[]))
     assertEquals(1, MatrixDbUtil.batchResultCount([Statement.EXECUTE_FAILED, Statement.SUCCESS_NO_INFO] as int[]))

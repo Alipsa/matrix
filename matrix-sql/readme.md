@@ -267,8 +267,8 @@ try (MatrixSql matrixSql = MatrixSqlFactory.createH2(url, 'sa', '123')) {
 ## SQL Dialects and Identifier Quoting (3.0.0)
 
 Generated SQL (CREATE TABLE, column declarations, primary-key constraints, INSERT, UPDATE, and
-DROP TABLE) uses a dialect-aware quote character and keyword set. MySQL and MariaDB use backticks
-(`` ` ``) and vendor keywords without requiring `ANSI_QUOTES`; standard SQL and other known dialects
+DROP TABLE) uses a dialect-aware quote character. MySQL and MariaDB use backticks
+(`` ` ``) without requiring `ANSI_QUOTES`; standard SQL and other known dialects
 use double quotes (`"`). Embedded quote characters are doubled (`"a""b"` or `` `a``b` ``).
 
 Dialect precedence is resolved identically for connection-free `createDdl()` and connected SQL:
@@ -287,8 +287,8 @@ Dialect precedence is resolved identically for connection-free `createDdl()` and
 3. **Fallback when provider is `UNKNOWN` or URL provider is unknown**:
    - A live `Connection` was supplied (`MatrixSql(Connection, SqlTypeMapper)` with an unknown-provider
      mapper): resolves `getIdentifierQuoteString()`, `getDatabaseProductName()` keywords, and
-     `getSQLKeywords()` (unioned with the SQL-standard baseline) from that connection's JDBC metadata and
-     caches it once on the `MatrixSql` instance for both `createDdl()` and later connected calls. Reading
+     `getSQLKeywords()` (unioned with the SQL-standard baseline) from that connection's JDBC metadata
+     on first dialect use and caches it once on the `MatrixSql` instance for both `createDdl()` and later connected calls. Reading
      metadata on an already-supplied connection opens no new connection and downloads no driver.
    - Only a lazy `ConnectionInfo` with an unrecognized URL exists: uses the standard SQL fallback
      (`"` and the SQL-standard keyword baseline) for both `createDdl()` and connected SQL. `createDdl()`
@@ -298,14 +298,38 @@ Dialect precedence is resolved identically for connection-free `createDdl()` and
    and simple-name `renderTable` remain unquoted. A driver that truly lacks identifier-quoting support
    may still reject quoted identifiers at execution time.
 
+When changing the schema or catalog directly on an existing connection, clear cached metadata before
+subsequent Matrix operations. Catalog and schema are cached to avoid repeated JDBC calls per row:
+
+```groovy
+import se.alipsa.matrix.core.Matrix
+import se.alipsa.matrix.sql.MatrixDbUtil
+import se.alipsa.matrix.sql.MatrixSqlFactory
+
+try (def ms = MatrixSqlFactory.createH2('jdbc:h2:mem:schemaExample', 'sa', '')) {
+  ms.execute('CREATE SCHEMA REPORTING')
+  ms.connect().setSchema('REPORTING')
+  MatrixDbUtil.clearTableMetadataCache(ms.connect())
+  def people = Matrix.builder('people').data([id: [1], name: ['Ada']]).types(int, String).build()
+  ms.create(people)
+  ms.insert('people', people.row(0))
+}
+```
+
+The URL-based Derby factory requires Derby **10.15 or later**, including explicit version overrides.
+Older versions fail with an `IllegalArgumentException` before driver dependencies are downloaded.
+Connection-based `MatrixSql` constructors defer JDBC metadata reads until the dialect is first needed.
+
 Other quoting rules that stay stable:
 
 - `addQuotes=false` never quotes, even for reserved words. `MatrixDbUtil` low-level `insert(..., false)`
   renders identifiers unquoted verbatim.
 - Column names with `addQuotes=true` are always quoted (`SqlIdentifier.render`). Table names use
   `renderTable`: ordinary simple non-keyword table names (`people`, `myTable`) are left unquoted so raw
-  SQL such as `select * from people` keeps working, while reserved words (`with`, `select`, ...),
-  names with spaces/punctuation/embedded quotes, and mixed-case/keyword names needing quotes are quoted.
+  SQL such as `select * from people` keeps working, while reserved words (`with`, `select`, ...)
+  and names with spaces/punctuation/embedded quotes are quoted. Simple mixed-case names such as
+  `myTable` remain unquoted and follow database case folding. Automatic table quoting uses only
+  `SqlDialect.STANDARD_KEYWORDS`; broader vendor/JDBC keyword lists do not trigger quoting.
 
 Example with explicit MySQL dialect on an H2 MySQL-mode URL (or any MySQL `jdbc:mysql:` URL):
 

@@ -8,14 +8,15 @@ import java.sql.DatabaseMetaData
 import java.sql.SQLException
 
 /**
- * Immutable SQL dialect context holding the identifier quote string and reserved keyword set
+ * Immutable SQL dialect context holding the identifier quote string and keyword set
  * used by generated SQL in {@link MatrixSql}, {@link MatrixDbUtil}, {@link SqlGenerator}, and
  * {@link SqlIdentifier}.
  * <p>
  * Quote strings escape embedded occurrences by doubling them (for example {@code "a""b"} or
  * {@code `a``b`}). Keyword matching is locale-independent ({@link Locale#ROOT}). Keyword sets
  * always include the SQL-standard baseline ({@link #STANDARD_KEYWORDS}) unioned with any
- * provider-specific keywords or, for rule-3 metadata fallback, JDBC vendor keywords.
+ * provider-specific keywords or, for rule-3 metadata fallback, JDBC vendor keywords. These broader
+ * lists include non-reserved words; automatic table quoting uses only the standard baseline.
  * <p>
  * Dialect precedence when resolving through {@link MatrixSql} is:
  * <ol>
@@ -72,6 +73,8 @@ final class SqlDialect {
 
   public static final Map<DataBaseProvider, Set<String>> PROVIDER_KEYWORDS = buildProviderKeywords()
 
+  private static final SqlDialect STANDARD = new SqlDialect(DOUBLE_QUOTE, null)
+
   private final String quoteString
   private final Set<String> keywordSet
 
@@ -99,7 +102,7 @@ final class SqlDialect {
    * @return the standard SQL dialect
    */
   static SqlDialect standard() {
-    new SqlDialect(DOUBLE_QUOTE, null)
+    STANDARD
   }
 
   /**
@@ -237,7 +240,7 @@ final class SqlDialect {
   }
 
   /**
-   * @return the immutable, uppercase reserved keyword set (always includes the SQL-standard baseline)
+   * @return the immutable, uppercase keyword set (always includes the SQL-standard baseline)
    */
   Set<String> getKeywords() {
     keywordSet
@@ -270,7 +273,8 @@ final class SqlDialect {
   /**
    * Render a table identifier. Simple non-keyword table names are left unquoted so raw SQL queries
    * such as {@code select * from myTable} keep working; names with spaces, punctuation, embedded
-   * quotes, or names in this dialect's keyword set are quoted. With {@code addQuotes=false} always
+   * quotes, or names in the SQL-standard baseline are quoted. Vendor keyword lists
+   * are descriptive and do not determine table quoting because they include non-reserved words. With {@code addQuotes=false} always
    * renders unquoted.
    *
    * @param tableName the table name to render (non-blank)
@@ -321,14 +325,14 @@ final class SqlDialect {
   }
 
   /**
-   * Check whether a table identifier needs quoting in this dialect (non-simple identifier or keyword).
+   * Check whether a table identifier needs quoting in this dialect (non-simple identifier or standard-baseline keyword).
    *
    * @param identifier the identifier to check (non-blank)
    * @return true if {@link #renderTable(String, boolean)} would quote it when {@code addQuotes=true}
    */
   boolean requiresQuoting(String identifier) {
     String value = requireIdentifier(identifier)
-    !(value ==~ SIMPLE_IDENTIFIER_PATTERN) || isKeyword(value)
+    !(value ==~ SIMPLE_IDENTIFIER_PATTERN) || STANDARD_KEYWORDS.contains(value.toUpperCase(Locale.ROOT))
   }
 
   @Override

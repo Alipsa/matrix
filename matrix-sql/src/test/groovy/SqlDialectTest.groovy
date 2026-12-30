@@ -13,6 +13,30 @@ import java.sql.SQLException
 class SqlDialectTest {
 
   @Test
+  void testStandardDialectIsSharedAndVendorWordsDoNotTriggerTableQuoting() {
+    assertSame(SqlDialect.standard(), SqlDialect.standard())
+    Map<DataBaseProvider, List<String>> ordinaryNames = [
+        (DataBaseProvider.H2): ['Temp', 'Catalog', 'Memory', 'Local'],
+        (DataBaseProvider.ORACLE): ['Account', 'Profile', 'Role', 'Number', 'Package'],
+        (DataBaseProvider.POSTGRESQL): ['Reset', 'Notify', 'Character'],
+        (DataBaseProvider.DB2): ['Mode', 'Days'],
+        (DataBaseProvider.DERBY): ['Cache', 'Cycle']
+    ]
+    ordinaryNames.each { DataBaseProvider provider, List<String> names ->
+      names.each { String name ->
+        assertEquals(name, SqlDialect.forProvider(provider).renderTable(name, true))
+      }
+    }
+    SqlDialect metadataDialect = SqlDialect.fromMetaData(proxyMetaData([
+        getIdentifierQuoteString: { -> '"' },
+        getDatabaseProductName: { -> 'CustomDb' },
+        getSQLKeywords: { -> 'TEMP,CATALOG' }
+    ]))
+    assertEquals('Temp', metadataDialect.renderTable('Temp', true))
+    assertEquals('"select"', metadataDialect.renderTable('select', true))
+  }
+
+  @Test
   void testStandardDialectQuotesAndKeywords() {
     SqlDialect dialect = SqlDialect.standard()
     assertEquals('"', dialect.quote)
@@ -33,7 +57,7 @@ class SqlDialectTest {
     assertEquals('`', mysql.quote)
     assertEquals('`a``b"c`', mysql.quote('a`b"c'))
     assertEquals('`with`', mysql.renderTable('with', true))
-    assertEquals('`auto_increment`', mysql.renderTable('auto_increment', true))
+    assertEquals('auto_increment', mysql.renderTable('auto_increment', true))
     assertEquals('myTable', mysql.renderTable('myTable', true))
     assertEquals('plain', mysql.render('plain', false))
 

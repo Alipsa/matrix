@@ -335,9 +335,11 @@ class MatrixSqlTest {
       con.schema = 'S1'
       assertArrayEquals(['a'] as String[], util.primaryKeyColumns(con, 'orders'))
       con.schema = 'S2'
+      MatrixDbUtil.clearTableMetadataCache(con)
       assertArrayEquals(['x', 'y'] as String[], util.primaryKeyColumns(con, 'orders'))
 
       con.schema = 'PUBLIC'
+      MatrixDbUtil.clearTableMetadataCache(con)
       assertFalse(util.tableExists(con, 'orders'))
       assertArrayEquals([] as String[], util.primaryKeyColumns(con, 'orders'))
 

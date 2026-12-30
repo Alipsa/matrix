@@ -572,7 +572,7 @@ class MatrixResultSetStreamTest {
   }
 
   @Test
-  void testCaseCollidingNamesReturnFirstMatchInColumnOrderEvenIfLaterExactMatch() {
+  void testCaseCollidingNamesPreferExactMatch() {
     Matrix m = Matrix.builder('collide')
         .columnNames(['a', 'A', 'b'])
         .rows([['first', 'second', 'third']])
@@ -582,18 +582,18 @@ class MatrixResultSetStreamTest {
 
     ResultSet rs = positionedRs(m)
     assertEquals(1, rs.findColumn('a'))
-    assertEquals(1, rs.findColumn('A'), 'First column must win even when later column matches exact case')
-    assertEquals('first', rs.getString('A'))
-    assertEquals('first', rs.getObject('A'))
+    assertEquals(2, rs.findColumn('A'), 'Exact case must win')
+    assertEquals('second', rs.getString('A'))
+    assertEquals('second', rs.getObject('A'))
 
-    rs.updateString('A', 'updatedFirst')
-    assertEquals('updatedFirst', rs.getString(1))
-    assertEquals('second', rs.getString(2), 'Second column must remain untouched')
+    rs.updateString('A', 'updatedSecond')
+    assertEquals('first', rs.getString(1), 'First column must remain untouched')
+    assertEquals('updatedSecond', rs.getString(2))
 
     TrackingInputStream in = new TrackingInputStream('abc'.getBytes(StandardCharsets.US_ASCII))
     rs.updateAsciiStream('A', in)
-    assertEquals('abc', rs.getString(1))
-    assertEquals('second', rs.getString(2))
+    assertEquals('first', rs.getString(1))
+    assertEquals('abc', rs.getString(2))
 
     assertEquals('first', m.getAt(0, 0))
     assertEquals('second', m.getAt(0, 1), 'Underlying input matrix is not modified by detached ResultSet')

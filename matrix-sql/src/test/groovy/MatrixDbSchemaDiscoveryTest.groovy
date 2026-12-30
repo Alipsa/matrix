@@ -38,6 +38,7 @@ class MatrixDbSchemaDiscoveryTest {
       assertArrayEquals(['k1'] as String[], util.primaryKeyColumns(con, 'T_1'))
 
       con.setSchema('AXB')
+      MatrixDbUtil.clearTableMetadataCache(con)
       assertFalse(util.tableExists(con, 'ONLY_AB'))
       assertTrue(util.tableExists(con, 'ONLY_AXB'))
       assertFalse(util.getTableNames(con).contains('ONLY_AB'))
@@ -71,6 +72,7 @@ class MatrixDbSchemaDiscoveryTest {
       assertTrue(util(ms).tableExists(con, 'ONLY_AXB'))
 
       con.setSchema('AXB')
+      MatrixDbUtil.clearTableMetadataCache(con)
       assertEquals(0, ms.select('SELECT * FROM "AXB"."ONLY_AXB" WHERE "id" = 7').rowCount(),
           'CREATE in A_B must not write into AXB.ONLY_AXB')
       assertTrue(ms.tableExists('SHARED'))

@@ -96,7 +96,7 @@ def jarTaskProvider = tasks.named('jar', Jar)
 def configureSqlTestVersions = { Test t ->
     t.systemProperty 'matrix.sql.test.h2.version', libs.versions.v.h2.get()
     t.systemProperty 'matrix.sql.test.derby.version', libs.versions.v.derby.get()
-    t.systemProperty 'matrix.sql.derby.server.classpath', derbyServerConfig.asPath
+    t.jvmArgumentProviders.add(new DerbyServerArguments(classpath: derbyServerConfig))
     t.systemProperty 'matrix.sql.built.jar.path', jarTaskProvider.get().archiveFile.get().asFile.absolutePath
     t.systemProperty 'matrix.sql.external.postgresql.driverVersion', libs.versions.v.postgresql.get()
     t.systemProperty 'matrix.sql.external.mysql.driverVersion', libs.versions.v.mysql.connector.get()
@@ -271,4 +271,15 @@ nexusReleasePlugin {
     userName = project.ext.properties.sonatypeUsername
     password = project.ext.properties.sonatypePassword
     mavenPublication = publishing.publications.maven
+}
+
+/** Defers resolving the Derby server artifacts until a test JVM is launched. */
+class DerbyServerArguments implements CommandLineArgumentProvider {
+    @Classpath
+    FileCollection classpath
+
+    @Override
+    Iterable<String> asArguments() {
+        ["-Dmatrix.sql.derby.server.classpath=${classpath.asPath}".toString()]
+    }
 }

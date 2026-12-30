@@ -30,6 +30,18 @@ class MatrixSqlFactoryVersionTest {
   ]
 
   @Test
+  void testOldDerbyVersionsFailBeforeDependencyLoading() {
+    ['10.14.2.0', '10.13.1.1'].each { String version ->
+      ['jdbc:derby:memory:old', 'jdbc:derby://localhost:1527/old'].each { String url ->
+        IllegalArgumentException error = assertThrows(IllegalArgumentException) {
+          MatrixSqlFactory.create(url, version)
+        }
+        assertTrue(error.message.contains('10.15 or later'))
+      }
+    }
+  }
+
+  @Test
   void testPackagedResourceSystemPropertiesAndFallbackMapAreInParity() {
     InputStream stream = getClass().getResourceAsStream('/' + RESOURCE_PATH)
     assertNotNull(stream, 'Packaged fallback versions resource must be on classpath')

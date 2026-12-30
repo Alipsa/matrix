@@ -121,9 +121,12 @@ class MatrixResultSet implements ResultSet {
     if (columnLabel == null) {
       throw new SQLException('Column not found: null')
     }
-    List<String> names = matrix.columnNames()
-    for (int i = 0; i < names.size(); i++) {
-      String name = names.get(i)
+    int exactIndex = matrix.columnIndex(columnLabel)
+    if (exactIndex >= 0) {
+      return exactIndex
+    }
+    for (int i = 0; i < matrix.columnCount(); i++) {
+      String name = matrix.columnName(i)
       if (name?.equalsIgnoreCase(columnLabel)) {
         return i
       }

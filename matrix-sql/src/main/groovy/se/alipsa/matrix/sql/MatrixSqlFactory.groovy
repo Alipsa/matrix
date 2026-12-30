@@ -16,7 +16,8 @@ import se.alipsa.mavenutils.ArtifactLookup
  * explicit-version factory calls still work and only fallback map reads or offline fallback
  * resolution throw an {@link IllegalStateException}.</p>
  *
- * <p>Derby dependencies are multi-artifact because driver resolution does not pull transitive POMs:
+ * <p>Derby versions before 10.15 are rejected before loading dependencies.
+ * Derby dependencies are multi-artifact because driver resolution does not pull transitive POMs:
  * embedded {@code jdbc:derby:} URLs use {@code derby}, {@code derbytools} and {@code derbyshared}
  * with {@code org.apache.derby.jdbc.EmbeddedDriver}, while network client {@code jdbc:derby://}
  * URLs use {@code derbyclient} and {@code derbyshared} with
@@ -31,6 +32,8 @@ class MatrixSqlFactory {
   private static final String H2_ARTIFACT = 'h2'
   private static final String H2_DRIVER = 'org.h2.Driver'
   private static final String H2_MODULE = H2_GROUP + ':' + H2_ARTIFACT
+  private static final int DERBY_MIN_MAJOR = 10
+  private static final int DERBY_MIN_MINOR = 15
   private static final String DERBY_GROUP = 'org.apache.derby'
   private static final String DERBY_ARTIFACT = 'derby'
   private static final String DERBY_TOOLS_ARTIFACT = 'derbytools'
@@ -235,6 +238,13 @@ class MatrixSqlFactory {
     String groupId = primaryModule.substring(0, separatorIndex)
     String artifactId = primaryModule.substring(separatorIndex + 1)
     String dependencyVersion = resolveDependencyVersion(groupId, artifactId, prefixProvider, version)
+    if (prefixProvider == DataBaseProvider.DERBY) {
+      List<String> parts = dependencyVersion.tokenize('.')
+      if (parts.size() < 2 || parts[0].toInteger() < DERBY_MIN_MAJOR ||
+          (parts[0].toInteger() == DERBY_MIN_MAJOR && parts[1].toInteger() < DERBY_MIN_MINOR)) {
+        throw new IllegalArgumentException("Derby version ${dependencyVersion} is unsupported; use Derby 10.15 or later")
+      }
+    }
     ci.setDependency(modules.collect { String module -> module + MODULE_SEPARATOR + dependencyVersion }
         .join(DEPENDENCY_SEPARATOR))
   }

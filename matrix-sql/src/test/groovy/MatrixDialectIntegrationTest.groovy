@@ -8,6 +8,7 @@ import se.alipsa.groovy.datautil.DataBaseProvider
 import se.alipsa.groovy.datautil.sqltypes.SqlTypeMapper
 import se.alipsa.matrix.core.Matrix
 import se.alipsa.matrix.core.Row
+import se.alipsa.matrix.sql.MatrixDbUtil
 import se.alipsa.matrix.sql.MatrixSql
 import se.alipsa.matrix.sql.MatrixSqlFactory
 import se.alipsa.matrix.sql.SqlDialect
@@ -20,6 +21,127 @@ import java.sql.DatabaseMetaData
 import java.util.concurrent.atomic.AtomicInteger
 
 class MatrixDialectIntegrationTest {
+
+  @Test
+  void testCommonH2NamesRemainAccessibleToRawSqlAndDropUsesStoredCase() {
+    try (MatrixSql owner = MatrixSqlFactory.createH2(
+        'jdbc:h2:mem:common_names_' + System.nanoTime(), 'sa', '123', null, TestDbVersions.h2Version())) {
+      [DataBaseProvider.H2, DataBaseProvider.UNKNOWN].each { DataBaseProvider provider ->
+        try (MatrixSql ms = new MatrixSql(owner.connect(), provider)) {
+          ['Temp', 'Catalog', 'Memory', 'Local'].each { String name ->
+            Matrix table = Matrix.builder(name).data([id: [1]]).types(int).build()
+            ms.create(table)
+            assertEquals(1, ms.select("select * from ${name}").rowCount())
+            ms.dropTable(name.toLowerCase(Locale.ROOT))
+            assertFalse(ms.tableExists(name))
+          }
+        }
+      }
+      owner.execute('create table temp (id int)')
+      assertTrue(owner.tableExists('temp'))
+      owner.dropTable('temp')
+      assertFalse(owner.tableExists('temp'))
+      owner.execute('create table "MiXeD" (id int)')
+      owner.dropTable('mixed')
+      assertFalse(owner.tableExists('MiXeD'))
+    }
+  }
+
+  @Test
+  void testConnectionConstructorsDeferFailingMetadataCalls() {
+    AtomicInteger calls = new AtomicInteger()
+    Connection broken = Proxy.newProxyInstance(Connection.classLoader, [Connection] as Class[]) {
+        Object proxy, Method method, Object[] args ->
+      if (method.name == 'getMetaData') {
+        calls.incrementAndGet()
+        throw new java.sql.SQLException('closed connection')
+      }
+      throw new UnsupportedOperationException(method.name)
+    } as Connection
+    [new MatrixSql(broken, DataBaseProvider.UNKNOWN),
+     new MatrixSql(broken, (DataBaseProvider) null),
+     new MatrixSql(broken, SqlTypeMapper.create(DataBaseProvider.UNKNOWN))].each { MatrixSql ms ->
+      assertEquals(0, calls.get())
+    }
+    MatrixSql ms = new MatrixSql(broken, DataBaseProvider.UNKNOWN)
+    assertThrows(java.sql.SQLException) { ms.sqlDialect }
+    assertEquals(1, calls.get())
+    assertEquals('`', new MatrixSql(broken, DataBaseProvider.MYSQL).sqlDialect.quote)
+    assertEquals(1, calls.get())
+  }
+
+  @Test
+  void testNullDropDialectUsesConnectionQuoting() {
+    try (MatrixSql owner = MatrixSqlFactory.createH2(
+        'jdbc:h2:mem:null_drop_' + System.nanoTime() + ';MODE=MySQL',
+        'sa', '123', null, TestDbVersions.h2Version())) {
+      Connection con = owner.connect()
+      DatabaseMetaData meta = customDialectMetaData(con.metaData, '`', '', new AtomicInteger(), new AtomicInteger())
+      Connection proxy = proxyConnection(con, meta)
+      MatrixDbUtil util = new MatrixDbUtil(SqlTypeMapper.create(DataBaseProvider.UNKNOWN))
+      [null, (SqlDialect) null, (DataBaseProvider) null].each {
+        owner.execute('create table `odd"name` (id int)')
+        util.dropTable(proxy, 'odd"name', it)
+        assertFalse(owner.tableExists('odd"name'))
+      }
+    }
+  }
+
+  @Test
+  void testCatalogCaseFoldingDoesNotHideStoredTables() {
+    try (MatrixSql owner = MatrixSqlFactory.createH2(
+        'jdbc:h2:mem:catalog_case_' + System.nanoTime(), 'sa', '123', null, TestDbVersions.h2Version())) {
+      owner.execute('create table people (id int)')
+      Connection con = owner.connect()
+      DatabaseMetaData delegateMetadata = con.metaData
+      String storedCatalog = con.catalog
+      DatabaseMetaData metadata = Proxy.newProxyInstance(DatabaseMetaData.classLoader, [DatabaseMetaData] as Class[]) {
+          Object instance, Method method, Object[] args ->
+        if (method.name == 'getTables') {
+          assertEquals(storedCatalog.toLowerCase(Locale.ROOT), args[0])
+          args[0] = storedCatalog
+        }
+        invokeDelegate(delegateMetadata, method, args)
+      } as DatabaseMetaData
+      Connection proxy = Proxy.newProxyInstance(Connection.classLoader, [Connection] as Class[]) {
+          Object instance, Method method, Object[] args ->
+        if (method.name == 'getCatalog') return storedCatalog.toLowerCase(Locale.ROOT)
+        if (method.name == 'getMetaData') return metadata
+        invokeDelegate(con, method, args)
+      } as Connection
+      try (MatrixSql ms = new MatrixSql(proxy, DataBaseProvider.H2)) {
+        assertTrue(ms.tableExists('people'))
+        assertEquals(1, ms.insert('people', rowOf([id: [1]])))
+        assertEquals(1, owner.select('select * from people').rowCount())
+      }
+    }
+  }
+
+  @Test
+  void testRepeatedInsertsReuseCatalogAndSchemaUntilInvalidation() {
+    try (MatrixSql owner = MatrixSqlFactory.createH2(
+        'jdbc:h2:mem:insert_locations_' + System.nanoTime(), 'sa', '123', null, TestDbVersions.h2Version())) {
+      owner.execute('create table people (id int)')
+      Connection delegate = owner.connect()
+      AtomicInteger catalogCalls = new AtomicInteger()
+      AtomicInteger schemaCalls = new AtomicInteger()
+      Connection proxy = Proxy.newProxyInstance(Connection.classLoader, [Connection] as Class[]) {
+          Object instance, Method method, Object[] args ->
+        if (method.name == 'getCatalog') catalogCalls.incrementAndGet()
+        if (method.name == 'getSchema') schemaCalls.incrementAndGet()
+        invokeDelegate(delegate, method, args)
+      } as Connection
+      try (MatrixSql ms = new MatrixSql(proxy, DataBaseProvider.H2)) {
+        3.times { int i -> assertEquals(1, ms.insert('people', rowOf([id: [i]]))) }
+        assertEquals(1, catalogCalls.get())
+        assertEquals(1, schemaCalls.get())
+        MatrixDbUtil.clearTableMetadataCache(proxy)
+        assertEquals(1, ms.insert('people', rowOf([id: [4]])))
+        assertEquals(2, catalogCalls.get())
+        assertEquals(2, schemaCalls.get())
+      }
+    }
+  }
 
   @Test
   void testWithKeywordEndToEndOnDefaultH2() {
@@ -193,7 +315,7 @@ class MatrixDialectIntegrationTest {
       try (MatrixSql ms = new MatrixSql(proxyCon, SqlTypeMapper.create(DataBaseProvider.UNKNOWN))) {
         Matrix table = Matrix.builder('vendor_only_kw').data(['id': [1], 'with': ['abc']]).types(int, String).build()
         String ddl = ms.createDdl(table)
-        assertTrue(ddl.startsWith('create table `vendor_only_kw`'), ddl)
+        assertTrue(ddl.startsWith('create table vendor_only_kw ('), ddl)
         assertTrue(ddl.contains('`with`'), ddl)
         assertFalse(ddl.contains('"id"'), ddl)
 

@@ -74,9 +74,9 @@ class MatrixSqlFactoryTest {
     ConnectionInfo embeddedExplicitDriver = new ConnectionInfo()
     embeddedExplicitDriver.setUrl('jdbc:derby:memory:explicit_driver_case;create=true')
     embeddedExplicitDriver.setDriver('org.example.MyEmbeddedDriver')
-    try (MatrixSql ms = MatrixSqlFactory.create(embeddedExplicitDriver, '1.2.3')) {
+    try (MatrixSql ms = MatrixSqlFactory.create(embeddedExplicitDriver, '10.15.2.0')) {
       assertEquals('org.example.MyEmbeddedDriver', ms.connectionInfo.driver)
-      assertEquals('org.apache.derby:derby:1.2.3;org.apache.derby:derbytools:1.2.3;org.apache.derby:derbyshared:1.2.3',
+      assertEquals('org.apache.derby:derby:10.15.2.0;org.apache.derby:derbytools:10.15.2.0;org.apache.derby:derbyshared:10.15.2.0',
           ms.connectionInfo.dependency)
     }
   }
