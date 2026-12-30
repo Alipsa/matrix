@@ -408,7 +408,7 @@ class MatrixDbUtil {
    */
   Object dropTable(Connection con, String tableName, SqlDialect dialect) {
     SqlDialect effectiveDialect = dialect ?: resolveDialect(con)
-    TableReference stored = findTable(con.metaData, con.catalog, con.schema, tableName)
+    TableReference stored = findTable(con.metaData, con.catalog, con.schema, tableName, false)
     String rendered = stored == null ? effectiveDialect.renderTable(tableName, true) : effectiveDialect.quote(stored.name)
     dbExecuteSql(con, "drop table ${rendered}")
   }
@@ -556,8 +556,8 @@ class MatrixDbUtil {
   }
 
   /**
-   * Clear resolved table metadata and cached catalog/schema after DDL or changes to the
-   * connection catalog/schema made directly by the caller. The cached per-connection
+   * Clear resolved table metadata after DDL performed directly by the caller. Catalog and
+   * schema changes are detected automatically by reading the current connection location. The cached per-connection
    * SQL dialect (quote character and vendor keywords) is retained because DDL does not change the
    * connection's SQL dialect.
    *
@@ -567,7 +567,6 @@ class MatrixDbUtil {
     synchronized (TABLE_METADATA_CACHE) {
       ConnectionMetadataCache cache = TABLE_METADATA_CACHE[con]
       if (cache != null) {
-        cache.locationResolved = false
         cache.tableMetadata.clear()
         cache.generation++
       }
@@ -576,23 +575,18 @@ class MatrixDbUtil {
 
   private TableMetadata tableMetadata(Connection con, String tableName) throws SQLException {
     while (true) {
+      // JDBC location reads can block; keep them outside the shared cache lock.
+      String catalog = con.catalog
+      String schema = con.schema
+      List<String> cacheKey = [catalog, schema, tableName]
       long generation
-      String catalog
-      String schema
       synchronized (TABLE_METADATA_CACHE) {
         ConnectionMetadataCache cache = TABLE_METADATA_CACHE[con]
         if (cache == null) {
           cache = new ConnectionMetadataCache()
           TABLE_METADATA_CACHE[con] = cache
         }
-        if (!cache.locationResolved) {
-          cache.catalog = con.catalog
-          cache.schema = con.schema
-          cache.locationResolved = true
-        }
-        catalog = cache.catalog
-        schema = cache.schema
-        TableMetadata cached = cache.tableMetadata[tableName]
+        TableMetadata cached = cache.tableMetadata[cacheKey]
         if (cached != null) {
           return cached
         }
@@ -607,7 +601,7 @@ class MatrixDbUtil {
           continue
         }
         if (resolved != null) {
-          cache.tableMetadata[tableName] = resolved
+          cache.tableMetadata[cacheKey] = resolved
         }
         return resolved
       }
@@ -702,7 +696,8 @@ class MatrixDbUtil {
       DatabaseMetaData metadata,
       String catalog,
       String schema,
-      String tableName
+      String tableName,
+      boolean failOnAmbiguous = true
   ) throws SQLException {
     List<TableReference> matches = findTables(metadata, catalog, schema, tableName)
     if (matches.isEmpty()) {
@@ -714,6 +709,9 @@ class MatrixDbUtil {
     }
     if (matches.size() == 1) {
       return matches.first()
+    }
+    if (!failOnAmbiguous) {
+      return null
     }
     String locations = matches*.qualifiedName().join(COMMA_SEPARATOR)
     throw new SQLException("Ambiguous table name $tableName; matches: $locations")
@@ -839,11 +837,8 @@ class MatrixDbUtil {
 
   private static class ConnectionMetadataCache {
 
-    final Map<String, TableMetadata> tableMetadata = [:]
+    final Map<List<String>, TableMetadata> tableMetadata = [:]
     volatile SqlDialect dialect
-    String catalog
-    String schema
-    boolean locationResolved
     long generation
   }
 

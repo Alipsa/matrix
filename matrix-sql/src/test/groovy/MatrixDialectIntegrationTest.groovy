@@ -18,6 +18,12 @@ import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 import java.sql.Connection
 import java.sql.DatabaseMetaData
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class MatrixDialectIntegrationTest {
@@ -28,8 +34,11 @@ class MatrixDialectIntegrationTest {
         'jdbc:h2:mem:common_names_' + System.nanoTime(), 'sa', '123', null, TestDbVersions.h2Version())) {
       [DataBaseProvider.H2, DataBaseProvider.UNKNOWN].each { DataBaseProvider provider ->
         try (MatrixSql ms = new MatrixSql(owner.connect(), provider)) {
-          ['Temp', 'Catalog', 'Memory', 'Local'].each { String name ->
+          ['Temp', 'Catalog', 'Memory', 'Local', 'Commit', 'Current', 'Escape', 'Every',
+           'Filter', 'Groups', 'Lateral', 'Merge', 'Nulls', 'Only', 'Over', 'Range', 'Recursive',
+           'Rollback', 'Rows', 'Similar'].each { String name ->
             Matrix table = Matrix.builder(name).data([id: [1]]).types(int).build()
+            assertTrue(ms.createDdl(table).startsWith("create table ${name} ("))
             ms.create(table)
             assertEquals(1, ms.select("select * from ${name}").rowCount())
             ms.dropTable(name.toLowerCase(Locale.ROOT))
@@ -44,6 +53,93 @@ class MatrixDialectIntegrationTest {
       owner.execute('create table "MiXeD" (id int)')
       owner.dropTable('mixed')
       assertFalse(owner.tableExists('MiXeD'))
+    }
+  }
+
+  @Test
+  void testDropCaseClashesPreserveExactMatchesAndUnquotedFallback() {
+    try (MatrixSql ms = MatrixSqlFactory.createH2(
+        'jdbc:h2:mem:drop_clash_' + System.nanoTime(), 'sa', '123', null, TestDbVersions.h2Version())) {
+      ms.execute('create table TEMP (id int)')
+      ms.execute('create table "Temp" (id int)')
+      ms.execute('create table "temp" (id int)')
+      ms.dropTable('temp')
+      assertTrue(ms.tableNames.containsAll(['TEMP', 'Temp']))
+      assertFalse(ms.tableNames.contains('temp'))
+      ms.dropTable('temp')
+      assertFalse(ms.tableNames.contains('TEMP'))
+      assertTrue(ms.tableNames.contains('Temp'))
+      ms.dropTable('temp')
+      assertFalse(ms.tableExists('Temp'))
+    }
+  }
+
+  @Test
+  void testAllTableOperationsFollowDirectSchemaChangesWithoutInvalidation() {
+    try (MatrixSql ms = MatrixSqlFactory.createH2(
+        'jdbc:h2:mem:live_schema_' + System.nanoTime(), 'sa', '123', null, TestDbVersions.h2Version())) {
+      ms.execute('create schema FIRST_SCHEMA')
+      ms.execute('create schema SECOND_SCHEMA')
+      ms.execute('create table FIRST_SCHEMA."people" ("id" int primary key, "oldValue" varchar(20))')
+      ms.execute('create table SECOND_SCHEMA."people" ("ID" int primary key, "newValue" varchar(20))')
+      ms.execute('create table FIRST_SCHEMA.ONLY_FIRST (id int)')
+      ms.execute('create table SECOND_SCHEMA.ONLY_SECOND (id int)')
+      Connection con = ms.connect()
+      con.setSchema('FIRST_SCHEMA')
+      assertArrayEquals(['id'] as String[], ms.matrixDbUtil.primaryKeyColumns(con, 'people'))
+      assertEquals(1, ms.insert('people', rowOf([id: [1], oldValue: ['first']])))
+      con.setSchema('SECOND_SCHEMA')
+      assertTrue(ms.tableExists('ONLY_SECOND'))
+      assertFalse(ms.tableExists('ONLY_FIRST'))
+      assertTrue(ms.tableNames.contains('ONLY_SECOND'))
+      assertFalse(ms.tableNames.contains('ONLY_FIRST'))
+      assertArrayEquals(['ID'] as String[], ms.matrixDbUtil.primaryKeyColumns(con, 'people'))
+      assertEquals(1, ms.insert('people', rowOf([id: [2], newValue: ['second']])))
+      assertEquals(1, ms.update('people', rowOf([id: [2], newValue: ['updated']])))
+      assertEquals('updated', ms.select('select "newValue" from "people"')[0, 0])
+      ms.dropTable('people')
+      assertFalse(ms.tableExists('people'))
+      con.setSchema('FIRST_SCHEMA')
+      assertTrue(ms.tableExists('people'))
+      assertEquals('first', ms.select('select "oldValue" from "people"')[0, 0])
+      assertEquals(1, ms.update('people', rowOf([id: [1], oldValue: ['changed']])))
+    }
+  }
+
+  @Test
+  void testBlockedLocationReadDoesNotBlockAnotherConnectionMetadata() {
+    try (MatrixSql first = MatrixSqlFactory.createH2(
+        'jdbc:h2:mem:slow_location_' + System.nanoTime(), 'sa', '123', null, TestDbVersions.h2Version());
+         MatrixSql second = MatrixSqlFactory.createH2(
+        'jdbc:h2:mem:fast_location_' + System.nanoTime(), 'sa', '123', null, TestDbVersions.h2Version())) {
+      first.execute('create table people (id int primary key)')
+      second.execute('create table people (id int primary key)')
+      Connection delegate = first.connect()
+      Connection fast = second.connect()
+      CountDownLatch readingSchema = new CountDownLatch(1)
+      CountDownLatch releaseSchema = new CountDownLatch(1)
+      Connection slow = Proxy.newProxyInstance(Connection.classLoader, [Connection] as Class[]) {
+          Object instance, Method method, Object[] args ->
+        if (method.name == 'getSchema') {
+          readingSchema.countDown()
+          assertTrue(releaseSchema.await(20, TimeUnit.SECONDS))
+        }
+        invokeDelegate(delegate, method, args)
+      } as Connection
+      MatrixDbUtil util = new MatrixDbUtil(DataBaseProvider.H2)
+      ExecutorService executor = Executors.newFixedThreadPool(2)
+      try {
+        Future slowLookup = executor.submit({ -> util.primaryKeyColumns(slow, 'people') } as Callable)
+        assertTrue(readingSchema.await(10, TimeUnit.SECONDS))
+        Future fastLookup = executor.submit({ -> util.primaryKeyColumns(fast, 'people') } as Callable)
+        assertArrayEquals(['ID'] as String[], fastLookup.get(10, TimeUnit.SECONDS) as String[])
+        releaseSchema.countDown()
+        assertArrayEquals(['ID'] as String[], slowLookup.get(10, TimeUnit.SECONDS) as String[])
+      } finally {
+        releaseSchema.countDown()
+        executor.shutdownNow()
+        assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS))
+      }
     }
   }
 
@@ -118,27 +214,37 @@ class MatrixDialectIntegrationTest {
   }
 
   @Test
-  void testRepeatedInsertsReuseCatalogAndSchemaUntilInvalidation() {
+  void testRepeatedInsertsCacheTableMetadataAndReadLiveLocation() {
     try (MatrixSql owner = MatrixSqlFactory.createH2(
         'jdbc:h2:mem:insert_locations_' + System.nanoTime(), 'sa', '123', null, TestDbVersions.h2Version())) {
       owner.execute('create table people (id int)')
       Connection delegate = owner.connect()
       AtomicInteger catalogCalls = new AtomicInteger()
       AtomicInteger schemaCalls = new AtomicInteger()
+      AtomicInteger tableCalls = new AtomicInteger()
+      DatabaseMetaData delegateMetadata = delegate.metaData
+      DatabaseMetaData metadata = Proxy.newProxyInstance(DatabaseMetaData.classLoader, [DatabaseMetaData] as Class[]) {
+          Object instance, Method method, Object[] args ->
+        if (method.name == 'getTables') tableCalls.incrementAndGet()
+        invokeDelegate(delegateMetadata, method, args)
+      } as DatabaseMetaData
       Connection proxy = Proxy.newProxyInstance(Connection.classLoader, [Connection] as Class[]) {
           Object instance, Method method, Object[] args ->
         if (method.name == 'getCatalog') catalogCalls.incrementAndGet()
         if (method.name == 'getSchema') schemaCalls.incrementAndGet()
+        if (method.name == 'getMetaData') return metadata
         invokeDelegate(delegate, method, args)
       } as Connection
       try (MatrixSql ms = new MatrixSql(proxy, DataBaseProvider.H2)) {
         3.times { int i -> assertEquals(1, ms.insert('people', rowOf([id: [i]]))) }
-        assertEquals(1, catalogCalls.get())
-        assertEquals(1, schemaCalls.get())
+        assertEquals(3, catalogCalls.get())
+        assertEquals(3, schemaCalls.get())
+        assertEquals(1, tableCalls.get())
         MatrixDbUtil.clearTableMetadataCache(proxy)
         assertEquals(1, ms.insert('people', rowOf([id: [4]])))
-        assertEquals(2, catalogCalls.get())
-        assertEquals(2, schemaCalls.get())
+        assertEquals(4, catalogCalls.get())
+        assertEquals(4, schemaCalls.get())
+        assertEquals(2, tableCalls.get())
       }
     }
   }

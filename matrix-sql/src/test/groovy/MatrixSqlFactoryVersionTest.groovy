@@ -31,12 +31,21 @@ class MatrixSqlFactoryVersionTest {
 
   @Test
   void testOldDerbyVersionsFailBeforeDependencyLoading() {
-    ['10.14.2.0', '10.13.1.1'].each { String version ->
+    ['10.14.2.0', '10.13.1.1', '10.14-SNAPSHOT', 'invalid', '10.bad', '999999999999999999999'].each { String version ->
       ['jdbc:derby:memory:old', 'jdbc:derby://localhost:1527/old'].each { String url ->
         IllegalArgumentException error = assertThrows(IllegalArgumentException) {
           MatrixSqlFactory.create(url, version)
         }
         assertTrue(error.message.contains('10.15 or later'))
+      }
+    }
+  }
+
+  @Test
+  void testDerbyVersionQualifiersKeepExplicitCoordinates() {
+    ['10.16-SNAPSHOT', '10.16.1.1-SNAPSHOT', '10.15-RC1'].each { String version ->
+      try (MatrixSql ms = MatrixSqlFactory.create('jdbc:derby:memory:qualified', version)) {
+        assertTrue(ms.connectionInfo.dependency.contains("org.apache.derby:derby:${version}"))
       }
     }
   }

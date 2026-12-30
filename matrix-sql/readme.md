@@ -298,8 +298,10 @@ Dialect precedence is resolved identically for connection-free `createDdl()` and
    and simple-name `renderTable` remain unquoted. A driver that truly lacks identifier-quoting support
    may still reject quoted identifiers at execution time.
 
-When changing the schema or catalog directly on an existing connection, clear cached metadata before
-subsequent Matrix operations. Catalog and schema are cached to avoid repeated JDBC calls per row:
+All table operations read the connection’s current catalog and schema, so direct `setSchema()` or
+`setCatalog()` calls take effect without clearing metadata. Stored columns and primary keys are cached
+separately for each catalog/schema/table. After changing a table definition through raw JDBC, call
+`MatrixDbUtil.clearTableMetadataCache(connection)` before subsequent Matrix operations:
 
 ```groovy
 import se.alipsa.matrix.core.Matrix
@@ -309,9 +311,12 @@ import se.alipsa.matrix.sql.MatrixSqlFactory
 try (def ms = MatrixSqlFactory.createH2('jdbc:h2:mem:schemaExample', 'sa', '')) {
   ms.execute('CREATE SCHEMA REPORTING')
   ms.connect().setSchema('REPORTING')
-  MatrixDbUtil.clearTableMetadataCache(ms.connect())
   def people = Matrix.builder('people').data([id: [1], name: ['Ada']]).types(int, String).build()
   ms.create(people)
+  ms.connect().createStatement().withCloseable { statement ->
+    statement.execute('ALTER TABLE people ADD COLUMN extra INT')
+  }
+  MatrixDbUtil.clearTableMetadataCache(ms.connect())
   ms.insert('people', people.row(0))
 }
 ```
@@ -329,7 +334,9 @@ Other quoting rules that stay stable:
   SQL such as `select * from people` keeps working, while reserved words (`with`, `select`, ...)
   and names with spaces/punctuation/embedded quotes are quoted. Simple mixed-case names such as
   `myTable` remain unquoted and follow database case folding. Automatic table quoting uses only
-  `SqlDialect.STANDARD_KEYWORDS`; broader vendor/JDBC keyword lists do not trigger quoting.
+  `SqlDialect.STANDARD_KEYWORDS`: the compatibility list from earlier releases plus `WITH`, `EXCEPT`,
+  `INTERSECT`, `FETCH`, `FOR`, and `USING`. Broader vendor/JDBC keyword lists do not trigger quoting.
+  Non-reserved names such as `Groups`, `Range`, `Rows`, `Merge`, and `Filter` remain unquoted.
 
 Example with explicit MySQL dialect on an H2 MySQL-mode URL (or any MySQL `jdbc:mysql:` URL):
 

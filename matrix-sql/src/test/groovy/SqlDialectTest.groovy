@@ -13,6 +13,19 @@ import java.sql.SQLException
 class SqlDialectTest {
 
   @Test
+  void testNonReservedBaselineNamesStayUnquotedForAllProviders() {
+    List<String> names = ['Commit', 'Current', 'Escape', 'Every', 'Filter', 'Groups', 'Lateral',
+                          'Merge', 'Nulls', 'Only', 'Over', 'Range', 'Recursive', 'Rollback', 'Rows', 'Similar']
+    DataBaseProvider.values().each { DataBaseProvider provider ->
+      SqlDialect dialect = SqlDialect.forProvider(provider)
+      names.each { String name -> assertEquals(name, dialect.renderTable(name, true)) }
+      ['WITH', 'EXCEPT', 'INTERSECT', 'FETCH', 'FOR', 'USING'].each { String name ->
+        assertEquals(dialect.quote(name), dialect.renderTable(name, true))
+      }
+    }
+  }
+
+  @Test
   void testStandardDialectIsSharedAndVendorWordsDoNotTriggerTableQuoting() {
     assertSame(SqlDialect.standard(), SqlDialect.standard())
     Map<DataBaseProvider, List<String>> ordinaryNames = [

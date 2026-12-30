@@ -46,20 +46,17 @@ final class SqlDialect {
   private static final String UNDERSCORE = '_'
   private static final Set<String> BACKTICK_PROVIDERS = [DataBaseProvider.MYSQL, DataBaseProvider.MARIADB] as Set
 
+  // Preserve main's table-name compatibility; add only the reserved words needed by generated SQL.
   private static final List<String> STANDARD_KEYWORD_LIST = [
-      'ADD', 'ALL', 'ALTER', 'AND', 'ANY', 'AS', 'ASC', 'BETWEEN', 'BY', 'CASCADE',
-      'CASE', 'CHECK', 'COLUMN', 'COMMIT', 'CONSTRAINT', 'CREATE', 'CROSS', 'CURRENT',
-      'CURRENT_DATE', 'CURRENT_ROLE', 'CURRENT_TIME', 'CURRENT_TIMESTAMP', 'CURRENT_USER',
-      'DATABASE', 'DATE', 'DEFAULT', 'DELETE', 'DESC', 'DISTINCT', 'DROP', 'ELSE', 'END',
-      'ESCAPE', 'EVERY', 'EXCEPT', 'EXISTS', 'FALSE', 'FETCH', 'FILTER', 'FOREIGN', 'FOR',
-      'FROM', 'FULL', 'GROUP', 'GROUPS', 'HAVING', 'IN', 'INDEX', 'INNER', 'INSERT',
-      'INTERSECT', 'INTO', 'IS', 'JOIN', 'KEY', 'LATERAL', 'LEFT', 'LIKE', 'LIMIT', 'MERGE',
-      'NATURAL', 'NOT', 'NULL', 'NULLS', 'OFFSET', 'ON', 'ONLY', 'OR', 'ORDER', 'OUTER',
-      'OVER', 'PRIMARY', 'RANGE', 'RECURSIVE', 'REFERENCES', 'RIGHT', 'ROLLBACK', 'ROWS',
-      'SCHEMA', 'SELECT', 'SESSION_USER', 'SET', 'SIMILAR', 'SOME', 'SYSTEM_USER', 'TABLE',
-      'THEN', 'TIME', 'TIMESTAMP', 'TRUE', 'TYPE', 'UNION', 'UPDATE', 'USER', 'USING',
-      'VALUE', 'VALUES', 'VIEW', 'WHEN', 'WHERE', 'WINDOW', 'WITH', 'LOCALTIME',
-      'LOCALTIMESTAMP'
+      'ADD', 'ALL', 'ALTER', 'AND', 'AS', 'ASC', 'BETWEEN', 'BY', 'CASCADE', 'CASE', 'CHECK',
+      'COLUMN', 'CONSTRAINT', 'CREATE', 'CROSS', 'CURRENT_DATE', 'CURRENT_TIME',
+      'CURRENT_TIMESTAMP', 'DATABASE', 'DATE', 'DEFAULT', 'DELETE', 'DESC', 'DISTINCT', 'DROP',
+      'ELSE', 'END', 'EXCEPT', 'EXISTS', 'FALSE', 'FETCH', 'FOR', 'FOREIGN', 'FROM', 'FULL',
+      'GROUP', 'HAVING', 'IN', 'INDEX', 'INNER', 'INSERT', 'INTERSECT', 'INTO', 'IS', 'JOIN', 'KEY',
+      'LEFT', 'LIKE', 'LIMIT', 'NOT', 'NULL', 'OFFSET', 'ON', 'OR', 'ORDER', 'OUTER', 'PRIMARY',
+      'REFERENCES', 'RIGHT', 'SCHEMA', 'SELECT', 'SET', 'TABLE', 'THEN', 'TIME', 'TIMESTAMP',
+      'TRUE', 'TYPE', 'UNION', 'UPDATE', 'USER', 'USING', 'VALUE', 'VALUES', 'VIEW', 'WHEN',
+      'WHERE', 'WITH'
   ]
   private static final List<String> SEQUENCE_WORDS = ['SEQUENCE', 'NEXTVAL', 'CURRVAL']
   private static final List<String> TRUNCATE_RENAME_WORDS = ['TRUNCATE', 'RENAME', 'COMMENT']

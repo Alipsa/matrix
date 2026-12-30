@@ -239,9 +239,10 @@ class MatrixSqlFactory {
     String artifactId = primaryModule.substring(separatorIndex + 1)
     String dependencyVersion = resolveDependencyVersion(groupId, artifactId, prefixProvider, version)
     if (prefixProvider == DataBaseProvider.DERBY) {
-      List<String> parts = dependencyVersion.tokenize('.')
-      if (parts.size() < 2 || parts[0].toInteger() < DERBY_MIN_MAJOR ||
-          (parts[0].toInteger() == DERBY_MIN_MAJOR && parts[1].toInteger() < DERBY_MIN_MINOR)) {
+      def versionMatch = dependencyVersion =~ /^(\d+)\.(\d+)(?:[.\-+].*)?$/
+      if (!versionMatch.matches() || versionMatch.group(1).toBigInteger() < DERBY_MIN_MAJOR ||
+          (versionMatch.group(1).toBigInteger() == DERBY_MIN_MAJOR &&
+              versionMatch.group(2).toBigInteger() < DERBY_MIN_MINOR)) {
         throw new IllegalArgumentException("Derby version ${dependencyVersion} is unsupported; use Derby 10.15 or later")
       }
     }
