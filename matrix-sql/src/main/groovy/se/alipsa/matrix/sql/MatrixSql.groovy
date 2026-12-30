@@ -23,7 +23,11 @@ import java.sql.Statement
  * <p>
  * One {@link SqlDialect} is resolved per instance (see {@link SqlDialect} for full rules) and shared
  * by {@code createDdl()}, {@code create(...)}, inserts, updates, and drops so they always agree on
- * identifier quote character, escaping, and keyword set. Precedence:
+ * identifier quote character, escaping, and keyword set. Catalog/schema are cached lazily per
+ * instance to avoid JDBC schema queries on every row insert/update. Raw SQL update/execute methods
+ * invalidate this location cache. After changing the underlying connection's catalog/schema directly,
+ * call {@link MatrixDbUtil#clearTableMetadataCache(Connection)} before further table operations.
+ * Precedence:
  * <ol>
  * <li>Explicit non-{@code UNKNOWN} {@code DataBaseProvider} constructor argument (provider quote style,
  * never JDBC {@code getIdentifierQuoteString()}).</li>
@@ -63,7 +67,7 @@ class MatrixSql implements Closeable {
     this.dbProvider = null
     this.mapper = SqlTypeMapper.create(ci)
     this.sqlDialect = resolveDialect(ci, null, null)
-    this.matrixDbUtil = new MatrixDbUtil(mapper, sqlDialect)
+    this.matrixDbUtil = MatrixDbUtil.forMatrixSql(mapper, sqlDialect)
     this.closeConnectionOnClose = true
   }
 
@@ -81,7 +85,7 @@ class MatrixSql implements Closeable {
     this.dbProvider = dbProvider
     this.mapper = SqlTypeMapper.create(dbProvider)
     this.sqlDialect = resolveDialect(ci, dbProvider, null)
-    this.matrixDbUtil = new MatrixDbUtil(mapper, sqlDialect)
+    this.matrixDbUtil = MatrixDbUtil.forMatrixSql(mapper, sqlDialect)
     this.closeConnectionOnClose = true
   }
 
@@ -99,7 +103,7 @@ class MatrixSql implements Closeable {
     this.dbProvider = dbProvider
     this.mapper = SqlTypeMapper.create(dbProvider)
     this.sqlDialect = dbProvider == null || dbProvider == DataBaseProvider.UNKNOWN ? null : SqlDialect.forProvider(dbProvider)
-    this.matrixDbUtil = new MatrixDbUtil(mapper, sqlDialect)
+    this.matrixDbUtil = MatrixDbUtil.forMatrixSql(mapper, sqlDialect)
     this.closeConnectionOnClose = false
   }
 
@@ -116,7 +120,7 @@ class MatrixSql implements Closeable {
     this.dbProvider = null
     this.mapper = mapper
     this.sqlDialect = null
-    this.matrixDbUtil = new MatrixDbUtil(mapper, sqlDialect)
+    this.matrixDbUtil = MatrixDbUtil.forMatrixSql(mapper, sqlDialect)
     this.closeConnectionOnClose = false
   }
 
@@ -534,7 +538,9 @@ class MatrixSql implements Closeable {
    * when no exact match exists) and quoted with the instance dialect's quote character, while values
    * are bound in the Row's original column order. Unknown or ambiguous columns fail with
    * {@link IllegalArgumentException} before any data is inserted. If the table is not visible in
-   * metadata, the original names are rendered with the dialect as fallback.
+   * metadata, the original names are rendered with the dialect as fallback. Catalog/schema are cached
+   * until a raw SQL operation or explicit metadata invalidation. For bulk loads, prefer
+   * {@link #insert(String, Matrix)} to reuse one prepared statement.
    *
    * @param tableName the name of the table to insert into
    * @param row the row to insert; column names are taken from the Row
@@ -684,7 +690,9 @@ class MatrixSql implements Closeable {
 
   /**
    * Return an open connection, creating one from the configured {@link ConnectionInfo} if needed.
-   * Reuses an existing open connection if one is already held.
+   * Reuses an existing open connection if one is already held. After directly changing its catalog,
+   * schema, or table definitions, call {@link MatrixDbUtil#clearTableMetadataCache(Connection)}
+   * before further MatrixSql table operations.
    *
    * @return an open database connection
    * @throws SQLException if no connection is available and no ConnectionInfo is configured,
@@ -838,7 +846,8 @@ class MatrixSql implements Closeable {
   }
 
   /**
-   * Return the MatrixDbUtil used for low-level database operations.
+   * Return the MatrixDbUtil used for low-level database operations. This instance shares MatrixSql's
+   * location caching; construct a separate MatrixDbUtil to read catalog/schema live on every call.
    *
    * @return the MatrixDbUtil
    */
@@ -867,7 +876,7 @@ class MatrixSql implements Closeable {
   synchronized SqlDialect getSqlDialect() {
     if (sqlDialect == null) {
       sqlDialect = resolveDialect(ci, dbProvider, con)
-      matrixDbUtil = new MatrixDbUtil(mapper, sqlDialect)
+      matrixDbUtil = MatrixDbUtil.forMatrixSql(mapper, sqlDialect)
     }
     sqlDialect
   }

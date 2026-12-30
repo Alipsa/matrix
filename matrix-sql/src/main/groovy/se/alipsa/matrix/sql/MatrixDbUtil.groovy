@@ -5,6 +5,7 @@ import static se.alipsa.groovy.datautil.sqltypes.SqlTypeMapper.getDECIMAL_SCALE
 import static se.alipsa.groovy.datautil.sqltypes.SqlTypeMapper.getVARCHAR_SIZE
 
 import groovy.transform.CompileDynamic
+import groovy.transform.PackageScope
 
 import se.alipsa.groovy.datautil.DataBaseProvider
 import se.alipsa.groovy.datautil.sqltypes.SqlTypeMapper
@@ -54,6 +55,10 @@ class MatrixDbUtil {
 
   SqlTypeMapper mapper
   private final SqlDialect dialectContext
+  private final boolean cacheConnectionLocation
+  private Connection locationConnection
+  private ConnectionLocation cachedLocation
+  private long locationGeneration
 
   /**
    * Create a MatrixDbUtil using a type mapper without a declared dialect. Methods receiving a
@@ -77,8 +82,25 @@ class MatrixDbUtil {
    * @param dialectContext resolved dialect context, or null to resolve per connection
    */
   MatrixDbUtil(SqlTypeMapper mapper, SqlDialect dialectContext) {
+    this(mapper, dialectContext, false)
+  }
+
+  private MatrixDbUtil(SqlTypeMapper mapper, SqlDialect dialectContext, boolean cacheConnectionLocation) {
     this.mapper = mapper
     this.dialectContext = dialectContext
+    this.cacheConnectionLocation = cacheConnectionLocation
+  }
+
+  /**
+   * Create MatrixSql's internal utility with lazy, per-instance location caching.
+   *
+   * @param mapper SQL type mapper
+   * @param dialectContext resolved dialect, or null to resolve from the connection
+   * @return the utility whose location cache follows shared metadata invalidation
+   */
+  @PackageScope
+  static MatrixDbUtil forMatrixSql(SqlTypeMapper mapper, SqlDialect dialectContext) {
+    new MatrixDbUtil(mapper, dialectContext, true)
   }
 
   /**
@@ -89,8 +111,7 @@ class MatrixDbUtil {
    * @param db the database provider
    */
   MatrixDbUtil(DataBaseProvider db) {
-    this.mapper = SqlTypeMapper.create(db)
-    this.dialectContext = db == null || db == DataBaseProvider.UNKNOWN ? null : SqlDialect.forProvider(db)
+    this(SqlTypeMapper.create(db), db == null || db == DataBaseProvider.UNKNOWN ? null : SqlDialect.forProvider(db))
   }
 
   /**
@@ -408,7 +429,8 @@ class MatrixDbUtil {
    */
   Object dropTable(Connection con, String tableName, SqlDialect dialect) {
     SqlDialect effectiveDialect = dialect ?: resolveDialect(con)
-    TableReference stored = findTable(con.metaData, con.catalog, con.schema, tableName, false)
+    ConnectionLocation location = connectionLocation(con)
+    TableReference stored = findTable(con.metaData, location.catalog, location.schema, tableName, false)
     String rendered = stored == null ? effectiveDialect.renderTable(tableName, true) : effectiveDialect.quote(stored.name)
     dbExecuteSql(con, "drop table ${rendered}")
   }
@@ -459,7 +481,8 @@ class MatrixDbUtil {
    * @throws SQLException if any sql error occurs
    */
   boolean tableExists(Connection con, String tableName) throws SQLException {
-    !findTables(con.getMetaData(), con.catalog, con.schema, tableName).isEmpty()
+    ConnectionLocation location = connectionLocation(con)
+    !findTables(con.getMetaData(), location.catalog, location.schema, tableName).isEmpty()
   }
 
   /**
@@ -470,7 +493,8 @@ class MatrixDbUtil {
    * @throws SQLException if any sql error occurs
    */
   Set<String> getTableNames(Connection con) throws SQLException {
-    findTables(con.getMetaData(), con.catalog, con.schema, null)*.name as Set<String>
+    ConnectionLocation location = connectionLocation(con)
+    findTables(con.getMetaData(), location.catalog, location.schema, null)*.name as Set<String>
   }
 
   /**
@@ -556,8 +580,9 @@ class MatrixDbUtil {
   }
 
   /**
-   * Clear resolved table metadata after DDL performed directly by the caller. Catalog and
-   * schema changes are detected automatically by reading the current connection location. The cached per-connection
+   * Clear resolved table metadata and invalidate MatrixSql's cached connection location after
+   * DDL or catalog/schema changes performed directly through JDBC. Standalone MatrixDbUtil
+   * instances read the location live. The cached per-connection
    * SQL dialect (quote character and vendor keywords) is retained because DDL does not change the
    * connection's SQL dialect.
    *
@@ -573,19 +598,54 @@ class MatrixDbUtil {
     }
   }
 
+  private ConnectionLocation connectionLocation(Connection con) {
+    if (!cacheConnectionLocation) {
+      return new ConnectionLocation(con.catalog, con.schema)
+    }
+    cachedConnectionLocation(con)
+  }
+
+  private synchronized ConnectionLocation cachedConnectionLocation(Connection con) {
+    while (true) {
+      long generation = metadataGeneration(con)
+      if (cachedLocation != null && locationConnection.is(con) && locationGeneration == generation) {
+        return cachedLocation
+      }
+      // Only this instance's lock is held during JDBC I/O, never the shared connection-cache lock.
+      ConnectionLocation location = new ConnectionLocation(con.catalog, con.schema)
+      if (metadataGeneration(con) != generation) {
+        continue
+      }
+      locationConnection = con
+      locationGeneration = generation
+      cachedLocation = location
+      return location
+    }
+  }
+
+  private static long metadataGeneration(Connection con) {
+    synchronized (TABLE_METADATA_CACHE) {
+      connectionCache(con).generation
+    }
+  }
+
+  // Call only while holding TABLE_METADATA_CACHE's monitor.
+  private static ConnectionMetadataCache connectionCache(Connection con) {
+    ConnectionMetadataCache cache = TABLE_METADATA_CACHE[con]
+    if (cache == null) {
+      cache = new ConnectionMetadataCache()
+      TABLE_METADATA_CACHE[con] = cache
+    }
+    cache
+  }
+
   private TableMetadata tableMetadata(Connection con, String tableName) throws SQLException {
     while (true) {
-      // JDBC location reads can block; keep them outside the shared cache lock.
-      String catalog = con.catalog
-      String schema = con.schema
-      List<String> cacheKey = [catalog, schema, tableName]
+      ConnectionLocation location = connectionLocation(con)
+      List<String> cacheKey = [location.catalog, location.schema, tableName]
       long generation
       synchronized (TABLE_METADATA_CACHE) {
-        ConnectionMetadataCache cache = TABLE_METADATA_CACHE[con]
-        if (cache == null) {
-          cache = new ConnectionMetadataCache()
-          TABLE_METADATA_CACHE[con] = cache
-        }
+        ConnectionMetadataCache cache = connectionCache(con)
         TableMetadata cached = cache.tableMetadata[cacheKey]
         if (cached != null) {
           return cached
@@ -593,7 +653,7 @@ class MatrixDbUtil {
         generation = cache.generation
       }
 
-      TableMetadata resolved = loadTableMetadata(con.getMetaData(), catalog, schema, tableName)
+      TableMetadata resolved = loadTableMetadata(con.getMetaData(), location.catalog, location.schema, tableName)
 
       synchronized (TABLE_METADATA_CACHE) {
         ConnectionMetadataCache cache = TABLE_METADATA_CACHE[con]
@@ -793,15 +853,22 @@ class MatrixDbUtil {
     }
     SqlDialect resolved = SqlDialect.fromConnection(con)
     synchronized (TABLE_METADATA_CACHE) {
-      ConnectionMetadataCache cache = TABLE_METADATA_CACHE[con]
-      if (cache == null) {
-        cache = new ConnectionMetadataCache()
-        TABLE_METADATA_CACHE[con] = cache
-      }
+      ConnectionMetadataCache cache = connectionCache(con)
       if (cache.dialect == null) {
         cache.dialect = resolved
       }
       return cache.dialect
+    }
+  }
+
+  private static class ConnectionLocation {
+
+    final String catalog
+    final String schema
+
+    ConnectionLocation(String catalog, String schema) {
+      this.catalog = catalog
+      this.schema = schema
     }
   }
 

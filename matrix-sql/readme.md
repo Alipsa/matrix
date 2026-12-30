@@ -298,10 +298,18 @@ Dialect precedence is resolved identically for connection-free `createDdl()` and
    and simple-name `renderTable` remain unquoted. A driver that truly lacks identifier-quoting support
    may still reject quoted identifiers at execution time.
 
-All table operations read the connection’s current catalog and schema, so direct `setSchema()` or
-`setCatalog()` calls take effect without clearing metadata. Stored columns and primary keys are cached
-separately for each catalog/schema/table. After changing a table definition through raw JDBC, call
-`MatrixDbUtil.clearTableMetadataCache(connection)` before subsequent Matrix operations:
+`MatrixSql` caches catalog/schema lazily per instance, so repeated single-row inserts and updates do
+not call JDBC `getSchema()` per row (PostgreSQL executes a query for that getter). All table operations
+use that same location. Raw SQL `update`, `execute`, `executeQuery`, and `delete` calls invalidate it,
+including their prepared overloads and failed calls. Invalidation also reaches other `MatrixSql`
+instances sharing the connection. For bulk loads, prefer `insert(String, Matrix)` to reuse a prepared
+statement across rows.
+
+After changing the connection’s catalog/schema or a table definition directly through JDBC, call
+`MatrixDbUtil.clearTableMetadataCache(connection)` before further `MatrixSql` table operations.
+Standalone `new MatrixDbUtil(...)` instances continue reading catalog/schema live on each call.
+The utility returned by `ms.matrixDbUtil` uses that `MatrixSql` instance’s location cache. Stored columns
+and primary keys remain cached separately for each catalog/schema/table:
 
 ```groovy
 import se.alipsa.matrix.core.Matrix
@@ -311,6 +319,7 @@ import se.alipsa.matrix.sql.MatrixSqlFactory
 try (def ms = MatrixSqlFactory.createH2('jdbc:h2:mem:schemaExample', 'sa', '')) {
   ms.execute('CREATE SCHEMA REPORTING')
   ms.connect().setSchema('REPORTING')
+  MatrixDbUtil.clearTableMetadataCache(ms.connect())
   def people = Matrix.builder('people').data([id: [1], name: ['Ada']]).types(int, String).build()
   ms.create(people)
   ms.connect().createStatement().withCloseable { statement ->

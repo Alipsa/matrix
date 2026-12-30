@@ -70,7 +70,7 @@ class MatrixDbSchemaDiscoveryTest {
       assertTrue(createdAb.inserted >= 0)
       assertTrue(util(ms).tableExists(con, 'ONLY_AXB'))
 
-      con.setSchema('AXB')
+      ms.update('SET SCHEMA AXB')
       assertEquals(0, ms.select('SELECT * FROM "AXB"."ONLY_AXB" WHERE "id" = 7').rowCount(),
           'CREATE in A_B must not write into AXB.ONLY_AXB')
       assertTrue(ms.tableExists('SHARED'))

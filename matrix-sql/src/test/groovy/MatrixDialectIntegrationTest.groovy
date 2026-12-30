@@ -18,6 +18,7 @@ import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 import java.sql.Connection
 import java.sql.DatabaseMetaData
+import java.sql.SQLException
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
@@ -75,7 +76,7 @@ class MatrixDialectIntegrationTest {
   }
 
   @Test
-  void testAllTableOperationsFollowDirectSchemaChangesWithoutInvalidation() {
+  void testAllTableOperationsFollowSchemaChangesThroughRawSql() {
     try (MatrixSql ms = MatrixSqlFactory.createH2(
         'jdbc:h2:mem:live_schema_' + System.nanoTime(), 'sa', '123', null, TestDbVersions.h2Version())) {
       ms.execute('create schema FIRST_SCHEMA')
@@ -85,10 +86,10 @@ class MatrixDialectIntegrationTest {
       ms.execute('create table FIRST_SCHEMA.ONLY_FIRST (id int)')
       ms.execute('create table SECOND_SCHEMA.ONLY_SECOND (id int)')
       Connection con = ms.connect()
-      con.setSchema('FIRST_SCHEMA')
+      ms.update('SET SCHEMA FIRST_SCHEMA')
       assertArrayEquals(['id'] as String[], ms.matrixDbUtil.primaryKeyColumns(con, 'people'))
       assertEquals(1, ms.insert('people', rowOf([id: [1], oldValue: ['first']])))
-      con.setSchema('SECOND_SCHEMA')
+      ms.executeQuery('SET SCHEMA SECOND_SCHEMA')
       assertTrue(ms.tableExists('ONLY_SECOND'))
       assertFalse(ms.tableExists('ONLY_FIRST'))
       assertTrue(ms.tableNames.contains('ONLY_SECOND'))
@@ -99,7 +100,7 @@ class MatrixDialectIntegrationTest {
       assertEquals('updated', ms.select('select "newValue" from "people"')[0, 0])
       ms.dropTable('people')
       assertFalse(ms.tableExists('people'))
-      con.setSchema('FIRST_SCHEMA')
+      ms.execute('SET SCHEMA FIRST_SCHEMA')
       assertTrue(ms.tableExists('people'))
       assertEquals('first', ms.select('select "oldValue" from "people"')[0, 0])
       assertEquals(1, ms.update('people', rowOf([id: [1], oldValue: ['changed']])))
@@ -116,29 +117,33 @@ class MatrixDialectIntegrationTest {
       second.execute('create table people (id int primary key)')
       Connection delegate = first.connect()
       Connection fast = second.connect()
-      CountDownLatch readingSchema = new CountDownLatch(1)
-      CountDownLatch releaseSchema = new CountDownLatch(1)
-      Connection slow = Proxy.newProxyInstance(Connection.classLoader, [Connection] as Class[]) {
-          Object instance, Method method, Object[] args ->
-        if (method.name == 'getSchema') {
-          readingSchema.countDown()
-          assertTrue(releaseSchema.await(20, TimeUnit.SECONDS))
+      [false, true].each { boolean cached ->
+        CountDownLatch readingSchema = new CountDownLatch(1)
+        CountDownLatch releaseSchema = new CountDownLatch(1)
+        Connection slow = Proxy.newProxyInstance(Connection.classLoader, [Connection] as Class[]) {
+            Object instance, Method method, Object[] args ->
+          if (method.name == 'getSchema') {
+            readingSchema.countDown()
+            assertTrue(releaseSchema.await(20, TimeUnit.SECONDS))
+          }
+          invokeDelegate(delegate, method, args)
+        } as Connection
+        MatrixDbUtil util = new MatrixDbUtil(DataBaseProvider.H2)
+        MatrixDbUtil slowUtil = cached ? new MatrixSql(slow, DataBaseProvider.H2).matrixDbUtil : util
+        MatrixDbUtil fastUtil = cached ? new MatrixSql(fast, DataBaseProvider.H2).matrixDbUtil : util
+        ExecutorService executor = Executors.newFixedThreadPool(2)
+        try {
+          Future slowLookup = executor.submit({ -> slowUtil.primaryKeyColumns(slow, 'people') } as Callable)
+          assertTrue(readingSchema.await(10, TimeUnit.SECONDS))
+          Future fastLookup = executor.submit({ -> fastUtil.primaryKeyColumns(fast, 'people') } as Callable)
+          assertArrayEquals(['ID'] as String[], fastLookup.get(10, TimeUnit.SECONDS) as String[])
+          releaseSchema.countDown()
+          assertArrayEquals(['ID'] as String[], slowLookup.get(10, TimeUnit.SECONDS) as String[])
+        } finally {
+          releaseSchema.countDown()
+          executor.shutdownNow()
+          assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS))
         }
-        invokeDelegate(delegate, method, args)
-      } as Connection
-      MatrixDbUtil util = new MatrixDbUtil(DataBaseProvider.H2)
-      ExecutorService executor = Executors.newFixedThreadPool(2)
-      try {
-        Future slowLookup = executor.submit({ -> util.primaryKeyColumns(slow, 'people') } as Callable)
-        assertTrue(readingSchema.await(10, TimeUnit.SECONDS))
-        Future fastLookup = executor.submit({ -> util.primaryKeyColumns(fast, 'people') } as Callable)
-        assertArrayEquals(['ID'] as String[], fastLookup.get(10, TimeUnit.SECONDS) as String[])
-        releaseSchema.countDown()
-        assertArrayEquals(['ID'] as String[], slowLookup.get(10, TimeUnit.SECONDS) as String[])
-      } finally {
-        releaseSchema.countDown()
-        executor.shutdownNow()
-        assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS))
       }
     }
   }
@@ -214,10 +219,10 @@ class MatrixDialectIntegrationTest {
   }
 
   @Test
-  void testRepeatedInsertsCacheTableMetadataAndReadLiveLocation() {
+  void testRepeatedRowInsertsAndUpdatesCacheLocationUntilInvalidation() {
     try (MatrixSql owner = MatrixSqlFactory.createH2(
         'jdbc:h2:mem:insert_locations_' + System.nanoTime(), 'sa', '123', null, TestDbVersions.h2Version())) {
-      owner.execute('create table people (id int)')
+      owner.execute('create table people (id int primary key, name varchar(30))')
       Connection delegate = owner.connect()
       AtomicInteger catalogCalls = new AtomicInteger()
       AtomicInteger schemaCalls = new AtomicInteger()
@@ -236,15 +241,89 @@ class MatrixDialectIntegrationTest {
         invokeDelegate(delegate, method, args)
       } as Connection
       try (MatrixSql ms = new MatrixSql(proxy, DataBaseProvider.H2)) {
-        3.times { int i -> assertEquals(1, ms.insert('people', rowOf([id: [i]]))) }
-        assertEquals(3, catalogCalls.get())
-        assertEquals(3, schemaCalls.get())
-        assertEquals(1, tableCalls.get())
+        3.times { int i ->
+          assertEquals(1, ms.insert('people', rowOf([id: [i], name: ['initial']])))
+          assertEquals(1, ms.update('people', rowOf([id: [i], name: ['derived']])))
+          assertEquals(1, ms.update('people', rowOf([id: [i], name: ['explicit']]), 'id'))
+        }
+        assertEquals(1, tableCalls.get(), 'Row operations must reuse stored table metadata')
+        assertTrue(ms.tableExists('people'))
+        assertTrue(ms.tableNames.contains('PEOPLE'))
+        assertArrayEquals(['ID'] as String[], ms.matrixDbUtil.primaryKeyColumns(proxy, 'people'))
+        assertEquals(1, catalogCalls.get())
+        assertEquals(1, schemaCalls.get())
+        assertEquals(3, tableCalls.get())
         MatrixDbUtil.clearTableMetadataCache(proxy)
-        assertEquals(1, ms.insert('people', rowOf([id: [4]])))
-        assertEquals(4, catalogCalls.get())
-        assertEquals(4, schemaCalls.get())
-        assertEquals(2, tableCalls.get())
+        assertEquals(1, ms.insert('people', rowOf([id: [4], name: ['after clear']])))
+        assertEquals(2, catalogCalls.get())
+        assertEquals(2, schemaCalls.get())
+        assertEquals(4, tableCalls.get())
+        MatrixDbUtil direct = new MatrixDbUtil(DataBaseProvider.H2)
+        2.times { int i ->
+          assertEquals(1, direct.insert(proxy, 'people', rowOf([id: [10 + i], name: ['direct']])))
+        }
+        assertEquals(4, catalogCalls.get(), 'Standalone utilities must read the live catalog')
+        assertEquals(4, schemaCalls.get(), 'Standalone utilities must read the live schema')
+      }
+    }
+  }
+
+  @Test
+  void testRawSqlOverloadsInvalidateCachedLocation() {
+    List<Closure> operations = [
+        { MatrixSql ms, String sql -> ms.update(sql) },
+        { MatrixSql ms, String sql -> ms.update(sql, []) },
+        { MatrixSql ms, String sql -> ms.execute(sql) },
+        { MatrixSql ms, String sql -> ms.execute(sql, []) },
+        { MatrixSql ms, String sql -> ms.executeQuery(sql) },
+        { MatrixSql ms, String sql -> ms.delete(sql) },
+        { MatrixSql ms, String sql -> ms.delete(sql, []) }
+    ]
+    operations.eachWithIndex { Closure changeSchema, int index ->
+      try (MatrixSql ms = MatrixSqlFactory.createH2(
+          'jdbc:h2:mem:raw_location_' + index + '_' + System.nanoTime(),
+          'sa', '123', null, TestDbVersions.h2Version())) {
+        ms.execute('create schema FIRST_SCHEMA')
+        ms.execute('create schema SECOND_SCHEMA')
+        ms.execute('create table FIRST_SCHEMA."people" ("id" int primary key, "value" varchar(20))')
+        ms.execute('create table SECOND_SCHEMA."people" ("ID" int primary key, "VALUE" varchar(20))')
+        ms.update('SET SCHEMA FIRST_SCHEMA')
+        assertEquals(1, ms.insert('people', rowOf([id: [1], value: ['first']])))
+        changeSchema.call(ms, 'SET SCHEMA SECOND_SCHEMA')
+        assertEquals(1, ms.insert('people', rowOf([id: [2], value: ['second']])))
+        assertEquals(1, ms.update('people', rowOf([id: [2], value: ['updated']])))
+        assertEquals('updated', ms.select('select "VALUE" from "people"')[0, 0])
+        assertEquals('first', ms.select('select "value" from FIRST_SCHEMA."people"')[0, 0])
+        ms.connect().setSchema('FIRST_SCHEMA')
+        assertThrows(SQLException) { changeSchema.call(ms, 'INVALID SQL') }
+        assertEquals(1, ms.insert('people', rowOf([id: [3], value: ['after failure']])))
+      }
+    }
+  }
+
+  @Test
+  void testLocationInvalidationIsSharedAndDirectJdbcChangesCanBeRefreshed() {
+    try (MatrixSql owner = MatrixSqlFactory.createH2(
+        'jdbc:h2:mem:shared_location_' + System.nanoTime(), 'sa', '123', null, TestDbVersions.h2Version())) {
+      owner.execute('create schema FIRST_SCHEMA')
+      owner.execute('create schema SECOND_SCHEMA')
+      owner.execute('create table FIRST_SCHEMA.ONLY_FIRST (id int)')
+      owner.execute('create table SECOND_SCHEMA.ONLY_SECOND (id int)')
+      Connection con = owner.connect()
+      try (MatrixSql other = new MatrixSql(con, DataBaseProvider.H2)) {
+        owner.update('SET SCHEMA FIRST_SCHEMA')
+        assertTrue(owner.tableExists('ONLY_FIRST'))
+        assertTrue(other.tableExists('ONLY_FIRST'))
+        other.executeQuery('SET SCHEMA SECOND_SCHEMA')
+        assertFalse(owner.tableExists('ONLY_FIRST'))
+        assertTrue(owner.tableExists('ONLY_SECOND'))
+        assertTrue(other.tableNames.contains('ONLY_SECOND'))
+        con.setSchema('FIRST_SCHEMA')
+        MatrixDbUtil.clearTableMetadataCache(con)
+        assertTrue(owner.tableExists('ONLY_FIRST'))
+        assertTrue(other.tableExists('ONLY_FIRST'))
+        assertFalse(owner.tableNames.contains('ONLY_SECOND'))
+        assertFalse(other.tableNames.contains('ONLY_SECOND'))
       }
     }
   }
