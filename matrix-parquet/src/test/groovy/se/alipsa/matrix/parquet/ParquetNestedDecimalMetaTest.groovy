@@ -239,6 +239,34 @@ class ParquetNestedDecimalMetaTest {
     assertEquals([12345G], read.v[0])
   }
 
+  @Test
+  void emptyColumnNamesRetainAmbiguityChecksForFlatAndDottedKeys() {
+    [
+        [key: 'element', nested: [2.0]],
+        [key: 'element.amount', nested: [[amount: 2.0]]]
+    ].each { shape ->
+      def data = Matrix.builder().columns([(shape.key): [1.0], '': [shape.nested]]).build()
+      def failure = assertThrows(IllegalArgumentException) {
+        MatrixParquetWriter.writeBytes(data,
+            new ParquetWriteOptions().decimalMeta([(shape.key): [10, 2] as int[]]))
+      }
+      assertTrue(failure.message.contains("Ambiguous decimal metadata key '${shape.key}'"), failure.message)
+      assertTrue(failure.message.contains("column '' element"), failure.message)
+    }
+  }
+
+  @Test
+  void nullMapKeysAreRejectedBeforeInvalidValuesWithOrWithoutDecimalMetadata() {
+    def tooLarge = java.time.LocalDate.ofEpochDay(Integer.MAX_VALUE + 1L)
+    def data = Matrix.builder().columns(m: [[(null): tooLarge]], price: [1.0]).build()
+    [[:], [price: [10, 2] as int[]], ['m.value': [10, 2] as int[]]].each { settings ->
+      def failure = assertThrows(IllegalArgumentException) {
+        MatrixParquetWriter.writeBytes(data, new ParquetWriteOptions().decimalMeta(settings))
+      }
+      assertEquals("Map field 'm' cannot contain null keys", failure.message)
+    }
+  }
+
   private static MessageType footer(byte[] bytes) {
     ParquetFixFixtures.footer(bytes).schema
   }

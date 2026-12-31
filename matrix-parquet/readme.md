@@ -254,10 +254,11 @@ roundingMode. See [migration notes](release.md) for changed 0.7.x behavior.
 at top level and nested (LIST element, MAP key/value, STRUCT field). BigInteger settings require scale
 `0` and a precision large enough for every value; invalid nested settings fail before output instead of
 being ignored. A key that matches more than one decimal field (for example `v.element` matching both a
-literal `v.element` column and an element inside LIST `v`) is rejected as ambiguous. Supplying any
-`decimalMeta` entry adds a second validation walk over all nested values during schema construction;
-one noisy measurement on 200k nested rows put a warm write at about 310 ms with `decimalMeta` versus
-about 230 ms without. The walk is one-time and does not change the written output.
+literal `v.element` column and an element inside LIST `v`) is rejected as ambiguous. Dotted
+`decimalMeta` keys add a second validation walk over nested values in columns that the key equals
+or starts with followed by a dot. Flat keys require no extra walk. If a column name is empty, all
+supplied keys and columns are checked because nested paths can collapse to flat keys. The walk is
+one-time and does not change the written output.
 
 ```groovy
 import java.math.BigInteger

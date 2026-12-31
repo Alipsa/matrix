@@ -30,7 +30,7 @@ class ParquetDateOverflowTest {
         MatrixParquetWriter.writeBytes(Matrix.builder().types([LocalDate]).columns(d: [value]).build())
       }
       assertTrue(failure.message.contains('DATE'), failure.message)
-      assertTrue(failure.message.contains('d') && failure.message.contains('row 0'), failure.message)
+      assertTrue(failure.message.contains("Column 'd', row 0"), failure.message)
       assertTrue(failure.message.contains(value.toString()), failure.message)
       assertTrue(failure.message.contains('-5877641-06-23..+5881580-07-11'), failure.message)
     }

@@ -46,6 +46,23 @@ class ParquetDecimalLeafPathGuardTest {
     }
   }
 
+  @Test
+  void ambiguityCheckSkipsNestedValuesForFlatKeysAndUnrelatedColumns() {
+    // Resolving these nested values would throw a DATE overflow. The ambiguity check has
+    // no reason to inspect them when only price or the unrelated dotted column is configured.
+    def tooLarge = java.time.LocalDate.ofEpochDay(Integer.MAX_VALUE + 1L)
+    Matrix matrix = Matrix.builder().columns(price: [1.0], 'a.b': [2.0], unrelated: [[tooLarge]]).build()
+    Map<String, ColumnTypePolicy> types = matrix.columnNames().collectEntries { String col ->
+      [(col): ColumnTypePolicy.resolve(col, matrix.column(col), matrix.type(col))]
+    }
+    Method reject = MatrixParquetWriter.declaredMethods.find { it.name == 'rejectAmbiguousDecimalKeys' }
+    assertNotNull(reject)
+    reject.accessible = true
+    [[price: [10, 2] as int[]], ['a.b': [10, 2] as int[]], ['absent.element': [10, 2] as int[]]].each { settings ->
+      reject.invoke(null, matrix, types, new DecimalSchemaPolicy(settings))
+    }
+  }
+
   private static void verifyCandidate(String name, Matrix matrix, Map candidate) {
     String path = candidate.path as String
     int[] setting = candidate.setting as int[]

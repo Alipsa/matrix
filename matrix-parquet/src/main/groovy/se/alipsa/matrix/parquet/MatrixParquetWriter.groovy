@@ -776,14 +776,17 @@ class MatrixParquetWriter {
    * structurally different nested paths; reporting the ambiguous key and the distinct field
    * identities avoids silently preferring one field or applying the setting to both.
    */
-  @SuppressWarnings('AbcMetric') // Full-shape walk mirroring build-time schema construction.
   private static void rejectAmbiguousDecimalKeys(Matrix matrix, Map<String, ColumnTypePolicy> types, DecimalSchemaPolicy policy) {
-    if (policy.settings.isEmpty()) { return }
+    // Empty column names can collapse nested paths to flat keys, so retain the full check there.
+    boolean hasEmptyColumn = matrix.columnNames().contains('')
+    List<String> candidates = policy.settings.keySet().findAll { hasEmptyColumn || it.contains(DOT) } as List<String>
+    if (candidates.isEmpty()) { return }
     Map<String, List<String>> leaves = [:]
     matrix.columnNames().each { String col ->
+      if (!hasEmptyColumn && !candidates.any { it == col || it.startsWith(col + DOT) }) { return }
       collectDecimalLeaves(matrix.column(col), types[col], policy.child(col), "column '$col'", false, POSITION_ROW, leaves)
     }
-    policy.settings.keySet().each { String key ->
+    candidates.each { String key ->
       List<String> matches = leaves.get(key)
       if (matches != null && matches.size() > 1) {
         throw new IllegalArgumentException(
@@ -828,6 +831,7 @@ class MatrixParquetWriter {
   private static void collectMapLeaves(List<?> values, DecimalSchemaPolicy decimals, String identity, String position,
       Map<String, List<String>> leaves) {
     List<Map> maps = values.findAll { it instanceof Map } as List<Map>
+    rejectNullMapKeys(maps, decimals.path)
     List<Object> keySamples = maps.collectMany { it?.keySet() ?: [] } as List<Object>
     DecimalSchemaPolicy keyDecimals = decimals.child(FIELD_KEY)
     ColumnTypePolicy keyPolicy = ColumnTypePolicy.resolve(keyDecimals.path, keySamples, Object, decimals.timestampUnit, POSITION_KEY)
@@ -1007,7 +1011,7 @@ class MatrixParquetWriter {
   private static Type buildMapType(String name, List<?> values, DecimalSchemaPolicy decimals, String position = POSITION_ROW) {
     def mapBuilder = Types.optionalMap()
     List<Map> maps = values.findAll { it instanceof Map } as List<Map>
-    if (maps.any { it.keySet().any { key -> key == null } }) { throw new IllegalArgumentException("Map field '${decimals.path ?: name}' cannot contain null keys") }
+    rejectNullMapKeys(maps, decimals.path ?: name)
 
     List<Object> keySamples = maps.collectMany { it?.keySet() ?: [] } as List<Object>
     DecimalSchemaPolicy keyDecimals = decimals.child(FIELD_KEY)
@@ -1031,6 +1035,12 @@ class MatrixParquetWriter {
     }
     mapBuilder.value(valueType)
     return mapBuilder.named(name)
+  }
+
+  private static void rejectNullMapKeys(List<Map> maps, String path) {
+    if (maps.any { it.keySet().any { key -> key == null } }) {
+      throw new IllegalArgumentException("Map field '$path' cannot contain null keys")
+    }
   }
 
   private static void recordNestedType(DecimalSchemaPolicy decimals, ColumnTypePolicy policy) {

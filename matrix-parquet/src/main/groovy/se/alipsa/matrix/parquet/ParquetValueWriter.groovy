@@ -139,7 +139,7 @@ final class ParquetValueWriter {
    * Narrows a {@link LocalDate} or {@link java.sql.Date} epoch day to the signed INT32 Parquet
    * DATE storage, reporting the shared DATE-specific overflow diagnostic. Schema-time validation
    * ({@link ColumnTypePolicy}) normally rejects such values first; this is a defensive second
-   * check that produces the identical message.
+   * check reporting the same value and range, with an escaped writer path and the Matrix row index.
    */
   private static int checkedEpochDays(Object date, String path, int row) {
     try {
