@@ -27,8 +27,8 @@ class HistogramRenderer {
     }
 
     layerData.each { LayerData datum ->
-      Object startVal = datum.meta.binStart ?: datum.meta.xmin
-      Object endVal = datum.meta.binEnd ?: datum.meta.xmax
+      Object startVal = datum.meta.binStart == null ? datum.meta.xmin : datum.meta.binStart
+      Object endVal = datum.meta.binEnd == null ? datum.meta.xmax : datum.meta.binEnd
       BigDecimal xLeft
       BigDecimal width
       if (startVal != null && endVal != null) {
@@ -44,18 +44,21 @@ class HistogramRenderer {
         if (xCenter == null) {
           return
         }
-        BigDecimal fallbackWidth = ValueConverter.asBigDecimal(layer.params.barWidth) ?: 12
+        BigDecimal fallbackWidth = ValueConverter.asBigDecimal(layer.params.barWidth)
+        fallbackWidth = fallbackWidth == null ? 12 : fallbackWidth
         xLeft = xCenter - fallbackWidth / 2
         width = fallbackWidth
       }
 
-      BigDecimal yValue = context.yScaleForLayer(context.layerIndex).transform(datum.y)
-      if (yValue == null) {
+      boolean bounded = datum.ymin != null && datum.ymax != null
+      BigDecimal yValue = context.yScaleForLayer(context.layerIndex).transform(bounded ? datum.ymax : datum.y)
+      BigDecimal yBase = bounded ? context.yScaleForLayer(context.layerIndex).transform(datum.ymin) : baseline
+      if (yValue == null || yBase == null) {
         return
       }
 
-      BigDecimal rectY = [yValue, baseline].min()
-      BigDecimal rectHeight = (yValue - baseline).abs()
+      BigDecimal rectY = [yValue, yBase].min()
+      BigDecimal rectHeight = (yValue - yBase).abs()
       if (rectHeight <= 0 || width <= 0) {
         return
       }
@@ -75,6 +78,7 @@ class HistogramRenderer {
       if (alpha < 1.0) {
         rect.addAttribute('fill-opacity', alpha)
       }
+      GeomUtils.addTooltip(rect, GeomUtils.resolveTooltip(layer, datum))
       GeomUtils.applyCssAttributes(rect, context, layer.geomType.name(), elementIndex, datum)
       elementIndex++
     }

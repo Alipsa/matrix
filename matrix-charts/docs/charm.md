@@ -253,6 +253,119 @@ layers {
 
 Layer params take priority over mapped aesthetics: if both `mapping { fill = 'status' }` and `geomCol().fill('#336699')` are present, the literal layer param wins. This matches ggplot2 behavior.
 
+### Counted Series and Histogram Bins
+
+`geomBar()` counts one observation per non-null x value. Categories use their textual identity:
+integer `1` and string `'1'` count together, while decimal `1.0` is category `'1.0'`. Missing x
+values are dropped; `0`, `false`, and the empty string remain valid categories. Percentages use
+the total number of counted observations, excluding dropped rows.
+
+For COUNT and BIN statistics, an explicit `group` mapping controls series identity. Otherwise,
+the combination of mapped color and fill identifies each series. Explicit group values remain
+unchanged in `data-group` attributes and tooltip values; inferred series keys remain internal.
+Categories and series use their first valid appearance in the layer. The same series order is
+used at every category/bin for stacking; `reverse: true` reverses that order.
+
+When an explicit group merges observations with different colors/fills, counted bars use the
+first observation's color/fill pair within each category/series. Histograms use one pair from
+the series' first valid observation in the layer for **every** bin, including empty bins;
+frequency polygons use that same representative pair. Null components are retained. For
+separate fills to remain separate series, omit the overriding group or map distinct groups.
+COUNT and BIN currently ignore mapped `weight`: every valid observation contributes one.
+Weighted counting is not supported by these statistics.
+
+Histogram parameters can be supplied with fluent setters or `.params(...)`; explicit stat
+parameters take precedence over layer parameters:
+
+| Parameter | Default | Meaning and validation |
+| --- | --- | --- |
+| `bins` | `30` | Integer target count in `1..10_000`; absent/null uses the default. Invalid values fail even when binwidth overrides bins. |
+| `binwidth` | `null` | Positive finite width; overrides bins. Zero, negative, nonfinite, and nonnumeric values fail. |
+| `boundary` | `null` | Finite numeric grid anchor. Without an anchor a nonconstant grid starts at the input minimum. Negative offsets use mathematical floor. |
+| `closed` | `'right'` | `'right'` assigns interior edges to the lower bin; `'left'` assigns them to the upper bin. Both outer edges are included. Absent/null uses right; other values fail. |
+
+Each series uses the **same stored edges and centers**, including their BigDecimal scale.
+Empty bins are retained. Density is count divided by that series' observation count and the
+actual interval width. Bin counts/indices are computed using exact rational arithmetic;
+stored recurring-decimal edges/centers use decimal128 precision. In bins mode without an
+anchor, the first and last edges are the original minimum and maximum exactly. Metadata,
+`data-x`, and tooltip values retain stored precision, so long decimals can appear. Axis labels
+keep their usual concise formatting.
+
+With both bins and boundary, the original range/count defines the nominal width and alignment
+may add bins rather than widen them. For `[0, 10]`, `bins: 5`, `boundary: 1`, width is `2` and
+edges are `[-1, 1, 3, 5, 7, 9, 11]` (six bins). For `[1, 2]`, `bins: 3`, `boundary: 0`, exact
+indices give three bins starting at `1`, ending at `2`, with interior edges `4/3` and `5/3`.
+Without a boundary, bins mode keeps exactly the requested count for nonconstant input.
+
+Constant input uses one bin regardless of bins. Its width is binwidth or `1` by default.
+Without a boundary it is centered on the value (`[5]` gives `[4.5, 5.5]`; width `0.1` gives
+`[4.95, 5.05]`). With a boundary it follows the same floor-alignment rule as nonconstant data:
+value `5`, width `0.1`, boundary `5` gives `[5, 5.1]` for either closure. Empty/all-invalid
+numeric input gives no bins, but supplied parameters are still validated.
+
+A layer is limited to **10,000 bins** and **100,000 bin-by-series output rows**. Supplied bins,
+width-derived counts, and boundary-expanded counts are checked before grid/counter/output
+allocation. Excessive requests throw `CharmValidationException`; they are not silently reduced.
+A stopped series scan reports a lower bound, such as “at least 110,000 rows (10,000 bins × at
+least 11 series) exceeds 100,000”.
+
+Complete example, with `[0, 5]` producing counts `[1, 0, 1]` over edges `[0, 2, 4, 6]`:
+
+```groovy
+import se.alipsa.matrix.core.Matrix
+import se.alipsa.matrix.charm.Chart
+import se.alipsa.matrix.charm.render.CharmRenderer
+import static se.alipsa.matrix.charm.Charts.plot
+
+Matrix data = Matrix.builder().data(value: [0, 5]).build()
+Chart chart = plot(data) {
+  mapping(x: 'value')
+  layers {
+    geomHistogram().params(binwidth: 2, boundary: 0, closed: 'right').tooltip('{x}: {y}')
+  }
+}.build()
+assert new CharmRenderer().computeLayerData(chart)[0].data*.y == [1, 0, 1]
+chart.writeTo('build/histogram.svg')
+chart.writeTo('build/histogram.png')
+```
+
+For `[0, 1, 2]` with two bins, right closure gives `[2, 1]`; left closure gives `[1, 2]`.
+To change closure, replace the example's params with `bins: 2, closed: 'left'` and use those
+three input values.
+
+### Stacked Areas and Histograms
+
+![Counted series, histograms, stacked areas, and a zero-whisker boxplot](images/v070-polish.png)
+
+Stacked and normalized (`FILL`) geometries use their full lower/upper bounds. Two series with
+values `4` and `6` occupy `0–4` and `4–10`; FILL occupies `0–0.4` and `0.4–1`. Negative values
+accumulate separately below zero. Identity areas/histograms retain a zero baseline.
+
+`geomArea()` defaults to ALIGN, interpolating series onto shared x values before positioning.
+An explicit IDENTITY stat requires already aligned data; it does not interpolate missing x
+values. Composite color/fill inference described above applies only to COUNT/BIN. ALIGN and
+other existing statistics retain explicit-group, then color, then fill precedence: map an
+explicit series group for areas sharing color but having different fills.
+
+```groovy
+import se.alipsa.matrix.core.Matrix
+import se.alipsa.matrix.charm.CharmPositionType
+import static se.alipsa.matrix.charm.Charts.plot
+
+Matrix data = Matrix.builder().columnNames('x', 'y', 'series')
+    .rows([[0, 4, 'a'], [2, 4, 'a'], [0, 6, 'b'], [1, 6, 'b'], [2, 6, 'b']]).build()
+def chart = plot(data) {
+  mapping(x: 'x', y: 'y', group: 'series', fill: 'series')
+  layers { geomArea().position(CharmPositionType.STACK) }
+}.build()
+chart.writeTo('build/stacked-area.svg')
+```
+
+Boxplot numeric zero values are valid: `geomBoxplot().params(coef: 0)` uses quartile whisker
+fences instead of the default coefficient `1.5`. Zero-valued whiskers and numeric centers are
+retained.
+
 ### Segment and Curve Arrows
 
 `geomSegment()` and `geomCurve()` support SVG arrow markers through `ArrowSpec`:

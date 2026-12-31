@@ -39,14 +39,14 @@ class BoxplotRenderer {
     }
 
     layerData.each { LayerData datum ->
-      Object xValue = datum.x ?: LayerDataRowAccess.value(datum, 'x')
+      Object xValue = datum.x == null ? LayerDataRowAccess.value(datum, 'x') : datum.x
       BigDecimal xCenter = context.xScaleForLayer(context.layerIndex).transform(xValue)
       if (xCenter == null) {
         return
       }
       BigDecimal boxWidth = baseBoxWidth
-      BigDecimal xmin = ValueConverter.asBigDecimal(datum.xmin ?: LayerDataRowAccess.value(datum, 'xmin'))
-      BigDecimal xmax = ValueConverter.asBigDecimal(datum.xmax ?: LayerDataRowAccess.value(datum, 'xmax'))
+      BigDecimal xmin = ValueConverter.asBigDecimal(datum.xmin == null ? LayerDataRowAccess.value(datum, 'xmin') : datum.xmin)
+      BigDecimal xmax = ValueConverter.asBigDecimal(datum.xmax == null ? LayerDataRowAccess.value(datum, 'xmax') : datum.xmax)
       if (xmin != null && xmax != null) {
         BigDecimal x1 = context.xScaleForLayer(context.layerIndex).transform(xmin)
         BigDecimal x2 = context.xScaleForLayer(context.layerIndex).transform(xmax)
@@ -61,11 +61,11 @@ class BoxplotRenderer {
         }
       }
 
-      Object q1Value = datum.meta.q1 ?: LayerDataRowAccess.value(datum, 'q1') ?: LayerDataRowAccess.value(datum, 'lower')
-      Object medianValue = datum.meta.median ?: LayerDataRowAccess.value(datum, 'middle') ?: LayerDataRowAccess.value(datum, 'median')
-      Object q3Value = datum.meta.q3 ?: LayerDataRowAccess.value(datum, 'q3') ?: LayerDataRowAccess.value(datum, 'upper')
-      Object whiskerLowValue = datum.meta.whiskerLow ?: LayerDataRowAccess.value(datum, 'whiskerLow') ?: LayerDataRowAccess.value(datum, 'ymin')
-      Object whiskerHighValue = datum.meta.whiskerHigh ?: LayerDataRowAccess.value(datum, 'whiskerHigh') ?: LayerDataRowAccess.value(datum, 'ymax')
+      Object q1Value = summaryValue(datum, 'q1', ['q1', 'lower'])
+      Object medianValue = summaryValue(datum, 'median', ['middle', 'median'])
+      Object q3Value = summaryValue(datum, 'q3', ['q3', 'upper'])
+      Object whiskerLowValue = summaryValue(datum, 'whiskerLow', ['whiskerLow', 'ymin'])
+      Object whiskerHighValue = summaryValue(datum, 'whiskerHigh', ['whiskerHigh', 'ymax'])
       BigDecimal q1 = context.yScaleForLayer(context.layerIndex).transform(q1Value)
       BigDecimal median = context.yScaleForLayer(context.layerIndex).transform(medianValue)
       BigDecimal q3 = context.yScaleForLayer(context.layerIndex).transform(q3Value)
@@ -118,7 +118,7 @@ class BoxplotRenderer {
       GeomUtils.applyCssAttributes(lowCap, context, layer.geomType.name(), elementIndex, datum)
       elementIndex++
 
-      Object outlierValue = datum.meta.outliers ?: LayerDataRowAccess.value(datum, 'outliers')
+      Object outlierValue = summaryValue(datum, 'outliers', ['outliers'])
       List outliers = outlierValue instanceof List ? outlierValue as List : []
       outliers.each { Object outlierVal ->
         BigDecimal oy = context.yScaleForLayer(context.layerIndex).transform(outlierVal)
@@ -131,6 +131,11 @@ class BoxplotRenderer {
         }
       }
     }
+  }
+
+  private static Object summaryValue(LayerData datum, String name, List<String> rowNames) {
+    Object stored = datum.meta[name]
+    stored != null ? stored : rowNames.findResult { String column -> LayerDataRowAccess.value(datum, column) }
   }
 
 }

@@ -3,48 +3,55 @@ package se.alipsa.matrix.charm.render.stat
 import se.alipsa.matrix.charm.LayerSpec
 import se.alipsa.matrix.charm.render.LayerData
 
-/**
- * Count stat transformation - counts occurrences of each unique x value.
- * Used by geom_bar to count observations in each category.
- */
+/** Counts textual categories per explicit group or composite color/fill series. Missing x is dropped. */
 class CountStat {
 
   /**
-   * Groups data by x value and counts occurrences.
-   *
+   * Counts unit observations in global first-appearance category/series order; weight is ignored.
    * @param layer layer specification
-   * @param data layer data
-   * @return one LayerData per unique x value with y=count and meta.percent
+   * @param data mapped observations
+   * @return synthetic counts with original public groups and percentages of all valid rows
    */
-  @SuppressWarnings('UnusedMethodParameter')
+  @SuppressWarnings(['UnusedMethodParameter', 'UnnecessaryToString'])
   static List<LayerData> compute(LayerSpec layer, List<LayerData> data) {
-    if (data.isEmpty()) {
-      return []
+    Map<String, Map<AggregationSeriesKey, List<LayerData>>> categories = [:]
+    Map<String, Object> representatives = [:]
+    Map<AggregationSeriesKey, Integer> seriesOrder = [:]
+    int total = 0
+    data.each { LayerData datum ->
+      if (datum.x == null) {
+        return
+      }
+      String category = datum.x.toString()
+      AggregationSeriesKey key = AggregationSeriesKey.of(datum)
+      if (!categories.containsKey(category)) {
+        categories[category] = [:]
+        representatives[category] = datum.x
+      }
+      Map<AggregationSeriesKey, List<LayerData>> buckets = categories[category]
+      if (!buckets.containsKey(key)) {
+        buckets[key] = []
+      }
+      buckets[key] << datum
+      if (!seriesOrder.containsKey(key)) {
+        seriesOrder[key] = seriesOrder.size()
+      }
+      total++
     }
-
-    Map<String, List<LayerData>> groups = [:]
-    data.each { LayerData d ->
-      String key = d.x?.toString() ?: ''
-      groups.computeIfAbsent(key) { [] } << d
-    }
-
-    int total = data.size()
     List<LayerData> result = []
-    groups.each { String key, List<LayerData> groupData ->
-      int count = groupData.size()
-      BigDecimal percent = total == 0 ? 0 : (count * 100.0 / total)
-      LayerData template = groupData.first()
-      LayerData datum = new LayerData(
-          x: template.x,
-          y: count,
-          color: template.color,
-          fill: template.fill,
-          rowIndex: -1
-      )
-      datum.meta.percent = percent
-      result << datum
+    categories.each { String category, Map<AggregationSeriesKey, List<LayerData>> buckets ->
+      List<AggregationSeriesKey> orderedKeys = new ArrayList<>(buckets.keySet())
+      orderedKeys.sort { AggregationSeriesKey a, AggregationSeriesKey b -> seriesOrder[a] <=> seriesOrder[b] }
+      orderedKeys.each { AggregationSeriesKey key ->
+        List<LayerData> observations = buckets[key]
+        LayerData template = observations.first()
+        LayerData datum = new LayerData(x: representatives[category], y: observations.size(),
+            group: template.group, color: template.color, fill: template.fill, rowIndex: -1)
+        datum.meta.percent = observations.size() * 100.0 / total
+        datum.meta[AggregationSeriesKey.META_KEY] = key
+        result << datum
+      }
     }
     result
   }
-
 }

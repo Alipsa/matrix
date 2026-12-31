@@ -1,8 +1,52 @@
 plugins {
+  id 'base'
+  id 'codenarc'
   alias(libs.plugins.benManesVersions) apply false
-  alias(libs.plugins.spotless) apply false
+  alias(libs.plugins.spotless)
   alias(libs.plugins.alipsaMavenModule)
   alias(libs.plugins.alipsaNexusRelease) apply false
+}
+
+repositories {
+  mavenCentral()
+}
+
+apply from: 'gradle/javafx-platform.gradle'
+
+codenarc {
+  toolVersion = libs.versions.v.codenarc.get()
+  configFile = file('config/codenarc/ruleset.groovy')
+  ignoreFailures = false
+  maxPriority3Violations = 0
+}
+
+tasks.register('codenarcBuildScripts', CodeNarc) {
+  source = file('gradle/javafx-platform.gradle')
+  configFile = file('config/codenarc/ruleset.groovy')
+  reports {
+    html.required = true
+    xml.required = true
+  }
+}
+
+spotless {
+  groovyGradle {
+    target 'build.gradle', 'gradle/*.gradle'
+    trimTrailingWhitespace()
+    endWithNewline()
+  }
+}
+
+tasks.named('check') {
+  dependsOn tasks.named('codenarcBuildScripts'), tasks.named('spotlessCheck'), tasks.named('verifyJavafxPlatformPolicy')
+}
+
+// Preserve the repository-wide lifecycle when the root gains base-plugin lifecycle tasks.
+subprojects { module ->
+  module.plugins.withId('base') {
+    rootProject.tasks.named('check') { dependsOn module.tasks.named('check') }
+    rootProject.tasks.named('build') { dependsOn module.tasks.named('build') }
+  }
 }
 
 if (providers.gradleProperty('releaseAllMode').isPresent()) {

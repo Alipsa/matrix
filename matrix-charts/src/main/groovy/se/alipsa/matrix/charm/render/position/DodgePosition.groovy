@@ -6,6 +6,7 @@ import se.alipsa.matrix.charm.ScaleType
 import se.alipsa.matrix.charm.render.LayerData
 import se.alipsa.matrix.charm.render.LayerDataUtil
 import se.alipsa.matrix.charm.render.scale.ScaleUtils
+import se.alipsa.matrix.charm.render.stat.AggregationSeriesKey
 import se.alipsa.matrix.core.ValueConverter
 
 /**
@@ -95,6 +96,9 @@ class DodgePosition {
    * Explicit null checks retain {@code 0}, {@code false}, and {@code ''} as valid keys.
    */
   private static Object resolveGroup(LayerData datum) {
+    if (datum.meta[AggregationSeriesKey.META_KEY] instanceof AggregationSeriesKey) {
+      return datum.meta[AggregationSeriesKey.META_KEY]
+    }
     if (datum.group != null) {
       return datum.group
     }
