@@ -258,7 +258,11 @@ literal `v.element` column and an element inside LIST `v`) is rejected as ambigu
 `decimalMeta` keys add a second validation walk over nested values in columns that the key equals
 or starts with followed by a dot. Flat keys require no extra walk. If a column name is empty, all
 supplied keys and columns are checked because nested paths can collapse to flat keys. The walk is
-one-time and does not change the written output.
+one-time and does not change the written output. Ambiguity validation runs before schema
+construction so ambiguous keys are rejected before their settings are applied. If multiple fields
+are invalid, supplying `decimalMeta` can therefore change which error is reported first: a matching
+column with a null MAP key can be rejected before an earlier column with an overflowing DATE.
+Both checks fail before output is created; diagnostic precedence across columns is not guaranteed.
 
 ```groovy
 import java.math.BigInteger

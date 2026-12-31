@@ -775,6 +775,8 @@ class MatrixParquetWriter {
    * ambiguous when they identify both a literal dotted column name and a nested path, or two
    * structurally different nested paths; reporting the ambiguous key and the distinct field
    * identities avoids silently preferring one field or applying the setting to both.
+   * This walk validates matching columns before the schema builder visits all columns, so
+   * supplying decimal metadata can change which error is reported first across invalid columns.
    */
   private static void rejectAmbiguousDecimalKeys(Matrix matrix, Map<String, ColumnTypePolicy> types, DecimalSchemaPolicy policy) {
     // Empty column names can collapse nested paths to flat keys, so retain the full check there.
