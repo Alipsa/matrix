@@ -509,7 +509,10 @@ these dependencies. Do not implement policies on the old first-value inference a
   #3818](https://github.com/apache/parquet-java/pull/3818), referenced by
   [Arrow #51684](https://github.com/apache/arrow/issues/51684) as a Java CDC implementation. The
   Java PR remains open and unmerged as verified on 2026-10-17; 1.18.1 exposes no supported
-  CDC builder API. Recheck before choosing a future dependency. Link the applicable issue/PR and supported release here,
+  CDC builder API. Update 2026-12-30: #3818 was merged 2026-11-25 (commit `71cb91e6`), but no stable
+  Maven Central release contains it — 1.18.2 (released 2026-11-11) predates the merge and 1.19.0 is
+  only a prerelease (RC11); native CDC writing stays deferred. See
+  [optimized-parquet-cdc-writing.md](optimized-parquet-cdc-writing.md). Recheck before choosing a future dependency. Link the applicable issue/PR and supported release here,
   or draft a concrete upstream issue covering hooks/page boundaries, nested hashing and
   interoperability. Ask for authorization before posting externally; a reviewable issue draft is
   sufficient until then. Do not silently leave deferral untracked.

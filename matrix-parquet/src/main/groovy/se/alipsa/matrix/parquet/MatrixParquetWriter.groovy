@@ -73,6 +73,18 @@ class MatrixParquetWriter {
   /** Parquet schema field name for map values */
   private static final String FIELD_VALUE = 'value'
 
+  /** Position label for row-aligned validation lists (top-level columns, row-aligned STRUCT fields) */
+  private static final String POSITION_ROW = 'row'
+
+  /** Position label for flattened LIST element samples; doubles as the LIST schema field name */
+  private static final String POSITION_ELEMENT = FIELD_ELEMENT
+
+  /** Position label for flattened MAP key samples; doubles as the MAP key schema field name */
+  private static final String POSITION_KEY = FIELD_KEY
+
+  /** Position label for flattened MAP value samples; doubles as the MAP value schema field name */
+  private static final String POSITION_VALUE = FIELD_VALUE
+
   private static final String ERR_MATRIX_NULL = 'Matrix cannot be null'
   private static final String ERR_MATRIX_EMPTY = 'Matrix must have at least one column'
   private static final String ERR_FILE_OR_DIR_NULL = 'File or directory cannot be null'
@@ -435,8 +447,10 @@ class MatrixParquetWriter {
    * </pre></code>
    * @param matrix the matrix to write
    * @param fileOrDir the target file or directory. If directory the file name will be based on the matrix name.
-   * @param decimalMeta a Map where keys are column names (String) and values are int arrays [precision, scale].
-   * Unmatched BigDecimal paths infer exact settings; metadata for unknown/non-decimal paths is rejected.
+   * @param decimalMeta a Map where keys are raw dotted logical paths (String) and values are int arrays [precision, scale].
+   *        Applies to BigDecimal and BigInteger leaves at top level and nested (LIST element, MAP key/value, STRUCT field).
+   *        Unmatched decimal paths infer exact settings; BigInteger settings require scale 0 and precision fitting every value;
+   *        ambiguous keys matching more than one decimal field are rejected; metadata for unknown/non-decimal paths is rejected.
    * @return the target file
    * @throws IllegalArgumentException if matrix is null, has no columns, or fileOrDir is null
    */
@@ -731,7 +745,9 @@ class MatrixParquetWriter {
    * This overload is the core schema builder.
    *
    * @param matrix the matrix
-   * @param explicitDecimalMeta map of column name to [precision, scale] array for BigDecimal columns.
+   * @param explicitDecimalMeta map of raw dotted logical path to a [precision, scale] array for
+   *        BigDecimal and BigInteger leaves (top-level, LIST elements, MAP keys/values and
+   *        STRUCT fields); ambiguous keys matching more than one decimal field are rejected.
    * @return validated physical schema and metadata policies.
    */
   private static WriteSchema buildSchema(Matrix matrix, Map<String, int[]> explicitDecimalMeta, DecimalSchemaPolicy decimals = null) {
@@ -739,11 +755,11 @@ class MatrixParquetWriter {
     Map<String, ColumnTypePolicy> types = matrix.columnNames().collectEntries { String name ->
       [(name): ColumnTypePolicy.resolve(name, matrix.column(name), matrix.type(name), policy.timestampUnit)]
     }
-    Map<String, int[]> decimalMeta = withBigIntegerPrecision(matrix, explicitDecimalMeta, types)
+    rejectAmbiguousDecimalKeys(matrix, types, policy)
     def builder = Types.buildMessage()
     matrix.columnNames().each { col ->
       def type = matrix.type(col)
-      def meta = decimalMeta?.get(col)
+      def meta = explicitDecimalMeta?.get(col)
       log.debug("Building schema for column '$col' of type $type with decimal meta: $meta")
       builder.addField(buildParquetType(col, matrix.column(col), type, meta, false, policy.child(col), types[col]))
     }
@@ -754,44 +770,114 @@ class MatrixParquetWriter {
   }
 
   /**
-   * Ensures every BigInteger column has decimal metadata {@code [precision, 0]}.
-   * Explicit caller-supplied metadata wins after validating its scale is 0
-   * and that its precision is large enough to hold every value in the column.
+   * Rejects a supplied decimal metadata key that matches more than one decimal field, before any
+   * setting is applied or output is created. Raw dotted keys such as {@code v.element} are
+   * ambiguous when they identify both a literal dotted column name and a nested path, or two
+   * structurally different nested paths; reporting the ambiguous key and the distinct field
+   * identities avoids silently preferring one field or applying the setting to both.
+   * This walk validates matching columns before the schema builder visits all columns, so
+   * supplying decimal metadata can change which error is reported first across invalid columns.
    */
-  private static Map<String, int[]> withBigIntegerPrecision(Matrix matrix, Map<String, int[]> explicitDecimalMeta, Map<String, ColumnTypePolicy> types) {
-    Map<String, int[]> merged = [:] + (explicitDecimalMeta ?: [:])
-    matrix.columnNames().each { col ->
-      if (types[col].encoding != BigInteger) {
-        return
-      }
-      int[] existing = merged[col]
-      if (existing != null) {
-        if (existing[1] != 0) {
-          throw new IllegalArgumentException(
-              "decimalMeta['$col'] scale must be 0 for BigInteger columns but was ${existing[1]}")
-        }
-        int requiredPrecision = inferBigIntegerPrecision(matrix.column(col))
-        if (existing[0] < requiredPrecision) {
-          throw new IllegalArgumentException(
-              "decimalMeta['$col'] precision (${existing[0]}) is too small to hold the data in this " +
-              "column (requires at least $requiredPrecision digits)")
-        }
-      } else {
-        merged[col] = [inferBigIntegerPrecision(matrix.column(col)), 0] as int[]
+  private static void rejectAmbiguousDecimalKeys(Matrix matrix, Map<String, ColumnTypePolicy> types, DecimalSchemaPolicy policy) {
+    // Empty column names can collapse nested paths to flat keys, so retain the full check there.
+    boolean hasEmptyColumn = matrix.columnNames().contains('')
+    List<String> candidates = policy.settings.keySet().findAll { hasEmptyColumn || it.contains(DOT) } as List<String>
+    if (candidates.isEmpty()) { return }
+    Map<String, List<String>> leaves = [:]
+    matrix.columnNames().each { String col ->
+      if (!hasEmptyColumn && !candidates.any { it == col || it.startsWith(col + DOT) }) { return }
+      collectDecimalLeaves(matrix.column(col), types[col], policy.child(col), "column '$col'", false, POSITION_ROW, leaves)
+    }
+    candidates.each { String key ->
+      List<String> matches = leaves.get(key)
+      if (matches != null && matches.size() > 1) {
+        throw new IllegalArgumentException(
+            "Ambiguous decimal metadata key '$key' matches multiple decimal fields: ${matches.join(' and ')}. " +
+            'Rename the column or the metadata key to disambiguate.')
       }
     }
-    merged
   }
 
-  private static int inferBigIntegerPrecision(List<?> values) {
-    int maxDigits = 1
+  /**
+   * Collects the raw dotted paths and unambiguous field identities of every BigDecimal and
+   * BigInteger leaf, mirroring the shape rules of {@link #buildParquetType} without applying or
+   * consuming any setting.
+   *
+   * @param position the position label of the validated list, mirroring the schema builder:
+   *        inherited unchanged by STRUCT fields (whose collected lists stay aligned with the
+   *        parent list) and {@code element} for LIST elements
+   */
+  @SuppressWarnings(['AbcMetric', 'CyclomaticComplexity']) // Exhaustive physical/logical type dispatch mirroring the builder.
+  private static void collectDecimalLeaves(List<?> values, ColumnTypePolicy resolved, DecimalSchemaPolicy decimals,
+      String identity, boolean preferStructForMaps, String position, Map<String, List<String>> leaves) {
+    if (resolved.encoding == List) {
+      List<?> elements = extractListElements(values)
+      DecimalSchemaPolicy elementDecimals = decimals.child(FIELD_ELEMENT)
+      ColumnTypePolicy elementPolicy = ColumnTypePolicy.resolve(elementDecimals.path, elements, Object, decimals.timestampUnit, POSITION_ELEMENT)
+      collectDecimalLeaves(elements, elementPolicy, elementDecimals, "$identity element", true, POSITION_ELEMENT, leaves)
+      return
+    }
+    if (resolved.encoding == Map) {
+      if (preferStructForMaps && values.findAll { it != null }.every { ((Map) it).keySet().every { key -> key instanceof String } }) {
+        collectStructLeaves(values, decimals, identity, position, leaves)
+        return
+      }
+      collectMapLeaves(values, decimals, identity, position, leaves)
+      return
+    }
+    if (resolved.encoding == BigDecimal || resolved.encoding == BigInteger) {
+      recordDecimalLeaf(leaves, decimals.path, identity)
+    }
+  }
+
+  private static void collectMapLeaves(List<?> values, DecimalSchemaPolicy decimals, String identity, String position,
+      Map<String, List<String>> leaves) {
+    List<Map> maps = values.findAll { it instanceof Map } as List<Map>
+    rejectNullMapKeys(maps, decimals.path)
+    List<Object> keySamples = maps.collectMany { it?.keySet() ?: [] } as List<Object>
+    DecimalSchemaPolicy keyDecimals = decimals.child(FIELD_KEY)
+    ColumnTypePolicy keyPolicy = ColumnTypePolicy.resolve(keyDecimals.path, keySamples, Object, decimals.timestampUnit, POSITION_KEY)
+    if (keyPolicy.encoding == BigDecimal || keyPolicy.encoding == BigInteger) {
+      recordDecimalLeaf(leaves, keyDecimals.path, "$identity key")
+    }
+    List<Object> valueSamples = maps.collectMany { it?.values() ?: [] } as List<Object>
+    Set<Class> valueClasses = valueSamples.findAll { it != null }.collect { ColumnTypePolicy.policyType(it.getClass()) }.toSet()
+    if (valueClasses.size() > 1 || valueClasses.contains(null)) {
+      collectStructLeaves(values, decimals, identity, position, leaves)
+      return
+    }
+    if (!valueSamples.isEmpty()) {
+      DecimalSchemaPolicy valueDecimals = decimals.child(FIELD_VALUE)
+      ColumnTypePolicy valuePolicy = ColumnTypePolicy.resolve(valueDecimals.path, valueSamples, Object, decimals.timestampUnit, POSITION_VALUE)
+      collectDecimalLeaves(valueSamples, valuePolicy, valueDecimals, "$identity value", false, POSITION_VALUE, leaves)
+    }
+  }
+
+  private static void collectStructLeaves(List<?> values, DecimalSchemaPolicy decimals, String identity, String position,
+      Map<String, List<String>> leaves) {
+    Set<String> keys = new LinkedHashSet<>()
     values.each { value ->
-      if (value instanceof BigInteger) {
-        int digits = value.abs().toString().length()
-        maxDigits = Math.max(maxDigits, digits)
+      if (value instanceof Map) {
+        ((Map) value).keySet().each { Object key ->
+          if (key instanceof String) { keys.add((String) key) }
+        }
       }
     }
-    maxDigits
+    keys.each { String key ->
+      List collected = values.collect { value -> value == null ? null : ((Map) value)[key] }
+      DecimalSchemaPolicy fieldDecimals = decimals.child(key)
+      ColumnTypePolicy fieldPolicy = ColumnTypePolicy.resolve(fieldDecimals.path, collected, Object, decimals.timestampUnit, position)
+      collectDecimalLeaves(collected, fieldPolicy, fieldDecimals, "$identity field '$key'", false, position, leaves)
+    }
+  }
+
+  private static void recordDecimalLeaf(Map<String, List<String>> leaves, String path, String identity) {
+    List<String> matches = leaves.get(path)
+    if (matches == null) {
+      matches = []
+      leaves.put(path, matches)
+    }
+    matches.add(identity)
   }
 
   /**
@@ -813,31 +899,33 @@ class MatrixParquetWriter {
    * @param values the column values used to infer nested shapes
    * @param clazz the declared Matrix column type
    * @param decimalMeta optional decimal precision/scale metadata for {@link BigDecimal} columns
+   * @param position the position label of the validated list for diagnostics: {@code row} for
+   *        row-aligned lists (top-level columns and STRUCT fields of row-aligned maps),
+   *        {@code element} for LIST elements and {@code key}/{@code value} for flattened MAP
+   *        samples; STRUCT fields inherit the label of their parent list
    * @return a Parquet {@link Type} describing the column
    */
-  private static Type buildParquetType(String name, List<?> values, Class clazz, int[] decimalMeta = null, boolean preferStructForMaps = false, DecimalSchemaPolicy decimals = new DecimalSchemaPolicy([:]), ColumnTypePolicy resolved = null) {
+  @SuppressWarnings('ParameterCount') // Schema recursion carries decimal settings, resolved policies and position labels.
+  private static Type buildParquetType(String name, List<?> values, Class clazz, int[] decimalMeta = null, boolean preferStructForMaps = false, DecimalSchemaPolicy decimals = new DecimalSchemaPolicy([:]), ColumnTypePolicy resolved = null, String position = POSITION_ROW) {
     boolean nested = resolved == null
-    resolved = resolved ?: ColumnTypePolicy.resolve(decimals.path ?: name, values, clazz, decimals.timestampUnit)
+    resolved = resolved ?: ColumnTypePolicy.resolve(decimals.path ?: name, values, clazz, decimals.timestampUnit, position)
     if (resolved.encoding == List) {
       List<?> nestedValues = extractListElements(values)
-      Type elementType = buildParquetType(FIELD_ELEMENT, nestedValues, Object, null, true, decimals.child(FIELD_ELEMENT))
+      Type elementType = buildParquetType(FIELD_ELEMENT, nestedValues, Object, null, true, decimals.child(FIELD_ELEMENT), null, POSITION_ELEMENT)
       return Types.optionalList().element(elementType).named(name)
     }
 
     if (resolved.encoding == Map) {
       if (preferStructForMaps && values.findAll { it != null }.every { ((Map) it).keySet().every { key -> key instanceof String } }) {
-        return buildStructType(name, values, decimals)
+        return buildStructType(name, values, decimals, position)
       }
-      return buildMapType(name, values, decimals)
+      return buildMapType(name, values, decimals, position)
     }
 
     Class<?> effectiveClass = resolved.encoding
     int[] effectiveDecimalMeta = decimalMeta
     if (effectiveClass == BigDecimal) { effectiveDecimalMeta = decimals.resolve(values, effectiveDecimalMeta) }
-    if (effectiveClass == BigInteger && decimals.settings.containsKey(decimals.path)) { decimals.used.add(decimals.path) }
-    if (effectiveClass == BigInteger && effectiveDecimalMeta == null) {
-      effectiveDecimalMeta = [inferBigIntegerPrecision(values), 0] as int[]
-    }
+    if (effectiveClass == BigInteger) { effectiveDecimalMeta = decimals.resolveBigInteger(values, effectiveDecimalMeta) }
     if (nested) { recordNestedType(decimals, resolved) }
     return buildPrimitiveType(name, effectiveClass, effectiveDecimalMeta, false, decimals.path ?: name, decimals.timestampUnit)
   }
@@ -922,32 +1010,39 @@ class MatrixParquetWriter {
     return builder.named(name)
   }
 
-  private static Type buildMapType(String name, List<?> values, DecimalSchemaPolicy decimals) {
+  private static Type buildMapType(String name, List<?> values, DecimalSchemaPolicy decimals, String position = POSITION_ROW) {
     def mapBuilder = Types.optionalMap()
     List<Map> maps = values.findAll { it instanceof Map } as List<Map>
-    if (maps.any { it.keySet().any { key -> key == null } }) { throw new IllegalArgumentException("Map field '${decimals.path ?: name}' cannot contain null keys") }
+    rejectNullMapKeys(maps, decimals.path ?: name)
 
     List<Object> keySamples = maps.collectMany { it?.keySet() ?: [] } as List<Object>
-    ColumnTypePolicy keyPolicy = ColumnTypePolicy.resolve(decimals.child(FIELD_KEY).path, keySamples, Object, decimals.timestampUnit)
+    DecimalSchemaPolicy keyDecimals = decimals.child(FIELD_KEY)
+    ColumnTypePolicy keyPolicy = ColumnTypePolicy.resolve(keyDecimals.path, keySamples, Object, decimals.timestampUnit, POSITION_KEY)
     Class<?> keyClass = keyPolicy.encoding
-    recordNestedType(decimals.child(FIELD_KEY), keyPolicy)
-    int[] keyDecimalMeta = keyClass == BigInteger ? [inferBigIntegerPrecision(keySamples), 0] as int[] : keyClass == BigDecimal ? decimals.child(FIELD_KEY).resolve(keySamples, null) : null
-    PrimitiveType keyType = buildPrimitiveType(FIELD_KEY, keyClass ?: String, keyDecimalMeta, true, decimals.child(FIELD_KEY).path, decimals.timestampUnit)
+    recordNestedType(keyDecimals, keyPolicy)
+    int[] keyDecimalMeta = keyClass == BigInteger ? keyDecimals.resolveBigInteger(keySamples, null) : keyClass == BigDecimal ? keyDecimals.resolve(keySamples, null) : null
+    PrimitiveType keyType = buildPrimitiveType(FIELD_KEY, keyClass ?: String, keyDecimalMeta, true, keyDecimals.path, decimals.timestampUnit)
     mapBuilder.key(keyType)
 
     List<Object> valueSamples = maps.collectMany { it?.values() ?: [] } as List<Object>
     Set<Class> valueClasses = valueSamples.findAll { it != null }.collect { ColumnTypePolicy.policyType(it.getClass()) }.toSet()
     if (valueClasses.size() > 1 || valueClasses.contains(null)) {
-      return buildStructType(name, values, decimals)
+      return buildStructType(name, values, decimals, position)
     }
     Type valueType
     if (valueSamples.isEmpty()) {
       valueType = buildPrimitiveType(FIELD_VALUE, String, null, false)
     } else {
-      valueType = buildParquetType(FIELD_VALUE, valueSamples, Object, null, false, decimals.child(FIELD_VALUE))
+      valueType = buildParquetType(FIELD_VALUE, valueSamples, Object, null, false, decimals.child(FIELD_VALUE), null, POSITION_VALUE)
     }
     mapBuilder.value(valueType)
     return mapBuilder.named(name)
+  }
+
+  private static void rejectNullMapKeys(List<Map> maps, String path) {
+    if (maps.any { it.keySet().any { key -> key == null } }) {
+      throw new IllegalArgumentException("Map field '$path' cannot contain null keys")
+    }
   }
 
   private static void recordNestedType(DecimalSchemaPolicy decimals, ColumnTypePolicy policy) {
@@ -956,7 +1051,7 @@ class MatrixParquetWriter {
     }
   }
 
-  private static Type buildStructType(String name, List<?> values, DecimalSchemaPolicy decimals) {
+  private static Type buildStructType(String name, List<?> values, DecimalSchemaPolicy decimals, String position = POSITION_ROW) {
     def groupBuilder = Types.optionalGroup()
     Set<String> keys = new LinkedHashSet<>()
     values.each { value ->
@@ -969,7 +1064,7 @@ class MatrixParquetWriter {
     }
     keys.each { String key ->
       List collected = values.collect { value -> value == null ? null : ((Map) value)[key] }
-      groupBuilder.addField(buildParquetType(key, collected, Object, null, false, decimals.child(key)))
+      groupBuilder.addField(buildParquetType(key, collected, Object, null, false, decimals.child(key), null, position))
     }
     groupBuilder.named(name)
   }

@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.*
 
 import org.apache.parquet.io.LocalInputFile
 import org.apache.parquet.schema.MessageTypeParser
+import org.apache.parquet.schema.PrimitiveType
+import org.apache.parquet.schema.Types
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
@@ -75,6 +77,91 @@ class ParquetPredicateRepresentabilityTest {
     assertTrue(counts[1] < counts[0])
     [Predicates.or(partial, Predicates.eq('j', 7)), Predicates.not(partial)].each { predicate ->
       assertEquals((0..<20000).findAll { predicate.test([i: it % 3, j: it]) }, MatrixParquetReader.builder().filter(predicate).read(file).column('j'))
+    }
+  }
+
+  @Test
+  void literalDottedColumnNamesAreResidualOnlyAndExact() {
+    def data = Matrix.builder().columns(
+        'a.b': [1, 2, null, 4],
+        'c.d': [10L, 20L, 30L, 40L],
+        'e.f': ['x', 'y', null, 'z'],
+        'g.h': ['x'.getBytes('UTF-8'), 'y'.getBytes('UTF-8'), 'z'.getBytes('UTF-8'), null],
+        id: [1, 2, 3, 4]).build()
+    File file = new File(directory, 'dotted.parquet')
+    MatrixParquetWriter.write(data, file)
+    def schema = ParquetFixFixtures.footer(file.bytes).schema
+    List<Map> rowMaps = rowMaps(MatrixParquetReader.read(file))
+    def predicates = [
+        Predicates.eq('a.b', 1), Predicates.ne('a.b', 1), Predicates.lt('a.b', 3), Predicates.le('a.b', 2),
+        Predicates.gt('a.b', 1), Predicates.ge('a.b', 2), Predicates.isNull('a.b'), Predicates.isNotNull('a.b'),
+        Predicates.eq('c.d', 20L), Predicates.gt('c.d', 15L), Predicates.lt('c.d', 25L),
+        Predicates.eq('e.f', 'z'), Predicates.lt('e.f', 'y'), Predicates.isNull('e.f'), Predicates.isNotNull('e.f'),
+        Predicates.eq('g.h', 'y'.getBytes('UTF-8')), Predicates.gt('g.h', 'x'.getBytes('UTF-8')), Predicates.isNull('g.h'),
+        Predicates.and(Predicates.eq('a.b', 1), Predicates.eq('c.d', 10L)),
+        Predicates.or(Predicates.eq('a.b', 3), Predicates.eq('e.f', 'x')),
+        Predicates.not(Predicates.eq('a.b', 1)),
+        Predicates.and(Predicates.eq('a.b', 4), Predicates.isNull('g.h')),
+    ]
+    predicates.each { ParquetPredicate predicate ->
+      assertNull(predicate.pushdown(schema), "dotted predicate must not push down: ${predicate.operation} ${predicate.column}")
+      List expected = rowMaps.findAll { predicate.test(it) }*.id
+      assertEquals(expected, MatrixParquetReader.builder().filter(predicate).read(file).column('id'))
+      List batched = []
+      MatrixParquetReader.builder().maxBatchRows(1).filter(predicate).batches(file).withCloseable { batches ->
+        while (batches.hasNext()) { batched.addAll(batches.next().column('id')) }
+      }
+      assertEquals(expected, batched)
+    }
+    // A pushable conjunct in an AND still prunes independently (partial AND).
+    def partial = Predicates.and(Predicates.eq('a.b', 2), Predicates.eq('id', 2))
+    assertNotNull(partial.pushdown(schema))
+    assertEquals([2], MatrixParquetReader.builder().filter(partial).read(file).column('id'))
+    // Projection that omits the filter column still filters correctly.
+    assertEquals([2], MatrixParquetReader.builder().columns(['id']).filter(Predicates.eq('a.b', 2)).read(file).column('id'))
+    assertEquals([4], MatrixParquetReader.builder().columns(['id']).filter(Predicates.isNull('g.h')).read(file).column('id'))
+  }
+
+  @Test
+  void literalDottedLeafAndStructChildSharingADottedPathDoNotCollide() {
+    // MessageTypeParser keeps backquotes as part of the field name, so build the literal 'a.b'
+    // field programmatically; the Matrix writer cannot produce a top-level struct with direct
+    // children, and the fixture needs a file where both interpretations of 'a.b' exist.
+    def int32 = { String name -> Types.optional(PrimitiveType.PrimitiveTypeName.INT32).named(name) }
+    def schema = Types.buildMessage()
+        .addField(int32('a.b'))
+        .addField(Types.optionalGroup().addField(int32('b')).named('a'))
+        .named('collision')
+    File file = ParquetFixFixtures.write(directory, 'collision', schema) { writer, factory ->
+      // addGroup returns the child group, so build each record explicitly and write the top level.
+      [[1, 99], [2, 1]].each { ab, b ->
+        def row = factory.newGroup()
+        row.append('a.b', ab)
+        row.addGroup('a').append('b', b)
+        writer.write(row)
+      }
+    }
+    def predicate = Predicates.eq('a.b', 1)
+    assertNull(predicate.pushdown(ParquetFixFixtures.footer(file.bytes).schema))
+    def all = MatrixParquetReader.read(file)
+    assertEquals([[b: 99], [b: 1]], all.column('a'))
+    List expected = rowMaps(all).findAll { predicate.test(it) }.collect { it['a.b'] }
+    assertEquals([1], expected)
+    def filtered = MatrixParquetReader.builder().filter(predicate).read(file)
+    assertEquals(expected, filtered.column('a.b'))
+    // The dotted predicate selects the literal column; struct a's child b must not decide.
+    assertEquals([[b: 99]], filtered.column('a'))
+    assertEquals(expected, MatrixParquetReader.builder().columns(['a.b']).filter(predicate).read(file).column('a.b'))
+    List batched = []
+    MatrixParquetReader.builder().maxBatchRows(1).filter(predicate).batches(file).withCloseable { batches ->
+      while (batches.hasNext()) { batched.addAll(batches.next().column('a.b')) }
+    }
+    assertEquals(expected, batched)
+  }
+
+  private static List<Map> rowMaps(Matrix matrix) {
+    (0..<matrix.rowCount()).collect { int row ->
+      matrix.columnNames().collectEntries { String name -> [(name): matrix[row, name]] }
     }
   }
 }

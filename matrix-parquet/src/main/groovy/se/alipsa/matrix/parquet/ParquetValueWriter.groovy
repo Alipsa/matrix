@@ -111,8 +111,8 @@ final class ParquetValueWriter {
       case Double, double -> group.append(fieldName, ((Number) value).doubleValue())
       case BigDecimal -> writeBigDecimalValue(group, fieldName, field, (BigDecimal) value, roundingMode, path, row)
       case Boolean, boolean -> group.append(fieldName, (boolean) value)
-      case LocalDate -> group.append(fieldName, ((LocalDate) value).toEpochDay().intValue())
-      case java.sql.Date -> group.append(fieldName, ((java.sql.Date) value).toLocalDate().toEpochDay().intValue())
+      case LocalDate -> group.append(fieldName, checkedEpochDays(value, path, row))
+      case java.sql.Date -> group.append(fieldName, checkedEpochDays(value, path, row))
       case Time -> group.append(fieldName, timeToMillis((Time) value))
       case LocalDateTime -> group.append(fieldName, TemporalUnits.epochUnits(((LocalDateTime) value).atZone(getZoneId()).toInstant(), ((LogicalTypeAnnotation.TimestampLogicalTypeAnnotation) field.logicalTypeAnnotation).unit))
       case Timestamp -> group.append(fieldName, TemporalUnits.epochUnits(((Timestamp) value).toInstant(), ((LogicalTypeAnnotation.TimestampLogicalTypeAnnotation) field.logicalTypeAnnotation).unit))
@@ -133,6 +133,20 @@ final class ParquetValueWriter {
   private static int timeToMillis(Time time) {
     def localTime = Instant.ofEpochMilli(time.time).atZone(ZoneId.systemDefault()).toLocalTime()
     (int) (localTime.toNanoOfDay().intdiv(NANOS_PER_MILLI))
+  }
+
+  /**
+   * Narrows a {@link LocalDate} or {@link java.sql.Date} epoch day to the signed INT32 Parquet
+   * DATE storage, reporting the shared DATE-specific overflow diagnostic. Schema-time validation
+   * ({@link ColumnTypePolicy}) normally rejects such values first; this is a defensive second
+   * check reporting the same value and range, with an escaped writer path and the Matrix row index.
+   */
+  private static int checkedEpochDays(Object date, String path, int row) {
+    try {
+      return date instanceof LocalDate ? TemporalUnits.epochDays((LocalDate) date) : TemporalUnits.epochDays((java.sql.Date) date)
+    } catch (ArithmeticException failure) {
+      throw TemporalUnits.dateOverflow(path, 'row', row, date, failure)
+    }
   }
 
   private static void writeBigDecimalValue(Group group, String fieldName, PrimitiveType field, BigDecimal value,
