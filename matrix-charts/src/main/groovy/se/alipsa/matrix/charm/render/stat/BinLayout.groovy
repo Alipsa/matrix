@@ -16,6 +16,9 @@ class BinLayout {
   static final int MAX_OUTPUT_ROWS = 100_000
 
   private static final String DEFAULT_CLOSED = 'right'
+  private static final String BINS = 'bins'
+  private static final String BINWIDTH = 'binwidth'
+  private static final String BOUNDARY = 'boundary'
   private static final MathContext EDGE_CONTEXT = MathContext.DECIMAL128
   private static final MathContext LOWER_CONTEXT = new MathContext(34, RoundingMode.FLOOR)
   private static final MathContext UPPER_CONTEXT = new MathContext(34, RoundingMode.CEILING)
@@ -39,17 +42,17 @@ class BinLayout {
    * @return descriptor with bounded integer bin count
    */
   static BinLayout create(Map<String, Object> params, BigDecimal min, BigDecimal max) {
-    BigDecimal requested = numberParam(params, 'bins')
+    BigDecimal requested = numberParam(params, BINS)
     requested = requested == null ? 30 : requested
     if (requested.stripTrailingZeros().scale() > 0) {
       throw new CharmValidationException("Invalid bins: ${params.bins}; expected an integer")
     }
-    int requestedBins = checkedBinCount(requested)
-    BigDecimal width = numberParam(params, 'binwidth')
+    int requestedBins = checkedBinCount(requested, BINS, params.bins)
+    BigDecimal width = numberParam(params, BINWIDTH)
     if (width != null && width <= 0) {
       throw new CharmValidationException("Invalid binwidth: ${params.binwidth}; expected a positive finite number")
     }
-    BigDecimal boundary = numberParam(params, 'boundary')
+    BigDecimal boundary = numberParam(params, BOUNDARY)
     String closed = params.closed == null ? DEFAULT_CLOSED : params.closed.toString()
     if (!(closed in ['left', DEFAULT_CLOSED])) {
       throw new CharmValidationException("Invalid closed: ${params.closed}; expected left or right")
@@ -69,7 +72,8 @@ class BinLayout {
       layout.baseNumerator = boundary == null ? min :
           boundary + (min - boundary).divide(width, 0, RoundingMode.FLOOR) * width
       layout.stepNumerator = width
-      layout.binCount = checkedBinCount((max - layout.baseNumerator).divide(width, 0, RoundingMode.CEILING))
+      layout.binCount = checkedBinCount((max - layout.baseNumerator).divide(width, 0, RoundingMode.CEILING),
+          BINWIDTH, params.binwidth)
     } else {
       BigDecimal count = requestedBins as BigDecimal
       layout.divisor = count
@@ -82,7 +86,7 @@ class BinLayout {
         BigDecimal firstIndex = ((min - boundary) * count).divide(range, 0, RoundingMode.FLOOR)
         BigDecimal lastIndex = ((max - boundary) * count).divide(range, 0, RoundingMode.CEILING)
         layout.baseNumerator = boundary * count + firstIndex * range
-        layout.binCount = checkedBinCount(lastIndex - firstIndex)
+        layout.binCount = checkedBinCount(lastIndex - firstIndex, BOUNDARY, params.boundary)
       }
     }
     layout
@@ -175,9 +179,10 @@ class BinLayout {
     value
   }
 
-  private static int checkedBinCount(BigDecimal count) {
+  private static int checkedBinCount(BigDecimal count, String param, Object supplied) {
     if (count < 1 || count > MAX_BINS) {
-      throw new CharmValidationException("Invalid bins: supplied or derived bin count ${count.toPlainString()} exceeds 10000 or is below 1")
+      throw new CharmValidationException(
+          "Invalid ${param}: ${supplied} gives a bin count of ${count.toPlainString()}; expected 1 to ${MAX_BINS}")
     }
     count.intValueExact()
   }

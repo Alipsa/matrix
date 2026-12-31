@@ -3,6 +3,8 @@ package se.alipsa.matrix.charm.render.stat
 import se.alipsa.matrix.charm.LayerSpec
 import se.alipsa.matrix.charm.render.LayerData
 import se.alipsa.matrix.charm.render.scale.ScaleUtils
+import se.alipsa.matrix.charm.render.scale.TemporalScaleUtil
+import se.alipsa.matrix.core.ValueConverter
 
 import java.math.MathContext
 
@@ -17,14 +19,14 @@ class BinStat {
   /**
    * Computes counts/densities, preserving explicit public groups and one aesthetic pair per series.
    * @param layer effective bins/binwidth/boundary/closed parameters
-   * @param data mapped observations; only finite strictly numeric x values contribute
+   * @param data mapped observations; only temporal and finite strictly numeric x values contribute
    * @return bin-major rows with shared BigDecimal centers and interval metadata
    */
   static List<LayerData> compute(LayerSpec layer, List<LayerData> data) {
+    List<BigDecimal> values = data.collect { LayerData datum -> binValue(datum.x) }
     BigDecimal min
     BigDecimal max
-    data.each { LayerData datum ->
-      BigDecimal value = ScaleUtils.coerceStrictNumber(datum.x)
+    values.each { BigDecimal value ->
       if (value != null) {
         min = min == null || value < min ? value : min
         max = max == null || value > max ? value : max
@@ -35,13 +37,13 @@ class BinStat {
       return []
     }
     Map<AggregationSeriesKey, LayerData> templates = [:]
-    data.each { LayerData datum ->
-      if (ScaleUtils.coerceStrictNumber(datum.x) != null) {
-        AggregationSeriesKey key = AggregationSeriesKey.of(datum)
-        if (!templates.containsKey(key)) {
-          templates[key] = datum
-          BinLayout.validateOutputRows(layout.binCount, templates.size(), true)
-        }
+    List<AggregationSeriesKey> keys = []
+    data.eachWithIndex { LayerData datum, int index ->
+      AggregationSeriesKey key = values[index] == null ? null : AggregationSeriesKey.of(datum)
+      keys << key
+      if (key != null && !templates.containsKey(key)) {
+        templates[key] = datum
+        BinLayout.validateOutputRows(layout.binCount, templates.size(), true)
       }
     }
     layout.initialize()
@@ -51,10 +53,9 @@ class BinStat {
       counts[key] = new int[layout.binCount]
       totals[key] = 0
     }
-    data.each { LayerData datum ->
-      BigDecimal value = ScaleUtils.coerceStrictNumber(datum.x)
+    values.eachWithIndex { BigDecimal value, int index ->
       if (value != null) {
-        AggregationSeriesKey key = AggregationSeriesKey.of(datum)
+        AggregationSeriesKey key = keys[index]
         counts[key][layout.indexOf(value)]++
         totals[key] = totals[key] + 1
       }
@@ -77,5 +78,10 @@ class BinStat {
       }
     }
     result
+  }
+
+  /** Temporal values use their epoch based number; anything else must be strictly numeric. */
+  private static BigDecimal binValue(Object x) {
+    TemporalScaleUtil.isTemporalValue(x) ? ValueConverter.asBigDecimal(x) : ScaleUtils.coerceStrictNumber(x)
   }
 }

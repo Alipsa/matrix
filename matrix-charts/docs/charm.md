@@ -302,7 +302,13 @@ Constant input uses one bin regardless of bins. Its width is binwidth or `1` by 
 Without a boundary it is centered on the value (`[5]` gives `[4.5, 5.5]`; width `0.1` gives
 `[4.95, 5.05]`). With a boundary it follows the same floor-alignment rule as nonconstant data:
 value `5`, width `0.1`, boundary `5` gives `[5, 5.1]` for either closure. Empty/all-invalid
-numeric input gives no bins, but supplied parameters are still validated.
+input gives no bins, but supplied parameters are still validated.
+
+Besides numbers and decimal strings, x can be a date or time (`LocalDate`, `LocalDateTime`,
+`Instant`, `java.util.Date` and similar). These are binned as numbers: epoch days for
+`LocalDate`, seconds of day for `LocalTime`, and epoch milliseconds for the others, so
+`binwidth` is expressed in that unit (`binwidth: 7` is one week of `LocalDate` values).
+Other text, such as `'$5'` or `'1,000'`, is ignored.
 
 A layer is limited to **10,000 bins** and **100,000 bin-by-series output rows**. Supplied bins,
 width-derived counts, and boundary-expanded counts are checked before grid/counter/output

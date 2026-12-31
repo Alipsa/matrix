@@ -8,6 +8,9 @@ import se.alipsa.matrix.charm.*
 import se.alipsa.matrix.charm.render.LayerData
 import se.alipsa.matrix.charm.render.stat.BinStat
 
+import java.time.Instant
+import java.time.LocalDate
+
 class BinStatTest {
 
   @Test
@@ -74,6 +77,23 @@ class BinStatTest {
     BigDecimal center1 = result[0].x as BigDecimal
     BigDecimal center2 = result[1].x as BigDecimal
     assertTrue(center1 < center2, 'First bin center should be less than second')
+  }
+
+  @Test
+  void testTemporalValuesAreBinned() {
+    LocalDate day = LocalDate.of(2026, 1, 1)
+    Instant instant = Instant.parse('2026-01-01T00:00:00Z')
+    List<Closure> types = [
+        { int i -> day.plusDays(i) },
+        { int i -> day.atStartOfDay().plusHours(i) },
+        { int i -> instant.plusSeconds(i) },
+        { int i -> new Date(instant.toEpochMilli() + i) }
+    ]
+    types.each { Closure value ->
+      List<LayerData> data = (0..<10).collect { new LayerData(x: value(it)) }
+      List<LayerData> result = BinStat.compute(makeLayer([bins: 3]), data)
+      assertEquals([4, 3, 3], result*.y)
+    }
   }
 
   @Test

@@ -42,10 +42,10 @@ tasks.named('check') {
 }
 
 // Preserve the repository-wide lifecycle when the root gains base-plugin lifecycle tasks.
-subprojects { module ->
-  module.plugins.withId('base') {
-    rootProject.tasks.named('check') { dependsOn module.tasks.named('check') }
-    rootProject.tasks.named('build') { dependsOn module.tasks.named('build') }
+// Task paths avoid configuring one project from another. Container projects without a build file have no lifecycle tasks.
+['check', 'build'].each { String lifecycle ->
+  tasks.named(lifecycle) {
+    dependsOn subprojects.findAll { it.buildFile.exists() }.collect { "${it.path}:${lifecycle}" }
   }
 }
 
