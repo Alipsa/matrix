@@ -9,11 +9,13 @@ import se.alipsa.matrix.charm.render.scale.ContinuousCharmScale
 /** Shared fixed-scale fixtures and path inspection for exact SVG geometry regressions. */
 class PolishRenderSupport {
 
+  private static final int CANVAS_SIZE = 200
+
   /** Creates a 100-pixel plot with configurable y limits and direction. */
   static RenderContext context(Number maximum = 10, Number minimum = 0, boolean reverse = false) {
     def chart = new Chart(null, null, [], null, null, null, null, null, null, [],
         new CssAttributesSpec(enabled: true, includeDataAttributes: true))
-    def ctx = new RenderContext(chart, new RenderConfig(), new Svg(200, 200))
+    def ctx = new RenderContext(chart, new RenderConfig(), new Svg(CANVAS_SIZE, CANVAS_SIZE))
     ctx.xScale = new ContinuousCharmScale(domainMin: 0, domainMax: 1, rangeStart: 0, rangeEnd: 100)
     ctx.yScale = new ContinuousCharmScale(domainMin: minimum, domainMax: maximum,
         rangeStart: reverse ? 0 : 100, rangeEnd: reverse ? 100 : 0)

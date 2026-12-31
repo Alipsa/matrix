@@ -67,7 +67,7 @@ class StackedAreaRenderTest {
     assert output.size() == 6
     output.groupBy { it.x }.each { x, rows ->
       assert rows*.ymin == [0, 4] && rows*.ymax == [4, 10]
-      assert rows[0].x.equals(rows[1].x)
+      assert Objects.equals(rows[0].x, rows[1].x)
     }
     assert chart.render().descendants().count { it.getAttribute('class')?.contains('charm-area') } == 2
     def inferred = plot(matrix) {

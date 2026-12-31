@@ -70,7 +70,7 @@ class StackedHistogramRenderTest {
     def svg = chart.render()
     def rectangles = svg.descendants().findAll { it.getAttribute('class')?.contains('gg-histogram') }
     assert rectangles*.getAttribute('data-group') == ['a', 'b', 'a', 'b']
-    assert rectangles.collect { it.getAttribute('fill') }.toSet().size() == 2
+    assert rectangles*.getAttribute('fill').toSet().size() == 2
     assert rectangles[0].getAttribute('x') == rectangles[1].getAttribute('x')
     assert rectangles[2].getAttribute('x') == rectangles[3].getAttribute('x')
     assert (rectangles[0].getAttribute('y') as BigDecimal) ==

@@ -104,7 +104,7 @@ class PolishStatTest {
     assert result*.group == ['a', 'b', 'a', 'b', 'a', 'b']
     assert result.findAll { it.group == 'b' }.every { it.color == 'red' && it.fill == 'x' }
     result.collate(2).each { pair ->
-      assert pair[0].x.equals(pair[1].x)
+      assert Objects.equals(pair[0].x, pair[1].x)
       assert [(pair[0].x): true].containsKey(pair[1].x)
       assert pair[0].meta.binStart.is(pair[1].meta.binStart)
     }

@@ -6,7 +6,6 @@ import org.junit.jupiter.api.Test
 
 import se.alipsa.matrix.charm.*
 import se.alipsa.matrix.charm.render.CharmRenderer
-import se.alipsa.matrix.charm.render.stat.BinStat
 import se.alipsa.matrix.core.Matrix
 
 class CountSeriesRenderTest {

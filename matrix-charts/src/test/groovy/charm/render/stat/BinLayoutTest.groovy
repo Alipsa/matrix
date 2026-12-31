@@ -25,7 +25,7 @@ class BinLayoutTest {
   void keysHaveJavaValueEqualityAndSurvivePositionCopies() {
     def explicit = AggregationSeriesKey.of(new LayerData(group: 'A'))
     def same = AggregationSeriesKey.of(new LayerData(group: 'A', fill: 'ignored'))
-    assert explicit.equals(same) && explicit.hashCode() == same.hashCode()
+    assert explicit == same && explicit.hashCode() == same.hashCode()
     assert [(explicit): true].containsKey(same)
     def inferred = AggregationSeriesKey.of(new LayerData(color: 'A'))
     def ungrouped = AggregationSeriesKey.of(new LayerData())
@@ -36,6 +36,6 @@ class BinLayoutTest {
     assert copy.group == 'A' && copy.meta[AggregationSeriesKey.META_KEY].is(explicit)
     assert !copy.meta.is(datum.meta)
     def scaled = [1.0G, 1.00G].collect { AggregationSeriesKey.of(new LayerData(group: it)) }
-    assert !scaled[0].equals(scaled[1])
+    assert scaled[0] != scaled[1]
   }
 }
