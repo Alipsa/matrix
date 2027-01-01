@@ -25,6 +25,9 @@ import se.alipsa.matrix.core.Matrix
  */
 class AbstractCategoryChart<T extends AbstractCategoryChart> extends AbstractChart<T, CategoryChart, CategoryStyler, CategorySeries> {
 
+  private final Set<CategoryAxisValues.Precision> datePrecisions = [] as Set<CategoryAxisValues.Precision>
+  private String defaultDatePattern
+
   AbstractCategoryChart(Matrix matrix, Integer width = null, Integer height = null, CategorySeries.CategorySeriesRenderStyle chartType) {
     CategoryChartBuilder builder = new CategoryChartBuilder()
     if (width != null) {
@@ -79,6 +82,13 @@ class AbstractCategoryChart<T extends AbstractCategoryChart> extends AbstractCha
   /**
    * Add a named data series to the chart using Column objects.
    * This is the core implementation method that all other addSeries methods delegate to.
+   * <p>
+   * X values may be numbers, strings, {@code java.util.Date} or {@code java.time} dates and times; other
+   * types are shown as strings. Since 0.5.0, if {@code style.datePattern} is not set, dates and times are
+   * labelled with {@code yyyy-MM-dd}, {@code HH:mm:ss} or {@code yyyy-MM-dd HH:mm:ss} depending on what
+   * all series need. Labels do not show fractions of a second, and a local time skipped by daylight saving
+   * is shown moved later by the gap. Assigning {@code style.theme} clears the pattern.
+   * </p>
    *
    * @param name the name for this series (displayed in legend)
    * @param xCol the column containing category (X-axis) values
@@ -87,11 +97,24 @@ class AbstractCategoryChart<T extends AbstractCategoryChart> extends AbstractCha
    * @return this chart for method chaining
    */
   T addSeries(String name, Column xCol, Column yCol, CategorySeries.CategorySeriesRenderStyle renderStyle = null) {
-    CategorySeries series = xchart.addSeries(name, xCol, yCol)
+    CategoryAxisValues.Converted x = CategoryAxisValues.convert(xCol, style.timezone ?: TimeZone.default)
+    CategorySeries series = xchart.addSeries(name, x.values, yCol)
     if (renderStyle != null) {
       series.setChartCategorySeriesRenderStyle(renderStyle)
     }
+    applyDatePattern(x.precisions)
     this as T
+  }
+
+  private void applyDatePattern(Set<CategoryAxisValues.Precision> precisions) {
+    if (precisions.isEmpty()) {
+      return
+    }
+    datePrecisions.addAll(precisions)
+    if (style.datePattern == null || style.datePattern == defaultDatePattern) {
+      defaultDatePattern = CategoryAxisValues.datePattern(datePrecisions)
+      style.datePattern = defaultDatePattern
+    }
   }
 
   /**

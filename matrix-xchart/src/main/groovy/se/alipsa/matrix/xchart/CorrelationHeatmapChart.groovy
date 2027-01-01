@@ -12,9 +12,16 @@ import se.alipsa.matrix.xchart.abstractions.AbstractChart
 import se.alipsa.matrix.xchart.abstractions.ChartBuilder
 import se.alipsa.matrix.xchart.abstractions.HeatmapSupport
 
+import java.awt.Color
+
 /**
  * A correlation heatmap chart is a graphical representation of the correlation matrix, where the values are
  * represented by colors. It is used to visualize the correlation between different variables in a dataset.
+ * <p>
+ * Since 0.5.0 the colors use a fixed scale from -1 (blue) over 0 (white) to 1 (red). Change it with
+ * {@code style.min}, {@code style.max} and {@code style.rangeColors}. Assigning {@code style.theme}
+ * resets all three to the XChart defaults.
+ * </p>
  * Sample usage:
  * <pre><code>
  * Matrix whisky = Matrix.builder().data(this.class.getResource('/ScotchWhisky01.csv')).build()
@@ -27,6 +34,8 @@ import se.alipsa.matrix.xchart.abstractions.HeatmapSupport
 class CorrelationHeatmapChart extends AbstractChart<CorrelationHeatmapChart, HeatMapChart, HeatMapStyler, HeatMapSeries> {
 
   private static final int CORRELATION_SCALE = 2
+  private static final Color NEGATIVE_COLOR = new Color(70, 130, 180)
+  private static final Color POSITIVE_COLOR = new Color(185, 45, 55)
 
   private CorrelationHeatmapChart(Matrix matrix, Integer width = null, Integer height = null) {
     def builder = new HeatMapChartBuilder()
@@ -39,6 +48,9 @@ class CorrelationHeatmapChart extends AbstractChart<CorrelationHeatmapChart, Hea
     initChart(builder.build(), matrix)
     style.setPlotContentSize(1)
     style.setShowValue(true)
+    style.setMin(-1)
+    style.setMax(1)
+    style.setRangeColors([NEGATIVE_COLOR, Color.WHITE, POSITIVE_COLOR] as Color[])
   }
 
   /**
@@ -157,7 +169,7 @@ class CorrelationHeatmapChart extends AbstractChart<CorrelationHeatmapChart, Hea
 
   private void validateColumns(List<String> columnNames) {
     columnNames.each { String columnName ->
-      if (matrix.columnIndex(columnName) == -1) {
+      if (matrix.columnIndex(columnName) < 0) {
         throw new IllegalArgumentException("Correlation heatmap column '$columnName' does not exist")
       }
       Class columnType = matrix.type(columnName)

@@ -12,6 +12,7 @@ To use the matrix-xchart module, you need to add it as a dependency to your proj
 implementation 'org.apache.groovy:groovy:6.0.2'
 implementation platform('se.alipsa.matrix:matrix-bom:2.6.0')
 implementation 'se.alipsa.matrix:matrix-core'
+implementation 'se.alipsa.matrix:matrix-stats' // needed by CorrelationHeatmapChart and the radar example
 implementation 'se.alipsa.matrix:matrix-xchart'
 ```
 
@@ -42,11 +43,17 @@ implementation 'se.alipsa.matrix:matrix-xchart'
     </dependency>
     <dependency>
       <groupId>se.alipsa.matrix</groupId>
+      <artifactId>matrix-stats</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>se.alipsa.matrix</groupId>
       <artifactId>matrix-xchart</artifactId>
     </dependency>
   </dependencies>
 </project>
 ```
+
+BOM 2.6.0 provides `matrix-xchart` 0.4.0. Behaviour marked "since 0.5.0" below needs that version or later.
 
 ## Chart Types
 
@@ -55,13 +62,14 @@ The matrix-xchart module provides factory classes for creating various types of 
 1. **LineChart** - For creating line charts
 2. **BoxChart** - For creating box plots
 3. **BubbleChart** - For creating bubble charts
-4. **CategoryChart** - For creating bar charts and other category-based charts
+4. **BarChart** and **StickChart** - For category-based charts
 5. **HeatmapChart** - For creating heatmap visualizations
 6. **HistogramChart** - For creating histograms
 7. **OhlcChart** - For creating Open-High-Low-Close charts (commonly used for financial data)
 8. **PieChart** - For creating pie charts
 9. **RadarChart** - For creating radar/spider charts
-10. **XyChart** - For creating scatter plots and other XY-based charts
+10. **LineChart**, **AreaChart** and **ScatterChart** - For XY-based charts
+11. **CorrelationHeatmapChart** - For correlation heatmaps (since 0.5.0 on a fixed -1 to 1 color scale)
 
 ## Creating Charts
 
@@ -201,7 +209,7 @@ Matrix matrix = Matrix.builder().data(
 // Create a heatmap chart
 def hc = HeatmapChart.create(matrix)
 // Add a series with X and Heat columns
-    .addSeries("Heat Series", "Heat")
+    .addSeries("Heat Series", "Heat", 4) // 4 columns, so 2 rows
 
 // Export the chart to a PNG file
 hc.exportPng(new File("heatmapChart.png"))
@@ -225,6 +233,7 @@ Matrix matrix = Matrix.builder().data(
 // Create a histogram chart
 def hc = HistogramChart.create(matrix).setTitle("Distribution")
     // Add a series using the Values column, distribute in 6 buckets
+    // Since 0.5.0, further series in the same chart share these bins
     .addSeries("Values", 6)
 
 // Export the chart to a PNG file
@@ -348,6 +357,9 @@ xyc.exportPng(new File("ScatterChart.png"))
 
 The matrix-xchart module provides several methods for exporting charts:
 
+The snippets below use the `chart` from the [Line Chart](#line-chart) example.
+Since 0.5.0 the file is written to exactly the given path, so include the extension.
+
 ### Export to PNG
 
 ```groovy
@@ -370,6 +382,9 @@ try (FileOutputStream fos = new FileOutputStream("chart.svg")) {
 ### Display in Swing
 
 ```groovy
+import javax.swing.JDialog
+import javax.swing.JFrame
+
 // Display the chart in a Swing window
 JFrame frame=new JFrame("Main")
 frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE)
@@ -383,22 +398,22 @@ d.setVisible(true)
 
 ### Custom Export Formats
 
-If you need to export to other formats, you can access the underlying XChart object and use the XChart encoders:
+PDF is supported directly. For other formats, pass the underlying XChart object to XChart's `ChartEncoder`:
 
 ```groovy
-import org.knowm.xchart.VectorGraphicsEncoder
+import org.knowm.xchart.ChartEncoder
 
-// Export to PDF
-VectorGraphicsEncoder.saveVectorGraphic(
-    chart.xchart,
-    "chart.pdf",
-    VectorGraphicsEncoder.VectorGraphicsFormat.PDF
-)
+chart.exportPdf(new File("chart.pdf"))
+
+new File("chart.eps").withOutputStream { out ->
+    ChartEncoder.saveChart(chart.getXChart(), out, "eps")
+}
 ```
 
 ## Customizing Charts
 
-You can customize various aspects of the charts:
+You can customize various aspects of the charts. The snippets below use the `matrix` and imports from the
+[Line Chart](#line-chart) example:
 
 ### Chart Title and Axis Labels
 
@@ -413,10 +428,13 @@ LineChart chart = LineChart.create(matrix, 600, 500)
 ### Chart Styling
 
 ```groovy
-import org.knowm.xchart.style.Styler.ChartTheme
+import java.awt.Color
+import org.knowm.xchart.style.Styler
 
-LineChart chart = LineChart.create(matrix, 600, 500, ChartTheme.GGPlot2)
+LineChart chart = LineChart.create(matrix, 600, 500)
     .addSeries("Series 1", "X1", "Y1")
+chart.style.plotBackgroundColor = new Color(235, 235, 235)
+chart.style.legendPosition = Styler.LegendPosition.InsideNW
 ```
 
 ### Series Styling
@@ -439,7 +457,7 @@ chart.getSeries("Series 1").setLineColor(Color.RED)
 
 ```groovy
 import se.alipsa.matrix.core.Matrix
-import se.alipsa.matrix.xchart.XyChart
+import se.alipsa.matrix.xchart.LineChart
 import org.knowm.xchart.XYSeries.XYSeriesRenderStyle
 
 // Create a Matrix with data
@@ -451,7 +469,7 @@ Matrix matrix = Matrix.builder().data(
   .build()
 
 // Create an XY chart
-def chart = XyChart.create(matrix)
+def chart = LineChart.create(matrix)
     // Add a line series
     .addSeries("Line Series", "X", "Line")
     // Add a scatter series
@@ -469,7 +487,7 @@ chart.exportPng(new File("combinedChart.png"))
 
 ```groovy
 import se.alipsa.matrix.core.Matrix
-import se.alipsa.matrix.xchart.LineChart
+import se.alipsa.matrix.xchart.BarChart
 import se.alipsa.matrix.xchart.PieChart
 
 // Create a Matrix with data
@@ -480,8 +498,8 @@ Matrix salesData = Matrix.builder().data(
 ).types([String, Number, Number])
   .build()
 
-// Create a line chart for sales over time
-def lineChart = LineChart.create(salesData)
+// Create a bar chart for sales per month (the x values are text, so a line chart would not work)
+def barChart = BarChart.create(salesData)
     .setTitle("Monthly Sales")
     .addSeries("Sales", "Month", "Sales")
     .addSeries("Profit", "Month", "Profit")
@@ -492,7 +510,7 @@ def pieChart = PieChart.create(salesData)
     .addSeries("Month", "Sales")
 
 // Export both charts
-lineChart.exportPng(new File("salesLineChart.png"))
+barChart.exportPng(new File("salesBarChart.png"))
 pieChart.exportPng(new File("salesPieChart.png"))
 ```
 

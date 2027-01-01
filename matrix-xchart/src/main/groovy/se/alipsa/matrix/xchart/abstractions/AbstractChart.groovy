@@ -1,7 +1,6 @@
 package se.alipsa.matrix.xchart.abstractions
 
-import org.knowm.xchart.BitmapEncoder
-import org.knowm.xchart.VectorGraphicsEncoder
+import org.knowm.xchart.ChartEncoder
 import org.knowm.xchart.XChartPanel
 import org.knowm.xchart.internal.chartpart.AxesChart
 import org.knowm.xchart.internal.chartpart.Chart
@@ -89,7 +88,7 @@ abstract class AbstractChart<T extends AbstractChart, C extends Chart, ST extend
    * @param os the output stream to write the PNG data to
    */
   void exportPng(OutputStream os) {
-    BitmapEncoder.saveBitmap(xchart, os, BitmapEncoder.BitmapFormat.PNG)
+    ChartEncoder.saveChart(xchart, os, 'png')
   }
 
   /**
@@ -98,7 +97,7 @@ abstract class AbstractChart<T extends AbstractChart, C extends Chart, ST extend
    * @param file the file to write the PNG image to (will be created or overwritten)
    */
   void exportPng(File file) {
-    BitmapEncoder.saveBitmap(xchart, file.absolutePath, BitmapEncoder.BitmapFormat.PNG)
+    file.withOutputStream { OutputStream os -> exportPng(os) }
   }
 
   /**
@@ -107,7 +106,7 @@ abstract class AbstractChart<T extends AbstractChart, C extends Chart, ST extend
    * @param os the output stream to write the SVG data to
    */
   void exportSvg(OutputStream os) {
-    VectorGraphicsEncoder.saveVectorGraphic(xchart, os, VectorGraphicsEncoder.VectorGraphicsFormat.SVG)
+    ChartEncoder.saveChart(xchart, os, 'svg')
   }
 
   /**
@@ -116,7 +115,7 @@ abstract class AbstractChart<T extends AbstractChart, C extends Chart, ST extend
    * @param file the file to write the SVG image to (will be created or overwritten)
    */
   void exportSvg(File file) {
-    VectorGraphicsEncoder.saveVectorGraphic(xchart, file.absolutePath, VectorGraphicsEncoder.VectorGraphicsFormat.SVG)
+    file.withOutputStream { OutputStream os -> exportSvg(os) }
   }
 
   /**
@@ -125,7 +124,7 @@ abstract class AbstractChart<T extends AbstractChart, C extends Chart, ST extend
    * @param os the output stream to write the PDF data to
    */
   void exportPdf(OutputStream os) {
-    VectorGraphicsEncoder.saveVectorGraphic(xchart, os, VectorGraphicsEncoder.VectorGraphicsFormat.PDF)
+    ChartEncoder.saveChart(xchart, os, 'pdf')
   }
 
   /**
@@ -134,7 +133,7 @@ abstract class AbstractChart<T extends AbstractChart, C extends Chart, ST extend
    * @param file the file to write the PDF document to (will be created or overwritten)
    */
   void exportPdf(File file) {
-    VectorGraphicsEncoder.saveVectorGraphic(xchart, file.absolutePath, VectorGraphicsEncoder.VectorGraphicsFormat.PDF)
+    file.withOutputStream { OutputStream os -> exportPdf(os) }
   }
 
   /**

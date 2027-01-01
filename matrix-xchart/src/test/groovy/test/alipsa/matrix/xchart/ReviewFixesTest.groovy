@@ -5,25 +5,36 @@ import static org.junit.jupiter.api.Assertions.*
 import groovy.transform.CompileStatic
 
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.knowm.xchart.CategorySeries
+import org.knowm.xchart.style.markers.SeriesMarkers
 
 import se.alipsa.matrix.core.Column
 import se.alipsa.matrix.core.Matrix
 import se.alipsa.matrix.xchart.AreaChart
+import se.alipsa.matrix.xchart.BarChart
 import se.alipsa.matrix.xchart.BoxChart
 import se.alipsa.matrix.xchart.BubbleChart
 import se.alipsa.matrix.xchart.CorrelationHeatmapChart
 import se.alipsa.matrix.xchart.HeatmapChart
+import se.alipsa.matrix.xchart.HistogramChart
 import se.alipsa.matrix.xchart.LineChart
 import se.alipsa.matrix.xchart.OhlcChart
 import se.alipsa.matrix.xchart.PieChart
 import se.alipsa.matrix.xchart.RadarChart
 import se.alipsa.matrix.xchart.ScatterChart
+import se.alipsa.matrix.xchart.StickChart
 
+import java.awt.Color
+import java.text.SimpleDateFormat
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.Year
+import java.time.ZoneId
+import java.time.ZonedDateTime
 
-/** Regression tests for the findings in req/v0.4.0-fixes.md. */
+/** Regression tests for the findings in req/v0.4.0-fixes.md and req/v0.5.0-polish.md. */
 @CompileStatic
 class ReviewFixesTest {
 
@@ -257,5 +268,197 @@ class ReviewFixesTest {
     assertThrows(IllegalArgumentException) { BubbleChart.create(m).addSeries(m['x'], m['y'], nothing) }
     assertThrows(IllegalArgumentException) { BubbleChart.create(m).addSeries('s', nothing, m['y'], m['v']) }
     assertThrows(IllegalArgumentException) { BubbleChart.create(m).addSeries('s', m['x'], nothing, m['v']) }
+  }
+
+  private static Matrix histogramData() {
+    Matrix.builder().data(
+        low: [1, 2, 2, 3, 3, 3, 4, 5],
+        high: [100, 120, 150, 180, 190, 195, 198, 200],
+        flat: [7, 7, 7, 7, 7, 7, 7, 7]
+    ).types(Number, Number, Number).build()
+  }
+
+  private static List<Number> xData(HistogramChart chart, String name) {
+    new ArrayList<Number>(chart.getSeries(name).XData as Collection<Number>)
+  }
+
+  private static List<Number> yData(HistogramChart chart, String name) {
+    new ArrayList<Number>(chart.getSeries(name).YData as Collection<Number>)
+  }
+
+  @Test
+  void overlaidHistogramsShareBins() {
+    HistogramChart chart = HistogramChart.create(histogramData()).addSeries('low', 4).addSeries('high', 4)
+    assertEquals(xData(chart, 'low'), xData(chart, 'high'))
+    assertEquals([8, 0, 0, 0], yData(chart, 'low')*.intValue())
+    assertEquals([0, 1, 2, 5], yData(chart, 'high')*.intValue())
+    chart.exportPng(new ByteArrayOutputStream())
+  }
+
+  @Test
+  void histogramExplicitBinCountAppliesToAllSeries() {
+    HistogramChart explicitFirst = HistogramChart.create(histogramData()).addSeries('low', 10).addSeries('high')
+    assertEquals(10, xData(explicitFirst, 'high').size())
+    assertEquals(xData(explicitFirst, 'low'), xData(explicitFirst, 'high'))
+    HistogramChart autoFirst = HistogramChart.create(histogramData()).addSeries('low').addSeries('high', 10)
+    assertEquals(10, xData(autoFirst, 'low').size())
+    assertEquals(xData(autoFirst, 'low'), xData(autoFirst, 'high'))
+  }
+
+  @Test
+  void histogramChecksDistinctValuesOnTheCombinedRange() {
+    HistogramChart chart = HistogramChart.create(histogramData()).addSeries('low', 3).addSeries('flat', 3)
+    assertEquals(8, yData(chart, 'flat').sum { Number n -> n.intValue() })
+    assertThrows(IllegalArgumentException) { HistogramChart.create(histogramData()).addSeries('flat', 3) }
+  }
+
+  @Test
+  void failedHistogramAddLeavesTheChartUnchanged() {
+    HistogramChart chart = HistogramChart.create(histogramData()).addSeries('low', 4)
+    List<Number> before = xData(chart, 'low')
+    assertThrows(IllegalArgumentException) { chart.addSeries('high', 5) }
+    assertThrows(IllegalArgumentException) { chart.addSeries('low', 4) }
+    assertEquals(['low'] as Set, chart.series.keySet())
+    assertEquals(before, xData(chart, 'low'))
+    chart.addSeries('high')
+    assertEquals(4, xData(chart, 'high').size())
+  }
+
+  @Test
+  void histogramKeepsSeriesStylingWhenRebinned() {
+    HistogramChart chart = HistogramChart.create(histogramData()).addSeries('low', 4)
+    CategorySeries series = chart.getSeries('low') as CategorySeries
+    series.fillColor = Color.PINK
+    series.marker = SeriesMarkers.DIAMOND
+    chart.addSeries('high')
+    assertEquals(Color.PINK, (chart.getSeries('low') as CategorySeries).fillColor)
+    assertEquals(SeriesMarkers.DIAMOND, (chart.getSeries('low') as CategorySeries).marker)
+  }
+
+  @Test
+  void histogramTreatsNanAsMissingAndRejectsInfinity() {
+    Matrix m = Matrix.builder().data(
+        nan: [1d, 2d, Double.NaN, 5d],
+        inf: [1d, 2d, Double.POSITIVE_INFINITY, 5d]
+    ).types(Double, Double).build()
+    HistogramChart chart = HistogramChart.create(m).addSeries('nan', 2)
+    assertEquals(3, yData(chart, 'nan').sum { Number n -> n.intValue() })
+    IllegalArgumentException e = assertThrows(IllegalArgumentException) { HistogramChart.create(m).addSeries('inf', 2) }
+    assertTrue(e.message.contains("'inf'"), e.message)
+  }
+
+  @Test
+  void correlationHeatmapUsesAFixedDivergingScale() {
+    CorrelationHeatmapChart chart = CorrelationHeatmapChart.create(gridData()).addSeries('c', ['c1', 'c2'])
+    assertEquals(-1d, chart.style.min)
+    assertEquals(1d, chart.style.max)
+    Color[] colors = chart.style.rangeColors
+    assertEquals(3, colors.length)
+    assertEquals(Color.WHITE, colors[1])
+    assertTrue(colors[0].blue > colors[0].red)
+    assertTrue(colors[2].red > colors[2].blue)
+  }
+
+  private static Matrix categoryData() {
+    Matrix.builder().data(
+        d: [LocalDate.of(2025, 1, 1), LocalDate.of(2025, 1, 2)],
+        dt: [LocalDateTime.of(2025, 1, 1, 10, 30, 15), LocalDateTime.of(2025, 1, 1, 10, 30, 45)],
+        t: [LocalTime.of(8, 0), LocalTime.of(9, 0)],
+        midnight: [date('2025-01-01 00:00:00'), date('2025-01-02 00:00:00')],
+        timed: [date('2025-01-01 12:00:00'), date('2025-01-02 00:00:00')],
+        zoned: [ZonedDateTime.of(2025, 1, 1, 9, 0, 0, 0, ZoneId.of('America/New_York')),
+                ZonedDateTime.of(2025, 1, 2, 9, 0, 0, 0, ZoneId.of('America/New_York'))],
+        year: [Year.of(2025), Year.of(2026)],
+        y: [1, 2]
+    ).types(LocalDate, LocalDateTime, LocalTime, Date, Date, ZonedDateTime, Year, Number).build()
+  }
+
+  private static Date date(String text) {
+    new SimpleDateFormat('yyyy-MM-dd HH:mm:ss', Locale.ROOT).parse(text)
+  }
+
+  private static List<String> labels(BarChart chart, String name) {
+    SimpleDateFormat format = new SimpleDateFormat(chart.style.datePattern, Locale.ROOT)
+    (chart.getSeries(name) as CategorySeries).XData.collect { Object value -> format.format(value as Date) }
+  }
+
+  @Test
+  void categoryChartsRenderDateAndTimeValues() {
+    Matrix m = categoryData()
+    Map<String, String> patterns = [
+        d: 'yyyy-MM-dd', midnight: 'yyyy-MM-dd', t: 'HH:mm:ss',
+        dt: 'yyyy-MM-dd HH:mm:ss', timed: 'yyyy-MM-dd HH:mm:ss', zoned: 'yyyy-MM-dd HH:mm:ss'
+    ]
+    patterns.each { String column, String pattern ->
+      BarChart bar = BarChart.builder(m).x(column).y('y').build()
+      assertEquals(pattern, bar.style.datePattern, column)
+      bar.exportPng(new ByteArrayOutputStream())
+      StickChart stick = StickChart.create(m).addSeries(column, 'y')
+      assertEquals(pattern, stick.style.datePattern, column)
+      stick.exportPng(new ByteArrayOutputStream())
+    }
+    BarChart zoned = BarChart.create(m).addSeries('zoned', 'y')
+    assertEquals(['2025-01-01 09:00:00', '2025-01-02 09:00:00'], labels(zoned, 'y'))
+  }
+
+  @Test
+  void categoryDatePatternTakesTheMostPreciseNeed() {
+    BarChart chart = BarChart.create(categoryData()).addSeries('a', 'd', 'y').addSeries('b', 'dt', 'y')
+    assertEquals('yyyy-MM-dd HH:mm:ss', chart.style.datePattern)
+    BarChart userPattern = BarChart.create(categoryData())
+    userPattern.style.datePattern = 'dd/MM'
+    userPattern.addSeries('a', 'd', 'y').addSeries('b', 'dt', 'y')
+    assertEquals('dd/MM', userPattern.style.datePattern)
+  }
+
+  @Test
+  void categoryChartsConvertOtherTypesAndRejectNull() {
+    BarChart years = BarChart.create(categoryData()).addSeries('year', 'y')
+    assertEquals(['2025', '2026'], new ArrayList<Object>((years.getSeries('y') as CategorySeries).XData))
+    years.exportPng(new ByteArrayOutputStream())
+    Matrix m = Matrix.builder().data(x: ['a', null], y: [1, 2]).types(String, Number).build()
+    IllegalArgumentException e = assertThrows(IllegalArgumentException) { BarChart.create(m).addSeries('x', 'y') }
+    assertTrue(e.message.contains("'x'") && e.message.contains('row 1'), e.message)
+    assertThrows(IllegalArgumentException) { StickChart.builder(m).x('x').y('y').build() }
+  }
+
+  @Test
+  void fileExportWritesExactlyTheGivenPath(@TempDir File dir) {
+    LineChart chart = LineChart.create(gridData()).addSeries('c1', 'c2')
+    chart.exportPng(new File(dir, 'a.out'))
+    chart.exportSvg(new File(dir, 'b.img'))
+    chart.exportPdf(new File(dir, 'c.doc'))
+    chart.exportPng(new File(dir, 'D.PNG'))
+    assertEquals(['D.PNG', 'a.out', 'b.img', 'c.doc'], dir.list().toList().sort())
+    assertEquals('PNG', new String(new File(dir, 'a.out').bytes, 1, 3, 'US-ASCII'))
+    assertTrue(new File(dir, 'b.img').getText('UTF-8').contains('<svg'))
+    assertEquals('%PDF', new String(new File(dir, 'c.doc').bytes, 0, 4, 'US-ASCII'))
+  }
+
+  @Test
+  void rejectedHeatmapSeriesKeepsTheMatrix() {
+    HeatmapChart chart = HeatmapChart.create(gridData()).addSeries('first', 'c1', 3)
+    Matrix kept = chart.heatMapMatrix
+    assertThrows(RuntimeException) { chart.addSeries('second', 'c2', 1) }
+    assertSame(kept, chart.heatMapMatrix)
+    Matrix m = gridData()
+    assertThrows(RuntimeException) { chart.addSeries('third', [m['c1'], m['c2']]) }
+    assertSame(kept, chart.heatMapMatrix)
+  }
+
+  @Test
+  void heatmapRejectsNullAndNonNumericValues() {
+    Matrix m = Matrix.builder().data(k: ['a', 'b'], v: [1, null], s: [2, 'x']).types(String, Number, Object)
+        .matrixName('n').build()
+    List<Closure> adds = [
+        { HeatmapChart.create(m).addSeries('S', 's', 2) },
+        { HeatmapChart.create(m).addSeries('S', [m['s']]) },
+        { HeatmapChart.create(m).addAllToSeriesBy('k') },
+        { HeatmapChart.create(m).addSeries('S', 'v', 2) }
+    ]
+    adds.each { Closure add ->
+      IllegalArgumentException e = assertThrows(IllegalArgumentException) { add.call() }
+      assertTrue(e.message.contains('row 1') && (e.message.contains("'s'") || e.message.contains("'v'")), e.message)
+    }
   }
 }
