@@ -1,7 +1,11 @@
 package se.alipsa.matrix.tablesaw.gtable
 
+import tech.tablesaw.aggregate.AggregateFunction
 import tech.tablesaw.api.*
+import tech.tablesaw.column.numbers.BigDecimalColumnType
 import tech.tablesaw.columns.Column
+import tech.tablesaw.selection.Selection
+import tech.tablesaw.sorting.Sort
 import tech.tablesaw.table.Relation
 
 import se.alipsa.matrix.core.Grid
@@ -10,6 +14,7 @@ import se.alipsa.matrix.core.ValueConverter
 import se.alipsa.matrix.tablesaw.Normalizer
 import se.alipsa.matrix.tablesaw.TableUtil
 
+import java.util.function.Function
 import java.util.stream.Collectors
 import java.util.stream.Stream
 
@@ -100,21 +105,82 @@ class Gtable extends Table {
   }
 
   /**
-   * Infers the column type from the first non-null value.
+   * Infers the column type from all non-null values.
+   *
+   * <p>Text gives STRING. Numbers are promoted to a type that holds them all: Byte and Short give
+   * SHORT, widened by Integer and Long; any BigInteger or BigDecimal gives BigDecimal; Float alone
+   * gives FLOAT; other mixes with Float or Double give DOUBLE, or BigDecimal when an integer is not
+   * exactly representable as a double. Other supported types must all be the same.
    *
    * @param name the column name (used in the error message)
    * @param values the column values
    * @return the inferred column type, {@link ColumnType#STRING} for all-missing columns
-   * @throws IllegalArgumentException if the inferred type is unsupported
+   * @throws IllegalArgumentException if a type is unsupported or the types are incompatible
    */
   private static ColumnType inferColumnType(String name, List<?> values) {
-    def firstNonNull = values.find { it != null }
-    def inferred = firstNonNull == null ? ColumnType.STRING : TableUtil.columnTypeForClass(firstNonNull.class)
-    if (inferred == ColumnType.SKIP) {
-      throw new IllegalArgumentException(
-          "Cannot infer column type for '${name}': ${firstNonNull.class.name} is not supported")
+    ColumnType inferred = null
+    Class<?> inferredFrom = null
+    boolean inexactAsDouble = false
+    for (Object value : values) {
+      if (value == null) {
+        continue
+      }
+      ColumnType type = typeOf(name, value)
+      if (value instanceof Long) {
+        long number = value.longValue()
+        inexactAsDouble = inexactAsDouble || BigDecimal.valueOf(number) != new BigDecimal((double) number)
+      }
+      if (inferred == null) {
+        inferred = type
+        inferredFrom = value.class
+      } else if (type != inferred) {
+        inferred = promote(inferred, type)
+        if (inferred == null) {
+          throw new IllegalArgumentException(
+              "Cannot infer column type for '${name}': ${inferredFrom.name} and ${value.class.name} are incompatible")
+        }
+      }
     }
-    inferred
+    if (inferred == ColumnType.DOUBLE && inexactAsDouble) {
+      return BigDecimalColumnType.instance()
+    }
+    inferred ?: ColumnType.STRING
+  }
+
+  private static ColumnType typeOf(String name, Object value) {
+    if (value instanceof CharSequence) {
+      return ColumnType.STRING
+    }
+    if (value instanceof Byte) {
+      return ColumnType.SHORT
+    }
+    if (value instanceof BigInteger) {
+      return BigDecimalColumnType.instance()
+    }
+    ColumnType type = TableUtil.columnTypeForClass(value.class)
+    if (type == ColumnType.SKIP) {
+      throw new IllegalArgumentException(
+          "Cannot infer column type for '${name}': ${value.class.name} is not supported")
+    }
+    type
+  }
+
+  /** Returns the numeric type that holds both types, or null if they are not both numeric. */
+  private static ColumnType promote(ColumnType first, ColumnType second) {
+    ColumnType bigDecimal = BigDecimalColumnType.instance()
+    List<ColumnType> integers = [ColumnType.SHORT, ColumnType.INTEGER, ColumnType.LONG]
+    List<ColumnType> numbers = [ColumnType.SHORT, ColumnType.INTEGER, ColumnType.LONG,
+                                ColumnType.FLOAT, ColumnType.DOUBLE, bigDecimal]
+    if (!(first in numbers) || !(second in numbers)) {
+      return null
+    }
+    if (first == bigDecimal || second == bigDecimal) {
+      return bigDecimal
+    }
+    if (first in integers && second in integers) {
+      return integers[Math.max(integers.indexOf(first), integers.indexOf(second))]
+    }
+    ColumnType.DOUBLE
   }
 
   private static void validateColumnType(ColumnType type, String name, int index) {
@@ -467,6 +533,275 @@ class Gtable extends Table {
    */
   static GdataFrameReader read() {
     new GdataFrameReader(defaultReaderRegistry)
+  }
+
+  /**
+   * Returns a table with the same columns and no rows.
+   * @return a new Gtable
+   */
+  @Override
+  Gtable emptyCopy() {
+    create(name(), columns()*.emptyCopy() as List<Column<?>>)
+  }
+
+  /**
+   * Returns a table with the same columns, sized for the given number of rows.
+   * @param rowSize the rowSize
+   * @return a new Gtable
+   */
+  @Override
+  Gtable emptyCopy(int rowSize) {
+    create(name(), columns()*.emptyCopy(rowSize) as List<Column<?>>)
+  }
+
+  /**
+   * Returns the rows in the selection.
+   * @param selection the selection
+   * @return a new Gtable
+   */
+  @Override
+  Gtable where(Selection selection) {
+    (Gtable) super.where(selection)
+  }
+
+  /**
+   * Returns the rows selected by the function.
+   * @param selection the selection
+   * @return a new Gtable
+   */
+  @Override
+  Gtable where(Function<Table, Selection> selection) {
+    (Gtable) super.where(selection)
+  }
+
+  /**
+   * Returns the rows not in the selection.
+   * @param selection the selection
+   * @return a new Gtable
+   */
+  @Override
+  Gtable dropWhere(Selection selection) {
+    (Gtable) super.dropWhere(selection)
+  }
+
+  /**
+   * Returns the rows not selected by the function.
+   * @param selection the selection
+   * @return a new Gtable
+   */
+  @Override
+  Gtable dropWhere(Function<Table, Selection> selection) {
+    (Gtable) super.dropWhere(selection)
+  }
+
+  /**
+   * Returns the rows with the given indices.
+   * @param rowNumbers the rowNumbers
+   * @return a new Gtable
+   */
+  @Override
+  Gtable rows(int... rowNumbers) {
+    (Gtable) super.rows(rowNumbers)
+  }
+
+  /**
+   * Returns the rows except those with the given indices.
+   * @param rowNumbers the rowNumbers
+   * @return a new Gtable
+   */
+  @Override
+  Gtable dropRows(int... rowNumbers) {
+    (Gtable) super.dropRows(rowNumbers)
+  }
+
+  /**
+   * Returns the first rows, or the last ones when the count is negative.
+   * @param rowCount the rowCount
+   * @return a new Gtable
+   */
+  @Override
+  Gtable inRange(int rowCount) {
+    (Gtable) super.inRange(rowCount)
+  }
+
+  /**
+   * Returns the rows from rowStart (inclusive) to rowEnd (exclusive).
+   * @param rowStart the rowStart
+   * @param rowEnd the rowEnd
+   * @return a new Gtable
+   */
+  @Override
+  Gtable inRange(int rowStart, int rowEnd) {
+    (Gtable) super.inRange(rowStart, rowEnd)
+  }
+
+  /**
+   * Drops the first rows, or the last ones when the count is negative.
+   * @param rowCount the rowCount
+   * @return a new Gtable
+   */
+  @Override
+  Gtable dropRange(int rowCount) {
+    (Gtable) super.dropRange(rowCount)
+  }
+
+  /**
+   * Drops the rows from rowStart (inclusive) to rowEnd (exclusive).
+   * @param rowStart the rowStart
+   * @param rowEnd the rowEnd
+   * @return a new Gtable
+   */
+  @Override
+  Gtable dropRange(int rowStart, int rowEnd) {
+    (Gtable) super.dropRange(rowStart, rowEnd)
+  }
+
+  /**
+   * Returns the first rows.
+   * @param nRows the nRows
+   * @return a new Gtable
+   */
+  @Override
+  Gtable first(int nRows) {
+    (Gtable) super.first(nRows)
+  }
+
+  /**
+   * Returns the last rows.
+   * @param nRows the nRows
+   * @return a new Gtable
+   */
+  @Override
+  Gtable last(int nRows) {
+    (Gtable) super.last(nRows)
+  }
+
+  /**
+   * Returns randomly selected rows.
+   * @param nRows the nRows
+   * @return a new Gtable
+   */
+  @Override
+  Gtable sampleN(int nRows) {
+    (Gtable) super.sampleN(nRows)
+  }
+
+  /**
+   * Returns a random proportion of the rows.
+   * @param proportion the proportion
+   * @return a new Gtable
+   */
+  @Override
+  Gtable sampleX(double proportion) {
+    (Gtable) super.sampleX(proportion)
+  }
+
+  /**
+   * Sorts on column indices; a negative index sorts descending.
+   * @param columnIndexes the columnIndexes
+   * @return a new Gtable
+   */
+  @Override
+  Gtable sortOn(int... columnIndexes) {
+    (Gtable) super.sortOn(columnIndexes)
+  }
+
+  /**
+   * Sorts on column names; a leading - sorts descending.
+   * @param columnNames the columnNames
+   * @return a new Gtable
+   */
+  @Override
+  Gtable sortOn(String... columnNames) {
+    (Gtable) super.sortOn(columnNames)
+  }
+
+  /**
+   * Sorts using the sort key.
+   * @param key the key
+   * @return a new Gtable
+   */
+  @Override
+  Gtable sortOn(Sort key) {
+    (Gtable) super.sortOn(key)
+  }
+
+  /**
+   * Sorts using the row comparator.
+   * @param rowComparator the rowComparator
+   * @return a new Gtable
+   */
+  @Override
+  Gtable sortOn(Comparator<Row> rowComparator) {
+    (Gtable) super.sortOn(rowComparator)
+  }
+
+  /**
+   * Sorts ascending on the columns.
+   * @param columnNames the columnNames
+   * @return a new Gtable
+   */
+  @Override
+  Gtable sortAscendingOn(String... columnNames) {
+    (Gtable) super.sortAscendingOn(columnNames)
+  }
+
+  /**
+   * Sorts descending on the columns.
+   * @param columnNames the columnNames
+   * @return a new Gtable
+   */
+  @Override
+  Gtable sortDescendingOn(String... columnNames) {
+    (Gtable) super.sortDescendingOn(columnNames)
+  }
+
+  /**
+   * Returns a pivot table.
+   * @param column1 the column1
+   * @param column2 the column2
+   * @param column3 the column3
+   * @param aggregateFunction the aggregateFunction
+   * @return a new Gtable
+   */
+  @Override
+  Gtable pivot(CategoricalColumn<?> column1, CategoricalColumn<?> column2, NumericColumn<?> column3,
+      AggregateFunction<?, ?> aggregateFunction) {
+    create(super.pivot(column1, column2, column3, aggregateFunction))
+  }
+
+  /**
+   * Returns a pivot table.
+   * @param column1Name the column1Name
+   * @param column2Name the column2Name
+   * @param column3Name the column3Name
+   * @param aggregateFunction the aggregateFunction
+   * @return a new Gtable
+   */
+  @Override
+  Gtable pivot(String column1Name, String column2Name, String column3Name, AggregateFunction<?, ?> aggregateFunction) {
+    (Gtable) super.pivot(column1Name, column2Name, column3Name, aggregateFunction)
+  }
+
+  /**
+   * Splits the rows randomly into two tables.
+   * @param table1Proportion the table1Proportion
+   * @return two Gtables
+   */
+  @Override
+  Gtable[] sampleSplit(double table1Proportion) {
+    super.sampleSplit(table1Proportion).collect { Table table -> (Gtable) table } as Gtable[]
+  }
+
+  /**
+   * Splits the rows into two stratified samples.
+   * @param column the column
+   * @param table1Proportion the table1Proportion
+   * @return two Gtables
+   */
+  @Override
+  Gtable[] stratifiedSampleSplit(CategoricalColumn<?> column, double table1Proportion) {
+    super.stratifiedSampleSplit(column, table1Proportion).collect { Table table -> (Gtable) table } as Gtable[]
   }
 
   /**
