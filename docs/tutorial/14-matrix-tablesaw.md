@@ -21,20 +21,18 @@ implementation 'se.alipsa.matrix:matrix-stats'
 implementation 'se.alipsa.matrix:matrix-tablesaw'
 ```
 
+`matrix-bom` 2.6.0 brings matrix-tablesaw 0.4.0. Features marked "since 0.5.0" below need 0.5.0.
+
 ### Maven Configuration
 
 ```xml
-<dependency>
-    <groupId>se.alipsa.matrix</groupId>
-    <artifactId>matrix-tablesaw</artifactId>
-</dependency>
 <project>
 <dependencyManagement>
   <dependencies>
     <dependency>
       <groupId>se.alipsa.matrix</groupId>
       <artifactId>matrix-bom</artifactId>
-      <version>2.5.1</version>
+      <version>2.6.0</version>
       <type>pom</type>
       <scope>import</scope>
     </dependency>
@@ -177,6 +175,7 @@ The `Gtable` class provides methods for converting between `Gtable` and `Matrix`
 
 ```groovy
 import se.alipsa.matrix.tablesaw.gtable.Gtable
+import se.alipsa.matrix.tablesaw.TableUtil
 import se.alipsa.matrix.core.Matrix
 
 // Create a sample Gtable
@@ -266,6 +265,16 @@ data.addColumns(amounts)
 
 println data
 ```
+
+Since 0.5.0, columns support `-`, `/` and unary minus, and `+`, `-`, `*` and `/` with a number,
+each returning a new `BigDecimalColumn`:
+
+```groovy
+def net = amounts - amounts * 0.25
+def perMonth = amounts / 12
+```
+
+See the [module readme](../../matrix-tablesaw/readme.md) for the rules on null, NaN and `Number`-typed operands.
 
 ## Complete Example: Data Analysis with Matrix and Tablesaw
 

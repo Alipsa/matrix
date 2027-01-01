@@ -73,12 +73,45 @@ def sum = col1 + col2        // or col1.plus(col2)
 def diff = col1 - col2       // or col1.subtract(col2)
 def prod = col1 * col2       // or col1.multiply(col2)
 def quot = col1 / col2       // or col1.divide(col2)
+def neg = -col1              // since 0.5.0, as are col1 - col2 and col1 / col2
+
+// Scalars (since 0.5.0) apply to every value; missing values stay missing
+def raised = col1 + 1        // also col1 - 1, col1 / 4
+def doubled = col1 * 2       // a BigDecimalColumn
 
 // Mutating variants (change col1 in place)
 col1.addTo(col2)
 col1.subtractBy(col2)
 col1.multiplyBy(col2)
 col1.divideBy(col2)
+```
+
+Notes on scalar operands (since 0.5.0):
+
+- A null or NaN operand gives an all-missing column; an infinite one throws `IllegalArgumentException`.
+  A present value divided by zero throws `ArithmeticException`.
+- `col * n` returns a `BigDecimalColumn` when `n` has a concrete number type (`int`, `double`,
+  `BigDecimal` and so on). A value statically typed as `Number` binds to Tablesaw's `multiply(Number)`,
+  which uses `double` arithmetic and returns a `DoubleColumn`.
+- `col * null` throws `IllegalArgumentException`; use `col.multiply((Number) null)` for an all-missing column.
+- Adding or removing anything that is not a number, such as `col + 'x'`, treats the column as a
+  collection, as Groovy does, and returns a `List`.
+
+### Sorting and summarizing BigDecimal columns
+
+Table sorts (`sortOn`, `sortAscendingOn`, `sortDescendingOn`) compare exact values (since 0.5.0) and
+place missing values last when ascending and first when descending. `column.sortAscending()` on the
+column itself places missing values first.
+
+Summarize with `.by(...)` or directly on a column. An ungrouped
+`table.summarize('a', sum).apply()` throws `ClassCastException`, because Tablesaw converts the result
+to `double`:
+
+```groovy
+import static tech.tablesaw.api.BigDecimalAggregateFunctions.sum
+
+def grouped = table.summarize('amount', sum).by('department')
+def total = sum.summarize(table.column('amount'))
 ```
 
 ### Table-level normalization
@@ -108,12 +141,13 @@ rather than a plain Tablesaw `Table`:
 ```groovy
 import se.alipsa.matrix.tablesaw.gtable.Gtable
 
-Gtable odsTable = Gtable.read().ods('data.ods')
-Gtable xlsxTable = Gtable.read().xlsx('data.xlsx')
 Gtable csvTable = Gtable.read().csv('data.csv')
-Gtable xmlTable = Gtable.read().xml('data.xml')
-Gtable jsonTable = Gtable.read().json('data.json')
+Gtable odsTable = Gtable.read().file('data.ods')    // the reader is chosen by file extension
+Gtable xmlTable = Gtable.read().file('data.xml')
+Gtable jsonTable = Gtable.read().file('data.json')  // needs tech.tablesaw:tablesaw-json
 ```
+
+XLSX is write-only: there is no XLSX reader in this module.
 
 ### Joining tables
 
@@ -129,6 +163,32 @@ def joined = employees.joinOn('id')
 // joined is a Gtable
 ```
 
+## Version 0.5.0 behavior notes
+
+### Gtable types and return values
+
+`Gtable.create(map)` infers each column type from all its non-null values (since 0.5.0), so
+`[1, 2.5]` gives a BigDecimal column, and incompatible values such as `[1, 'a']` throw. Row-selecting
+and sorting methods (`where`, `first`, `sortOn`, `pivot`, `sampleSplit` and so on) are declared to
+return `Gtable`.
+
+### ODS and XML (since 0.5.0)
+
+- A table with a null or blank name is written to a sheet called `Sheet1`.
+- An ODS sheet holding only a header row is read with those columns, typed STRING unless the read
+  options give types. An XML table without rows is read without columns, since XML stores column
+  names on the cells.
+- XML files, streams and URLs are decoded as the document declares. For a document that declares
+  nothing and is not UTF-8 or UTF-16, set the encoding:
+
+```groovy
+def options = XmlReadOptions.builder('data.xml').charset(StandardCharsets.ISO_8859_1).build()
+Gtable table = Gtable.read().usingOptions(options)
+```
+
+- Writing XML throws `IllegalArgumentException` for characters XML 1.0 cannot hold, such as most
+  control characters, before anything is written.
+
 ## Version 0.4.0 behavior notes
 
 ### Secure XML reading
@@ -139,7 +199,7 @@ external DTD loading, so files cannot trigger external resource reads (XXE):
 ```groovy
 // Throws RuntimeIOException for documents with a DOCTYPE or that reference
 // external entities; the external resource is never read.
-Gtable table = Gtable.read().xml('data.xml')
+Gtable table = Gtable.read().file('data.xml')
 ```
 
 `Reader` and `InputStream` sources are owned by the reader: they are closed after parsing, on both
