@@ -41,7 +41,8 @@ final class AggregationSeriesKey {
 
   /**
    * Tells whether a color or fill mapping forms series. Like ggplot2, only discrete mappings do:
-   * the scale is explicitly discrete, or at least one value is not numeric or temporal.
+   * the scale is explicitly discrete, or at least one value is not a number or temporal value. Strings are discrete even when they look
+   * numeric.
    *
    * @param values all mapped values of the aesthetic
    * @param scale explicit scale for the aesthetic, or null
@@ -49,7 +50,7 @@ final class AggregationSeriesKey {
    */
   static boolean isDiscrete(List<Object> values, Scale scale) {
     scale?.type == ScaleType.DISCRETE ||
-        values.any { Object value -> value != null && !ScaleUtils.isStrictNumeric(value) }
+        values.any { Object value -> value != null && !ScaleUtils.isContinuousColorValue(value) }
   }
 
   // Objects.equals avoids Groovy list equality, which compares numeric components without scale.

@@ -34,6 +34,19 @@ class ScaleUtils {
   }
 
   /**
+   * Decide whether a color or fill value belongs on a continuous scale.
+   *
+   * <p>Unlike {@link #isStrictNumeric(Object)}, text is never continuous: numeric-looking strings,
+   * such as factor levels, are categories.</p>
+   *
+   * @param value raw data value
+   * @return true for numbers and temporal values
+   */
+  static boolean isContinuousColorValue(Object value) {
+    !(value instanceof CharSequence) && isStrictNumeric(value)
+  }
+
+  /**
    * Coerce a raw data value to BigDecimal using strict parsing.
    *
    * @param value raw data value

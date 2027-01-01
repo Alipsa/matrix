@@ -65,6 +65,7 @@ class StackPosition {
         updated.ymin = lower
         updated.ymax = upper
         updated.y = (lower + upper) / 2
+        updated.meta[LayerDataUtil.UNSTACKED_Y] = datum.y
         result.add(updated)
       }
     }

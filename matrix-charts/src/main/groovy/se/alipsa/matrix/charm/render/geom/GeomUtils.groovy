@@ -9,6 +9,7 @@ import se.alipsa.matrix.charm.ShapeName
 import se.alipsa.matrix.charm.StyleOverride
 import se.alipsa.matrix.charm.render.LayerData
 import se.alipsa.matrix.charm.render.LayerDataRowAccess
+import se.alipsa.matrix.charm.render.LayerDataUtil
 import se.alipsa.matrix.charm.render.RenderContext
 import se.alipsa.matrix.charm.render.scale.DiscreteCharmScale
 import se.alipsa.matrix.charm.render.stat.StatUtils
@@ -584,7 +585,8 @@ class GeomUtils {
       return values
     }
     values.x = datum.x
-    values.y = datum.y
+    // Stacking moves y to the middle of the segment; tooltips report the value itself.
+    values.y = datum.meta?.containsKey(LayerDataUtil.UNSTACKED_Y) ? datum.meta[LayerDataUtil.UNSTACKED_Y] : datum.y
     values.color = datum.color
     values.fill = datum.fill
     values.xend = datum.xend

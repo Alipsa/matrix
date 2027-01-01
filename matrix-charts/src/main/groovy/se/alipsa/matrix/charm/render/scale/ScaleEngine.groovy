@@ -274,7 +274,7 @@ class ScaleEngine {
     Scale effectiveSpec = spec
     if (effectiveSpec == null) {
       boolean numericValues = values.findAll { it != null }
-          .every { ScaleUtils.isStrictNumeric(it) }
+          .every { ScaleUtils.isContinuousColorValue(it) }
       effectiveSpec = numericValues ? Scale.gradient() : Scale.discrete()
     }
     ColorCharmScale colorScale = new ColorCharmScale(

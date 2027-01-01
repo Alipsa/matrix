@@ -262,7 +262,7 @@ the total number of counted observations, excluding dropped rows.
 
 For COUNT and BIN statistics, an explicit `group` mapping controls series identity. Otherwise,
 the combination of discrete color and fill mappings identifies each series. A mapping is discrete
-if its scale is discrete or it has non-numeric values, so numeric codes need `group` or a discrete
+if its scale is discrete or it has non-numeric values (strings count as non-numeric, even when they look like numbers), so numeric codes need `group` or a discrete
 scale such as `scale { fill = Scale.brewer() }` to be split into series.
 
 `geomBar()` and `geomHistogram()` stack multiple series by default. Use

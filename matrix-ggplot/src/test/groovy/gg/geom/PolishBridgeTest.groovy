@@ -27,6 +27,25 @@ class PolishBridgeTest {
   }
 
   @Test
+  void factorMappingsSplitNumericValuesIntoDiscreteSeries() {
+    def data = Matrix.builder().columnNames('x', 'cyl')
+        .rows([[0, 4], [0, 6], [1, 4], [1, 6], [1, 8]]).build()
+    ['fill', 'color'].each { String aesthetic ->
+      [(geom_bar()): ['4', '6', '4', '6', '8'], (geom_histogram(bins: 2)): ['4', '6', '8', '4', '6', '8']].each { geom, levels ->
+        def gg = ggplot(data, aes([x: 'x', (aesthetic): factor('cyl')])) + geom
+        def compilation = new GgCharmCompiler().adapt(gg)
+        assert compilation.delegated
+        def rows = new CharmRenderer().computeLayerData(compilation.charmChart)[0].data
+        assert rows*."$aesthetic" == levels
+        def svg = gg.render()
+        def colors = svg.descendants().findAll { it.getAttribute('class')?.matches(/.*charm-(bar|histogram).*/) }
+            *.getAttribute(aesthetic == 'fill' ? 'fill' : 'stroke')
+        assert colors.toSet().size() == 3
+      }
+    }
+  }
+
+  @Test
   void stackedAreaBoundsSurvivePublicGgCompilation() {
     def data = Matrix.builder().columnNames('x', 'y', 'g')
         .rows([[0, 4, 'a'], [1, 4, 'a'], [0, 6, 'b'], [1, 6, 'b']]).build()

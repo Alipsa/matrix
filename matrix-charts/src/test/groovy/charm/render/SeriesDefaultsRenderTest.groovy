@@ -4,6 +4,7 @@ import static se.alipsa.matrix.charm.Charts.plot
 
 import org.junit.jupiter.api.Test
 
+import se.alipsa.groovy.svg.io.SvgWriter
 import se.alipsa.matrix.charm.*
 import se.alipsa.matrix.charm.render.CharmRenderer
 import se.alipsa.matrix.core.Matrix
@@ -97,5 +98,31 @@ class SeriesDefaultsRenderTest {
       }.build().render().descendants().find { it.getAttribute('class')?.contains('charm-area') }.getAttribute('d')
     }
     assert path([x: 'x', y: 'y', ymin: 'lo', ymax: 'hi']).count('L') == 3
+  }
+
+  @Test
+  void stackedTooltipsReportCountsRatherThanSegmentMidpoints() {
+    def bars = plot(DATA) {
+      mapping(x: 'x', fill: 'g')
+      layers { geomBar().tooltip(true) }
+    }.build()
+    def histogram = plot(DATA) {
+      mapping(x: 'x', fill: 'g')
+      layers { geomHistogram().bins(2).tooltip('count {y}') }
+    }.build()
+    def barTitles = SvgWriter.toXml(bars.render()).findAll(/<title>[^<]*<\/title>/)
+    assert barTitles.size() == 4
+    assert barTitles.every { it.contains('y: 3,') || it.contains('y: 1,') }
+    assert SvgWriter.toXml(histogram.render()).findAll(/count [0-9.]+/) == ['count 3', 'count 1', 'count 1', 'count 1']
+  }
+
+  @Test
+  void numericStringsAreDiscreteFillValues() {
+    def chart = plot(Matrix.builder().data(x: [0, 0], f: ['4', '6']).build()) {
+      mapping(x: 'x', fill: 'f')
+      layers { geomHistogram().bins(1) }
+    }.build()
+    assert new CharmRenderer().computeLayerData(chart)[0].data*.fill == ['4', '6']
+    assert rects(chart)*.getAttribute('fill').toSet().size() == 2
   }
 }

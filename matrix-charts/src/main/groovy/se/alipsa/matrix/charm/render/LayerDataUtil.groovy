@@ -8,6 +8,9 @@ import se.alipsa.matrix.charm.LayerSpec
  */
 class LayerDataUtil {
 
+  /** Meta key holding a datum's y value from before it was stacked. */
+  static final String UNSTACKED_Y = '__unstackedY'
+
   private static final Set<CharmGeomType> ZERO_BASELINE_GEOMS =
       EnumSet.of(CharmGeomType.BAR, CharmGeomType.COL, CharmGeomType.HISTOGRAM)
   private static final List<String> X_META_BOUNDS = ['xmin', 'xmax', 'binStart', 'binEnd'].asImmutable()

@@ -12,7 +12,8 @@
 
 **Chart output and validation changes**
 
-- Counted bars and histograms retain explicit groups or composite discrete color/fill series instead of pooling into the first series. A color/fill mapping forms series only if its scale is discrete or it has non-numeric values; as in ggplot2, numeric codes mapped to color/fill need `group` or a discrete scale to be split.
+- Counted bars and histograms retain explicit groups or composite discrete color/fill series instead of pooling into the first series. A color/fill mapping forms series only if its scale is discrete or it has non-numeric values; as in ggplot2, numeric codes mapped to color/fill need `group` or a discrete scale to be split. Strings are always discrete, even when they look numeric (so gg `factor()` mappings split), and now also get a discrete color scale by default.
+- Tooltips on stacked layers report each segment's own `y` value rather than the segment midpoint.
 - `geomBar()` and `geomHistogram()` (and gg `geom_histogram()`) stack multiple series by default. Use `position(CharmPositionType.IDENTITY)` to overlap them or `DODGE` to place them side by side; histograms now honour dodging.
 - Areas draw a band between `ymin` and `ymax` only with stack or fill positions. Stacks use global first-appearance series order; explicit groups in SVG attributes/tooltips remain unchanged. COUNT/BIN composite inference does not change ALIGN or other stats' grouping rules.
 - COUNT drops null x rows rather than merging them with empty-string categories; `0`, `false`, and `''` remain valid. Textual category identity is retained (`1` and `'1'` merge; decimal `1.0` remains distinct). Counts/percentages use valid unit observations; mapped weights remain unsupported.
