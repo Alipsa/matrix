@@ -1,11 +1,13 @@
 package se.alipsa.matrix.charm.render.position
 
+import se.alipsa.matrix.charm.CharmGeomType
 import se.alipsa.matrix.charm.LayerSpec
 import se.alipsa.matrix.charm.Scale
 import se.alipsa.matrix.charm.ScaleType
 import se.alipsa.matrix.charm.render.LayerData
 import se.alipsa.matrix.charm.render.LayerDataUtil
 import se.alipsa.matrix.charm.render.scale.ScaleUtils
+import se.alipsa.matrix.charm.render.stat.AggregationSeriesKey
 import se.alipsa.matrix.core.ValueConverter
 
 /**
@@ -79,7 +81,9 @@ class DodgePosition {
         updated.meta.dodgeCount = nGroups
         updated.meta.dodgeWidth = width
         BigDecimal xNum = ScaleUtils.coerceStrictNumber(datum.x)
-        if (xNum != null && xScaleSpec?.type != ScaleType.DISCRETE) {
+        // Histograms dodge within the bin's pixel width, so shifting x would only distort the domain.
+        boolean binned = layer.geomType == CharmGeomType.HISTOGRAM && datum.meta.binStart != null
+        if (xNum != null && !binned && xScaleSpec?.type != ScaleType.DISCRETE) {
           BigDecimal offset = (-width / 2) + (groupWidth / 2) + (index * groupWidth)
           updated.x = xNum + offset
         }
@@ -95,6 +99,9 @@ class DodgePosition {
    * Explicit null checks retain {@code 0}, {@code false}, and {@code ''} as valid keys.
    */
   private static Object resolveGroup(LayerData datum) {
+    if (datum.meta[AggregationSeriesKey.META_KEY] instanceof AggregationSeriesKey) {
+      return datum.meta[AggregationSeriesKey.META_KEY]
+    }
     if (datum.group != null) {
       return datum.group
     }

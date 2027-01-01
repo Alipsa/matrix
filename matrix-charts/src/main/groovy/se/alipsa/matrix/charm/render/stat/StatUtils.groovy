@@ -28,6 +28,9 @@ class StatUtils {
   }
 
   static Object seriesKey(LayerData datum) {
+    if (datum.meta[AggregationSeriesKey.META_KEY] instanceof AggregationSeriesKey) {
+      return datum.meta[AggregationSeriesKey.META_KEY]
+    }
     if (datum.group != null) {
       return datum.group
     }

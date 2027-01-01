@@ -1,8 +1,53 @@
 plugins {
+  id 'base'
+  id 'codenarc'
+  id 'se.alipsa.javafx-platform-policy'
   alias(libs.plugins.benManesVersions) apply false
-  alias(libs.plugins.spotless) apply false
+  alias(libs.plugins.spotless)
   alias(libs.plugins.alipsaMavenModule)
   alias(libs.plugins.alipsaNexusRelease) apply false
+}
+
+repositories {
+  mavenCentral()
+}
+
+codenarc {
+  toolVersion = libs.versions.v.codenarc.get()
+  configFile = file('config/codenarc/ruleset.groovy')
+  ignoreFailures = false
+  maxPriority3Violations = 0
+}
+
+tasks.register('codenarcBuildScripts', CodeNarc) {
+  source = fileTree('build-logic/javafx-platform/src')
+  include '**/*.groovy', '**/*.gradle'
+  configFile = file('config/codenarc/ruleset.groovy')
+  reports {
+    html.required = true
+    xml.required = true
+  }
+}
+
+spotless {
+  groovyGradle {
+    target 'build.gradle', 'gradle/*.gradle', 'build-logic/javafx-platform/*.gradle',
+        'build-logic/javafx-platform/src/**/*.gradle', 'build-logic/javafx-platform/src/**/*.groovy'
+    trimTrailingWhitespace()
+    endWithNewline()
+  }
+}
+
+tasks.named('check') {
+  dependsOn tasks.named('codenarcBuildScripts'), tasks.named('spotlessCheck'), tasks.named('verifyJavafxPlatformPolicy')
+}
+
+// Preserve the repository-wide lifecycle when the root gains base-plugin lifecycle tasks.
+// Task paths avoid configuring one project from another. Container projects without a build file have no lifecycle tasks.
+['check', 'build'].each { String lifecycle ->
+  tasks.named(lifecycle) {
+    dependsOn subprojects.findAll { it.buildFile.exists() }.collect { "${it.path}:${lifecycle}" }
+  }
 }
 
 if (providers.gradleProperty('releaseAllMode').isPresent()) {

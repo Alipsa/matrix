@@ -1,11 +1,11 @@
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.gradle.api.tasks.testing.logging.TestLogEvent
-import org.gradle.internal.os.OperatingSystem
 plugins {
   id('groovy')
   id('java-library')
   id('maven-publish')
   id('signing')
+  id('se.alipsa.javafx-platform')
   alias(libs.plugins.alipsaNexusRelease)
 }
 
@@ -29,19 +29,6 @@ compileGroovy {
 }
 
 dependencies {
-  OperatingSystem os = OperatingSystem.current()
-
-  // check https://repo1.maven.org/maven2/org/openjfx/javafx/20/javafx-20.pom for the platform property
-  def qualifier = 'unknown'
-  if (os.isLinux()) {
-    qualifier='linux'
-  } else if (os.isWindows()) {
-    qualifier = 'win'
-  } else if (os.isMacOsX()) {
-    qualifier = 'mac-aarch64'
-  }
-  def javaFxVersion = libs.versions.v.javafx.get()
-  // compile only dependencies are not included in the pom
   compileOnly libs.groovy
   compileOnly project(':matrix-core')
   compileOnly project(':matrix-stats')
@@ -53,10 +40,6 @@ dependencies {
   api libs.jsvg
   implementation libs.pdfbox
 
-  compileOnly "org.openjfx:javafx-graphics:${javaFxVersion}:$qualifier"
-  compileOnly "org.openjfx:javafx-base:${javaFxVersion}:$qualifier"
-  compileOnly "org.openjfx:javafx-controls:${javaFxVersion}:$qualifier"
-  compileOnly "org.openjfx:javafx-swing:${javaFxVersion}:$qualifier"
 
   testImplementation libs.groovy
   testImplementation libs.groovy.xml
@@ -64,10 +47,6 @@ dependencies {
   testImplementation project(':matrix-stats')
   testImplementation project(':matrix-datasets')
   testImplementation project(':matrix-ggplot')
-  testImplementation "org.openjfx:javafx-graphics:${javaFxVersion}:$qualifier"
-  testImplementation "org.openjfx:javafx-base:${javaFxVersion}:$qualifier"
-  testImplementation "org.openjfx:javafx-controls:${javaFxVersion}:$qualifier"
-  testImplementation "org.openjfx:javafx-swing:${javaFxVersion}:$qualifier"
   testImplementation libs.groovier.junit
   testImplementation libs.junit.jupiter
   testRuntimeOnly libs.junit.jupiter.engine

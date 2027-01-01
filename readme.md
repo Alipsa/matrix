@@ -157,6 +157,8 @@ The project requires **JDK 21**. While some modules may work with higher JDK ver
 
 Since Matrix is a library, it makes sense to stay on java 21 to ensure compatibility across all modules for the foreseeable future.
 These constraints are enforced in `build.gradle` via dependency version ceiling rules.
+JavaFX classifier selection and supported JVM architectures for the chart modules are documented
+in [JavaFX platform requirements](docs/javafx-platforms.md).
 
 For more information see the [tutorial](docs/tutorial/outline.md) and the readme file and test classes in each subproject.
 <!---

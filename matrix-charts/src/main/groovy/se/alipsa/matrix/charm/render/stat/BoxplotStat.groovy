@@ -31,7 +31,8 @@ class BoxplotStat {
     }
 
     Map<String, Object> params = StatEngine.effectiveParams(layer)
-    BigDecimal coef = ValueConverter.asBigDecimal(params.coef) ?: 1.5
+    BigDecimal coef = ValueConverter.asBigDecimal(params.coef)
+    coef = coef == null ? 1.5 : coef
 
     Map<String, List<BigDecimal>> groups = [:]
     Map<String, List<BigDecimal>> xGroups = [:]
@@ -66,8 +67,10 @@ class BoxplotStat {
       BigDecimal lowerFence = q1 - coef * iqr
       BigDecimal upperFence = q3 + coef * iqr
 
-      BigDecimal whiskerLow = values.find { it >= lowerFence } ?: values.first()
-      BigDecimal whiskerHigh = values.reverse().find { it <= upperFence } ?: values.last()
+      BigDecimal whiskerLow = values.find { it >= lowerFence }
+      whiskerLow = whiskerLow == null ? values.first() : whiskerLow
+      BigDecimal whiskerHigh = values.reverse().find { it <= upperFence }
+      whiskerHigh = whiskerHigh == null ? values.last() : whiskerHigh
       List<BigDecimal> outliers = values.findAll { it < lowerFence || it > upperFence }
       List<BigDecimal> xValues = xGroups[key] ?: []
       BigDecimal xmin = xValues.isEmpty() ? null : xValues.min()
@@ -76,7 +79,7 @@ class BoxplotStat {
 
       LayerData template = templates[key]
       LayerData datum = new LayerData(
-          x: centerX ?: template.x,
+          x: centerX == null ? template.x : centerX,
           y: median,
           xmin: xmin,
           xmax: xmax,

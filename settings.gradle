@@ -1,5 +1,6 @@
 pluginManagement {
   includeBuild('build-logic/logging-docs')
+  includeBuild('build-logic/javafx-platform')
   if (providers.gradleProperty('releaseAllPluginDir').isPresent()) {
     includeBuild(providers.gradleProperty('releaseAllPluginDir').get())
   }

@@ -34,6 +34,30 @@ class ScaleUtils {
   }
 
   /**
+   * Decide whether a color or fill value belongs on a continuous scale.
+   *
+   * <p>Unlike {@link #isStrictNumeric(Object)}, text is never continuous: numeric-looking strings,
+   * such as factor levels, are categories.</p>
+   *
+   * @param value raw data value
+   * @return true for numbers and temporal values
+   */
+  static boolean isContinuousColorValue(Object value) {
+    !(value instanceof CharSequence) && isStrictNumeric(value)
+  }
+
+  /**
+   * Tells whether a color or fill value is missing: null, NaN or infinite. Missing values say
+   * nothing about whether a column is continuous.
+   *
+   * @param value raw data value
+   * @return true if the value should be ignored when inferring the scale type
+   */
+  static boolean isMissingColorValue(Object value) {
+    value == null || ((value instanceof Double || value instanceof Float) && !Double.isFinite((value as Number).doubleValue()))
+  }
+
+  /**
    * Coerce a raw data value to BigDecimal using strict parsing.
    *
    * @param value raw data value

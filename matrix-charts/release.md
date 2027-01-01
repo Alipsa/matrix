@@ -5,10 +5,27 @@
 
 - Built with Groovy 6.0.2. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.
 - Upgrade dependencies:
-  - com.github.weisj:jsvg 2.1.0 -> 2.2.0
+  - com.github.weisj:jsvg 2.1.0 -> 2.2.1 (API dependency; exposed transitively to ggplot, pict, jupyter, and external applications). Includes thread-safe font caching and fixes for zero-width strokes and masked gradients.
 - Ellipse statistics use the shared ggplot2-compatible robust/classical covariance, finite-sample radius, and corrected orientation. Groups with fewer than four observations are skipped.
 - Polynomial smooth confidence bands use the fitted centered/scaled basis.
 - KDE curves use unit-variance kernels and the corrected Scott bandwidth.
+
+**Chart output and validation changes**
+
+- Counted bars and histograms retain explicit groups or composite discrete color/fill series instead of pooling into the first series. A color/fill mapping forms series only if its scale is discrete or it has non-numeric values; as in ggplot2, numeric codes mapped to color/fill need `group` or a discrete scale to be split. Nulls, `NaN` and infinities are ignored when deciding. Strings are always discrete, even when they look numeric (so gg `factor()` mappings split), and now also get a discrete color scale by default.
+- Tooltips on stacked layers report each segment's own `y` value rather than the segment midpoint.
+- `geomBar()` and `geomHistogram()` (and gg `geom_histogram()`) stack multiple series by default. Use `position(CharmPositionType.IDENTITY)` to overlap them or `DODGE` to place them side by side; histograms now honour dodging.
+- Areas draw a band between `ymin` and `ymax` only with stack or fill positions. Stacks use global first-appearance series order; explicit groups in SVG attributes/tooltips remain unchanged. COUNT/BIN composite inference does not change ALIGN or other stats' grouping rules.
+- COUNT drops null x rows rather than merging them with empty-string categories; `0`, `false`, and `''` remain valid. Textual category identity is retained (`1` and `'1'` merge; decimal `1.0` remains distinct). Counts/percentages use valid unit observations; mapped weights remain unsupported.
+- Counted bars use the first color/fill pair per category/series. Histograms and frequency polygons use the first valid pair per series across all bins, including empty bins, when explicit groups span multiple colors/fills.
+- Histograms and frequency polygons accept numbers, decimal strings, and date/time x values. Text that is not a plain decimal (`'$5'`, `'1,000'`) is now ignored instead of being parsed leniently.
+- Histogram grids cover all observations for explicit widths and aligned boundaries. Right/left closure now assigns edge values correctly, including the default right-closed behavior. Exact rational indices avoid spurious bins for recurring widths, and all series reuse identical stored edges/centers.
+- Histogram `bins` defaults to 30 and must be an integer in `1..10_000`; binwidth must be positive and finite, boundary finite, and closed left/right (null uses defaults). Invalid parameters now throw `CharmValidationException`. Boundary alignment can expand a requested bin count; constant input uses one bin of supplied width or width 1. Bin metadata/tooltips retain decimal128 precision.
+- Requests exceeding 10,000 bins or 100,000 bin-by-series output rows fail before grid/counter/output allocation. Output-budget errors from an early-stopped series scan report lower bounds.
+- Stacked and normalized areas/histograms use their full lower/upper bounds instead of drawing overlapping shapes to stack midpoints. Areas use their existing ALIGN stat (or require already aligned IDENTITY input). Ribbon/area bounded polygon construction is shared.
+- Histogram metadata-only zero bin edges are retained, explicit zero fallback barWidth produces no rectangle, and enabled histogram tooltips are emitted.
+- Boxplot statistics and rendering retain zero-valued quartiles/whiskers and numeric centers; `coef: 0` is honored instead of being replaced with 1.5. Zero-valued summaries no longer suppress the whole boxplot.
+- Shared JavaFX classifier selection now distinguishes macOS/Linux ARM64 and x64 JVMs using public OS properties. Windows x64 JVMs, including x64 emulation on Windows ARM64, use `win`. Unsupported JVMs (including native Windows ARM64 and 32-bit Windows) fail chart compile/test/doc/archive tasks at execution, including headless paths; configuration and unrelated modules remain usable. See [platform requirements](../docs/javafx-platforms.md).
 
 ## v0.6.0, 2026-09-22
 

@@ -5,6 +5,7 @@ import se.alipsa.matrix.charm.LayerSpec
 import se.alipsa.matrix.charm.PositionSpec
 import se.alipsa.matrix.charm.Scale
 import se.alipsa.matrix.charm.render.LayerData
+import se.alipsa.matrix.charm.render.stat.AggregationSeriesKey
 import se.alipsa.matrix.core.util.Logger
 
 /**
@@ -12,6 +13,12 @@ import se.alipsa.matrix.core.util.Logger
  * Routes position computation to the appropriate position class based on the layer's position type.
  */
 class PositionEngine {
+
+  /**
+   * Position param that limits the adjustment to layers with more than one counted or binned series.
+   * Used for the default stacking of bars and histograms, so single series output is not adjusted.
+   */
+  static final String MULTI_SERIES_ONLY = 'multiSeriesOnly'
 
   private static final Logger log = Logger.getLogger(PositionEngine)
 
@@ -52,6 +59,9 @@ class PositionEngine {
    */
   static List<LayerData> apply(LayerSpec layer, List<LayerData> data, Scale xScaleSpec) {
     CharmPositionType positionType = layer.positionType
+    if (layer.positionSpec.params[MULTI_SERIES_ONLY] && !hasMultipleSeries(data)) {
+      positionType = CharmPositionType.IDENTITY
+    }
     switch (positionType) {
       case CharmPositionType.IDENTITY -> IdentityPosition.compute(layer, data)
       case CharmPositionType.DODGE -> DodgePosition.compute(layer, data, xScaleSpec)
@@ -65,5 +75,10 @@ class PositionEngine {
         data
       }
     }
+  }
+
+  private static boolean hasMultipleSeries(List<LayerData> data) {
+    Set<Object> keys = data.collect { LayerData d -> d.meta[AggregationSeriesKey.META_KEY] } as Set<Object>
+    keys.size() > 1
   }
 }

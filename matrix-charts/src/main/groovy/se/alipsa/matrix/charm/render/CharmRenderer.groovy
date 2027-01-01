@@ -510,7 +510,8 @@ class CharmRenderer {
     }
 
     List<LayerData> mapped = mapData(dataMatrix, mapping, rowIndexes)
-    List<LayerData> statData = applyStat(layer, mapped)
+    List<LayerData> statData = StatEngine.apply(layer, mapped,
+        layer.scales['color'] ?: context.chart.scale?.color, layer.scales['fill'] ?: context.chart.scale?.fill)
     Scale xScaleSpec = layer.scales['x'] ?: context.chart.scale?.x
     List<LayerData> posData = applyPosition(layer, statData, xScaleSpec)
     List<LayerData> result = layer.geomType == CharmGeomType.PIE
@@ -553,10 +554,6 @@ class CharmRenderer {
       return null
     }
     columnName == null || !data.columnNames().contains(columnName) ? null : data[rowIndex, columnName]
-  }
-
-  private static List<LayerData> applyStat(LayerSpec layer, List<LayerData> mapped) {
-    StatEngine.apply(layer, mapped)
   }
 
   private static List<LayerData> applyPosition(LayerSpec layer, List<LayerData> data, Scale xScaleSpec) {

@@ -2,6 +2,7 @@ package se.alipsa.matrix.charm.render.stat
 
 import se.alipsa.matrix.charm.CharmStatType
 import se.alipsa.matrix.charm.LayerSpec
+import se.alipsa.matrix.charm.Scale
 import se.alipsa.matrix.charm.StatSpec
 import se.alipsa.matrix.charm.render.LayerData
 import se.alipsa.matrix.core.util.Logger
@@ -35,14 +36,17 @@ class StatEngine {
    *
    * @param layer layer specification containing stat type and params
    * @param data raw layer data from aesthetic mapping
+   * @param colorScale explicit color scale, or null (default: the layer's color scale)
+   * @param fillScale explicit fill scale, or null (default: the layer's fill scale)
    * @return transformed layer data
    */
-  static List<LayerData> apply(LayerSpec layer, List<LayerData> data) {
+  static List<LayerData> apply(LayerSpec layer, List<LayerData> data,
+      Scale colorScale = layer.scales['color'], Scale fillScale = layer.scales['fill']) {
     CharmStatType statType = layer.statType
     switch (statType) {
       case CharmStatType.IDENTITY -> IdentityStat.compute(layer, data)
-      case CharmStatType.COUNT -> CountStat.compute(layer, data)
-      case CharmStatType.BIN -> BinStat.compute(layer, data)
+      case CharmStatType.COUNT -> CountStat.compute(layer, data, colorScale, fillScale)
+      case CharmStatType.BIN -> BinStat.compute(layer, data, colorScale, fillScale)
       case CharmStatType.BOXPLOT -> BoxplotStat.compute(layer, data)
       case CharmStatType.SMOOTH -> SmoothStat.compute(layer, data)
       case CharmStatType.DENSITY -> DensityStat.compute(layer, data)

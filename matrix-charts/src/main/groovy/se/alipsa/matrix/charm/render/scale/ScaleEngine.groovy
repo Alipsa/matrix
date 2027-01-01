@@ -273,8 +273,8 @@ class ScaleEngine {
   static ColorCharmScale trainColorScale(List<Object> values, Scale spec) {
     Scale effectiveSpec = spec
     if (effectiveSpec == null) {
-      boolean numericValues = values.findAll { it != null }
-          .every { ScaleUtils.isStrictNumeric(it) }
+      boolean numericValues = values.findAll { !ScaleUtils.isMissingColorValue(it) }
+          .every { ScaleUtils.isContinuousColorValue(it) }
       effectiveSpec = numericValues ? Scale.gradient() : Scale.discrete()
     }
     ColorCharmScale colorScale = new ColorCharmScale(

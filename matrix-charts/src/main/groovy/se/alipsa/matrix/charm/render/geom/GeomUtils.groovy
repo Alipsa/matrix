@@ -9,6 +9,7 @@ import se.alipsa.matrix.charm.ShapeName
 import se.alipsa.matrix.charm.StyleOverride
 import se.alipsa.matrix.charm.render.LayerData
 import se.alipsa.matrix.charm.render.LayerDataRowAccess
+import se.alipsa.matrix.charm.render.LayerDataUtil
 import se.alipsa.matrix.charm.render.RenderContext
 import se.alipsa.matrix.charm.render.scale.DiscreteCharmScale
 import se.alipsa.matrix.charm.render.stat.StatUtils
@@ -583,8 +584,9 @@ class GeomUtils {
     if (datum == null) {
       return values
     }
-    values.x = datum.x
-    values.y = datum.y
+    // Stacking moves the value to the middle of the segment; tooltips report the value itself.
+    values.x = unstacked(datum, LayerDataUtil.UNSTACKED_X, datum.x)
+    values.y = unstacked(datum, LayerDataUtil.UNSTACKED_Y, datum.y)
     values.color = datum.color
     values.fill = datum.fill
     values.xend = datum.xend
@@ -608,6 +610,10 @@ class GeomUtils {
       }
     }
     values
+  }
+
+  private static Object unstacked(LayerData datum, String key, Object position) {
+    datum.meta?.containsKey(key) ? datum.meta[key] : position
   }
 
   private static String valueToTooltip(Object value) {

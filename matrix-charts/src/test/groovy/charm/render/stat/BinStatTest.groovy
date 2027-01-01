@@ -8,6 +8,9 @@ import se.alipsa.matrix.charm.*
 import se.alipsa.matrix.charm.render.LayerData
 import se.alipsa.matrix.charm.render.stat.BinStat
 
+import java.time.Instant
+import java.time.LocalDate
+
 class BinStatTest {
 
   @Test
@@ -31,9 +34,10 @@ class BinStatTest {
     LayerSpec layer = makeLayer([binwidth: 10])
     List<LayerData> data = (1..100).collect { new LayerData(x: it, y: 0, rowIndex: it - 1) }
     List<LayerData> result = BinStat.compute(layer, data)
-    // Range 1-100 = 99, binwidth 10 -> ~10 bins
-    assertTrue(result.size() >= 9 && result.size() <= 10,
-        "Expected 9-10 bins, got ${result.size()}")
+    assertEquals(10, result.size())
+    assert result*.y == [11, 10, 10, 10, 10, 10, 10, 10, 10, 9]
+    assert result*.meta*.binStart == [1, 11, 21, 31, 41, 51, 61, 71, 81, 91]
+    assert result.last().meta.binEnd == 101
   }
 
   @Test
@@ -76,6 +80,23 @@ class BinStatTest {
   }
 
   @Test
+  void testTemporalValuesAreBinned() {
+    LocalDate day = LocalDate.of(2026, 1, 1)
+    Instant instant = Instant.parse('2026-01-01T00:00:00Z')
+    List<Closure> types = [
+        { int i -> day.plusDays(i) },
+        { int i -> day.atStartOfDay().plusHours(i) },
+        { int i -> instant.plusSeconds(i) },
+        { int i -> new Date(instant.toEpochMilli() + i) }
+    ]
+    types.each { Closure value ->
+      List<LayerData> data = (0..<10).collect { new LayerData(x: value(it)) }
+      List<LayerData> result = BinStat.compute(makeLayer([bins: 3]), data)
+      assertEquals([4, 3, 3], result*.y)
+    }
+  }
+
+  @Test
   void testEmptyData() {
     LayerSpec layer = makeLayer([bins: 5])
     List<LayerData> result = BinStat.compute(layer, [])
@@ -87,8 +108,8 @@ class BinStatTest {
     LayerSpec layer = makeLayer([bins: 3])
     List<LayerData> data = [5, 5, 5, 5].collect { new LayerData(x: it, y: 0, rowIndex: 0) }
     List<LayerData> result = BinStat.compute(layer, data)
-    // When all values equal, range expands by 1
-    assertFalse(result.isEmpty())
+    // Constant data uses one centered bin.
+    assertEquals(1, result.size())
     int totalCount = result.collect { (it.y as Number).intValue() }.sum() as int
     assertEquals(4, totalCount)
   }

@@ -1,0 +1,46 @@
+// Applied by each module using JavaFX: adds the classifier dependencies and guards its tasks.
+import org.gradle.api.artifacts.VersionCatalogsExtension
+import org.gradle.api.tasks.bundling.AbstractArchiveTask
+import org.gradle.api.tasks.compile.AbstractCompile
+import org.gradle.api.tasks.javadoc.Groovydoc
+import org.gradle.api.tasks.javadoc.Javadoc
+import org.gradle.api.tasks.testing.Test
+
+def overrideNames = ['javafx.osName', 'javafx.osArch']
+boolean simulated = providers.gradleProperty('javafx.policyTest').orNull == 'true'
+boolean overrideMisuse = !simulated && overrideNames.any { providers.gradleProperty(it).present }
+String actualOs = System.getProperty('os.name')
+String actualArch = System.getProperty('os.arch')
+String platformOs = simulated ? providers.gradleProperty(overrideNames[0]).getOrElse(actualOs) : actualOs
+String platformArch = simulated ? providers.gradleProperty(overrideNames[1]).getOrElse(actualArch) : actualArch
+
+def guard = tasks.register('verifyJavafxPlatform', VerifyJavafxPlatform) {
+  it.platformOs = platformOs
+  it.platformArch = platformArch
+  it.overrideMisuse = overrideMisuse
+  it.simulated = simulated
+  group = 'verification'
+  description = 'Rejects unsupported JavaFX JVM platforms at task execution.'
+}
+
+tasks.configureEach { task ->
+  if (task instanceof AbstractCompile || task instanceof Test || task instanceof Groovydoc ||
+      task instanceof Javadoc || task instanceof AbstractArchiveTask) {
+    task.dependsOn(guard)
+  }
+}
+
+// Dependencies always follow the running JVM; simulated values only drive the guard.
+Map<String, Object> nativeDescriptor = JavafxPlatformPolicy.resolve(actualOs, actualArch)
+
+plugins.withId('java') {
+  if (nativeDescriptor.supported) {
+    String javafxVersion = extensions.getByType(VersionCatalogsExtension).named('libs')
+        .findVersion('v.javafx').get().requiredVersion
+    ['graphics', 'base', 'controls', 'swing'].each { String component ->
+      String artifact = "org.openjfx:javafx-${component}:${javafxVersion}:${nativeDescriptor.classifier}"
+      dependencies.add('compileOnly', artifact)
+      dependencies.add('testImplementation', artifact)
+    }
+  }
+}
