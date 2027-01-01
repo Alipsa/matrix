@@ -9,6 +9,7 @@ import tech.tablesaw.api.IntColumn
 import tech.tablesaw.api.StringColumn
 import tech.tablesaw.api.Table
 import tech.tablesaw.io.ods.OdsReadOptions
+import tech.tablesaw.io.ods.OdsWriteOptions
 import tech.tablesaw.io.xml.XmlReadOptions
 import tech.tablesaw.io.xml.XmlWriteOptions
 
@@ -113,5 +114,21 @@ class IoPolishTest {
     Table valid = Table.create('t', StringColumn.create('s', ['a\t\n b \uD83D\uDE00'] as String[]))
     valid.write().toFile(target)
     assert Table.read().file(target).column(0).get(0) == 'a\t\n b \uD83D\uDE00'
+  }
+
+  @Test
+  void odsWriteRejectsCharactersXmlCannotHold() {
+    File target = file('invalid.ods')
+    [
+        'table name': Table.create('a\u0001', StringColumn.create('s', ['x'] as String[])),
+        'column 0': Table.create('t', StringColumn.create('a\u0002b', ['x'] as String[])),
+        "column 's' at row 1": Table.create('t', StringColumn.create('s', ['x', 'y\u0000'] as String[]))
+    ].each { where, table ->
+      def error = assertThrows(IllegalArgumentException, {
+        table.write().usingOptions(OdsWriteOptions.builder(target).build())
+      }, where)
+      assert error.message.contains(where): error.message
+      assert !target.exists()
+    }
   }
 }

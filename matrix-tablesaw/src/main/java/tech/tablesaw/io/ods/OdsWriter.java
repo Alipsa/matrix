@@ -7,6 +7,7 @@ import tech.tablesaw.io.DataWriter;
 import tech.tablesaw.io.Destination;
 import tech.tablesaw.io.RuntimeIOException;
 import tech.tablesaw.io.WriterRegistry;
+import tech.tablesaw.io.XmlCharacters;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -71,12 +72,15 @@ public class OdsWriter implements DataWriter<OdsWriteOptions> {
    * @param table the table to write
    * @param options the write options specifying the destination and other settings
    * @throws RuntimeIOException if an I/O error occurs during writing
+   * @throws IllegalArgumentException if the destination is a Writer, or the table name, a column
+   *     name or a value holds a character that XML 1.0 cannot represent
    */
   @Override
   public void write(Table table, OdsWriteOptions options) {
     if (options.destination().writer() != null) {
       throw new IllegalArgumentException("ODS requires a binary OutputStream destination");
     }
+    XmlCharacters.validate(table);
     try {
       SpreadSheet spreadSheet = new SpreadSheet();
       String sheetName = table.name() == null || table.name().isBlank() ? "Sheet1" : table.name();

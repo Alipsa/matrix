@@ -88,12 +88,15 @@ col1.divideBy(col2)
 
 Notes on scalar operands (since 0.5.0):
 
-- A null or NaN operand gives an all-missing column; an infinite one throws `IllegalArgumentException`.
-  A present value divided by zero throws `ArithmeticException`.
+- A null or NaN operand gives an all-missing column, except that `col * null` throws
+  `IllegalArgumentException` (use `col.multiply((Number) null)`). An infinite operand throws
+  `IllegalArgumentException`, and a present value divided by zero throws `ArithmeticException`.
 - `col * n` returns a `BigDecimalColumn` when `n` has a concrete number type (`int`, `double`,
   `BigDecimal` and so on). A value statically typed as `Number` binds to Tablesaw's `multiply(Number)`,
   which uses `double` arithmetic and returns a `DoubleColumn`.
-- `col * null` throws `IllegalArgumentException`; use `col.multiply((Number) null)` for an all-missing column.
+- A scalar result is named after the operation, such as `price * 2`, so it can be added to the same table.
+- `+`, `-`, `*` and `/` with a numeric column of another type, such as an `IntColumn`, are element-wise
+  with `double` arithmetic and return a `DoubleColumn`.
 - Adding or removing anything that is not a number, such as `col + 'x'`, treats the column as a
   collection, as Groovy does, and returns a `List`.
 
@@ -186,8 +189,10 @@ def options = XmlReadOptions.builder('data.xml').charset(StandardCharsets.ISO_88
 Gtable table = Gtable.read().usingOptions(options)
 ```
 
-- Writing XML throws `IllegalArgumentException` for characters XML 1.0 cannot hold, such as most
-  control characters, before anything is written.
+- Writing XML or ODS throws `IllegalArgumentException` for characters XML 1.0 cannot hold, such as
+  most control characters. Write with `usingOptions(XmlWriteOptions.builder(file).build())` (or
+  `OdsWriteOptions`) to leave the target untouched; `write().toFile(...)` opens the file first, so a
+  rejected table leaves it empty.
 
 ## Version 0.4.0 behavior notes
 

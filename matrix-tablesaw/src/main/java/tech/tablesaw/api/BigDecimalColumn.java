@@ -1469,7 +1469,7 @@ public class BigDecimalColumn extends NumberColumn<BigDecimalColumn, BigDecimal>
    * @return a new column; missing values stay missing
    */
   public BigDecimalColumn negative() {
-    return combine(BigDecimal.ZERO, (value, zero) -> value.negate());
+    return combine(BigDecimal.ZERO, (value, zero) -> value.negate(), "-" + name());
   }
 
   /**
@@ -1480,7 +1480,7 @@ public class BigDecimalColumn extends NumberColumn<BigDecimalColumn, BigDecimal>
    * @throws IllegalArgumentException if the number is infinite
    */
   public BigDecimalColumn plus(Number number) {
-    return combine(toBigDecimal(number), BigDecimal::add);
+    return combine(toBigDecimal(number), BigDecimal::add, name() + " + " + number);
   }
 
   /**
@@ -1492,7 +1492,7 @@ public class BigDecimalColumn extends NumberColumn<BigDecimalColumn, BigDecimal>
    * @throws IllegalArgumentException if the number is infinite
    */
   public BigDecimalColumn minus(Number number) {
-    return combine(toBigDecimal(number), BigDecimal::subtract);
+    return combine(toBigDecimal(number), BigDecimal::subtract, name() + " - " + number);
   }
 
   /**
@@ -1506,7 +1506,52 @@ public class BigDecimalColumn extends NumberColumn<BigDecimalColumn, BigDecimal>
    */
   public BigDecimalColumn div(Number number) {
     return combine(toBigDecimal(number),
-        (value, divisor) -> value.divide(divisor, MathContext.DECIMAL64));
+        (value, divisor) -> value.divide(divisor, MathContext.DECIMAL64), name() + " / " + number);
+  }
+
+  /**
+   * Applies {@code +} element-wise with a numeric column of another type, using Tablesaw's
+   * {@code double} arithmetic. Without this overload Groovy would treat the columns as collections.
+   *
+   * @param column the right-hand column; dynamic Groovy also sends an uncast {@code null} here
+   * @return a new {@code DoubleColumn}, or an all-missing {@code BigDecimalColumn} for {@code null}
+   * @throws IllegalArgumentException if the columns have different sizes
+   */
+  public NumericColumn<?> plus(NumericColumn<?> column) {
+    if (column == null) {
+      return plus((Number) null);
+    }
+    return add(column);
+  }
+
+  /**
+   * Applies {@code -} element-wise with a numeric column of another type, using Tablesaw's
+   * {@code double} arithmetic. Without this overload Groovy would treat the columns as collections.
+   *
+   * @param column the right-hand column; dynamic Groovy also sends an uncast {@code null} here
+   * @return a new {@code DoubleColumn}, or an all-missing {@code BigDecimalColumn} for {@code null}
+   * @throws IllegalArgumentException if the columns have different sizes
+   */
+  public NumericColumn<?> minus(NumericColumn<?> column) {
+    if (column == null) {
+      return minus((Number) null);
+    }
+    return subtract(column);
+  }
+
+  /**
+   * Applies {@code /} element-wise with a numeric column of another type, using Tablesaw's
+   * {@code double} arithmetic. Without this overload Groovy would treat the columns as collections.
+   *
+   * @param column the right-hand column; dynamic Groovy also sends an uncast {@code null} here
+   * @return a new {@code DoubleColumn}, or an all-missing {@code BigDecimalColumn} for {@code null}
+   * @throws IllegalArgumentException if the columns have different sizes
+   */
+  public NumericColumn<?> div(NumericColumn<?> column) {
+    if (column == null) {
+      return div((Number) null);
+    }
+    return divide(column);
   }
 
   /**
@@ -1550,7 +1595,7 @@ public class BigDecimalColumn extends NumberColumn<BigDecimalColumn, BigDecimal>
    * @return a new column; missing values stay missing
    */
   public BigDecimalColumn multiply(Byte number) {
-    return combine(toBigDecimal(number), BigDecimal::multiply);
+    return combine(toBigDecimal(number), BigDecimal::multiply, name() + " * " + number);
   }
 
   /**
@@ -1560,7 +1605,7 @@ public class BigDecimalColumn extends NumberColumn<BigDecimalColumn, BigDecimal>
    * @return a new column; missing values stay missing
    */
   public BigDecimalColumn multiply(Short number) {
-    return combine(toBigDecimal(number), BigDecimal::multiply);
+    return combine(toBigDecimal(number), BigDecimal::multiply, name() + " * " + number);
   }
 
   /**
@@ -1570,7 +1615,7 @@ public class BigDecimalColumn extends NumberColumn<BigDecimalColumn, BigDecimal>
    * @return a new column; missing values stay missing
    */
   public BigDecimalColumn multiply(Integer number) {
-    return combine(toBigDecimal(number), BigDecimal::multiply);
+    return combine(toBigDecimal(number), BigDecimal::multiply, name() + " * " + number);
   }
 
   /**
@@ -1580,7 +1625,7 @@ public class BigDecimalColumn extends NumberColumn<BigDecimalColumn, BigDecimal>
    * @return a new column; missing values stay missing
    */
   public BigDecimalColumn multiply(Long number) {
-    return combine(toBigDecimal(number), BigDecimal::multiply);
+    return combine(toBigDecimal(number), BigDecimal::multiply, name() + " * " + number);
   }
 
   /**
@@ -1591,7 +1636,7 @@ public class BigDecimalColumn extends NumberColumn<BigDecimalColumn, BigDecimal>
    * @throws IllegalArgumentException if the number is infinite
    */
   public BigDecimalColumn multiply(Float number) {
-    return combine(toBigDecimal(number), BigDecimal::multiply);
+    return combine(toBigDecimal(number), BigDecimal::multiply, name() + " * " + number);
   }
 
   /**
@@ -1602,7 +1647,7 @@ public class BigDecimalColumn extends NumberColumn<BigDecimalColumn, BigDecimal>
    * @throws IllegalArgumentException if the number is infinite
    */
   public BigDecimalColumn multiply(Double number) {
-    return combine(toBigDecimal(number), BigDecimal::multiply);
+    return combine(toBigDecimal(number), BigDecimal::multiply, name() + " * " + number);
   }
 
   /**
@@ -1612,7 +1657,7 @@ public class BigDecimalColumn extends NumberColumn<BigDecimalColumn, BigDecimal>
    * @return a new column; missing values stay missing
    */
   public BigDecimalColumn multiply(BigInteger number) {
-    return combine(toBigDecimal(number), BigDecimal::multiply);
+    return combine(toBigDecimal(number), BigDecimal::multiply, name() + " * " + number);
   }
 
   /**
@@ -1622,7 +1667,7 @@ public class BigDecimalColumn extends NumberColumn<BigDecimalColumn, BigDecimal>
    * @return a new column; missing values stay missing
    */
   public BigDecimalColumn multiply(BigDecimal number) {
-    return combine(toBigDecimal(number), BigDecimal::multiply);
+    return combine(toBigDecimal(number), BigDecimal::multiply, name() + " * " + number);
   }
 
   /**
@@ -1657,8 +1702,9 @@ public class BigDecimalColumn extends NumberColumn<BigDecimalColumn, BigDecimal>
   }
 
   /** Applies the operation to every present value; a null operand makes every result missing. */
-  private BigDecimalColumn combine(BigDecimal operand, BinaryOperator<BigDecimal> operation) {
+  private BigDecimalColumn combine(BigDecimal operand, BinaryOperator<BigDecimal> operation, String resultName) {
     BigDecimalColumn result = emptyCopy();
+    result.setName(resultName);
     for (int i = 0; i < size(); i++) {
       BigDecimal value = getBigDecimal(i);
       if (value == null || operand == null) {

@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test
 import tech.tablesaw.api.BigDecimalAggregateFunctions
 import tech.tablesaw.api.BigDecimalColumn
 import tech.tablesaw.api.DoubleColumn
+import tech.tablesaw.api.IntColumn
 import tech.tablesaw.api.NumericColumn
 import tech.tablesaw.api.StringColumn
 import tech.tablesaw.api.Table
@@ -133,6 +134,26 @@ class BigDecimalColumnOperatorTest {
     }
     assert a.lag(1).asList() == [null, 1.0]
     assert a.lag(-1).asList() == [2.0, null]
+  }
+
+  @Test
+  void scalarResultsHaveDistinctNames() {
+    def a = col(6.0)
+    def results = [a + 2, a - 2, a * 2, a / 2, -a]
+    assert results*.name() == ['c + 2', 'c - 2', 'c * 2', 'c / 2', '-c']
+    assert Table.create('t', [a, *results]).columnCount() == 6
+    assert a.name() == 'c'
+  }
+
+  @Test
+  void otherNumericColumnsAreElementWise() {
+    def a = col(10.0, 20.0)
+    [IntColumn.create('i', [1, 2] as int[]), DoubleColumn.create('i', [1.0, 2.0] as double[])].each { other ->
+      assert (a + other).asList() == [11.0d, 22.0d]
+      assert (a - other).asList() == [9.0d, 18.0d]
+      assert (a * other).asList() == [10.0d, 40.0d]
+      assert (a / other).asList() == [10.0d, 10.0d]
+    }
   }
 
   @Test
