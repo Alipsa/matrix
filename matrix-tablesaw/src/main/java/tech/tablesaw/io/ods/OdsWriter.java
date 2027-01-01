@@ -7,6 +7,7 @@ import tech.tablesaw.io.DataWriter;
 import tech.tablesaw.io.Destination;
 import tech.tablesaw.io.RuntimeIOException;
 import tech.tablesaw.io.WriterRegistry;
+import tech.tablesaw.io.XmlCharacters;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -64,21 +65,26 @@ public class OdsWriter implements DataWriter<OdsWriteOptions> {
   /**
    * Write the table to the destination using the specified options.
    *
-   * <p>The table is written as a single sheet with the table name as the sheet name.
+   * <p>The table is written as a single sheet with the table name as the sheet name, or
+   * {@code Sheet1} when the table name is null or blank.
    * The first row contains column headers, followed by the data rows.
    *
    * @param table the table to write
    * @param options the write options specifying the destination and other settings
    * @throws RuntimeIOException if an I/O error occurs during writing
+   * @throws IllegalArgumentException if the destination is a Writer, or the table name, a column
+   *     name or a value holds a character that XML 1.0 cannot represent
    */
   @Override
   public void write(Table table, OdsWriteOptions options) {
     if (options.destination().writer() != null) {
       throw new IllegalArgumentException("ODS requires a binary OutputStream destination");
     }
+    XmlCharacters.validate(table);
     try {
       SpreadSheet spreadSheet = new SpreadSheet();
-      Sheet sheet = new Sheet(table.name(), table.rowCount() + 1, table.columnCount());
+      String sheetName = table.name() == null || table.name().isBlank() ? "Sheet1" : table.name();
+      Sheet sheet = new Sheet(sheetName, table.rowCount() + 1, table.columnCount());
       spreadSheet.appendSheet(sheet);
       List<String> colNames = table.columnNames();
 

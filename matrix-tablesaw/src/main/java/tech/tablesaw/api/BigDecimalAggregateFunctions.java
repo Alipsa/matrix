@@ -14,6 +14,11 @@ import tech.tablesaw.columns.Column;
  * Mean, median, range, minimum, and maximum return {@code null} for empty or all-missing columns;
  * coefficient of variation returns {@code null} when fewer than two non-missing values remain.
  * Sum retains its empty-input convention of zero.
+ *
+ * <p>Use these functions with a grouped summary ({@code table.summarize("a", sum).by("group")}) or
+ * directly on a column ({@code sum.summarize(column)}). An ungrouped
+ * {@code table.summarize("a", sum).apply()} throws {@code ClassCastException}, because Tablesaw
+ * converts numeric results to {@code double} before storing them.
  */
 public class BigDecimalAggregateFunctions {
 

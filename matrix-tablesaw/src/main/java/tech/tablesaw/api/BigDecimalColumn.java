@@ -5,7 +5,9 @@ import static com.google.common.base.Preconditions.checkArgument;
 import static tech.tablesaw.column.numbers.BigDecimalComparator.compareBigDecimals;
 
 import com.google.common.base.Preconditions;
+import org.codehaus.groovy.runtime.DefaultGroovyMethods;
 import it.unimi.dsi.fastutil.doubles.DoubleIterator;
+import it.unimi.dsi.fastutil.ints.IntComparator;
 import it.unimi.dsi.fastutil.objects.*;
 import tech.tablesaw.column.numbers.BigDecimalColumnFormatter;
 import tech.tablesaw.column.numbers.BigDecimalColumnType;
@@ -28,6 +30,7 @@ import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.DoubleAccumulator;
+import java.util.function.BinaryOperator;
 import java.util.function.DoubleSupplier;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -404,18 +407,16 @@ public class BigDecimalColumn extends NumberColumn<BigDecimalColumn, BigDecimal>
   /** {@inheritDoc} */
   @Override
   public BigDecimalColumn lag(int n) {
-    final int srcPos = n >= 0 ? 0 : -n;
     final BigDecimal[] dest = new BigDecimal[size()];
-    final int destPos = Math.max(n, 0);
-    final int length = n >= 0 ? size() - n : size() + n;
-
-    for (int i = 0; i < size(); i++) {
-      dest[i] = BigDecimalColumnType.missingValueIndicator();
+    Arrays.fill(dest, BigDecimalColumnType.missingValueIndicator());
+    // An offset of the column size or more leaves nothing to copy. Math.abs is avoided since
+    // it overflows for Integer.MIN_VALUE.
+    if (n < size() && n > -size()) {
+      final int srcPos = n >= 0 ? 0 : -n;
+      final int destPos = Math.max(n, 0);
+      final int length = n >= 0 ? size() - n : size() + n;
+      System.arraycopy(data.toArray(new BigDecimal[]{}), srcPos, dest, destPos, length);
     }
-
-    BigDecimal[] array = data.toArray(new BigDecimal[]{});
-
-    System.arraycopy(array, srcPos, dest, destPos, length);
     return new BigDecimalColumn(name() + " lag(" + n + ")", new ObjectArrayList<>(dest));
   }
 
@@ -782,6 +783,25 @@ public class BigDecimalColumn extends NumberColumn<BigDecimalColumn, BigDecimal>
   @Override
   public boolean isMissing(int rowNumber) {
     return isMissingValue(getBigDecimal(rowNumber));
+  }
+
+  /**
+   * Compares rows by their exact values. Table sorts use this, placing missing values last in
+   * ascending order and first in descending order. Note that {@link #sortAscending()} on the column
+   * itself places missing values first.
+   *
+   * @return a comparator of row indices
+   */
+  @Override
+  public IntComparator rowComparator() {
+    return (r1, r2) -> {
+      BigDecimal first = getBigDecimal(r1);
+      BigDecimal second = getBigDecimal(r2);
+      if (first == null || second == null) {
+        return Boolean.compare(first == null, second == null);
+      }
+      return first.compareTo(second);
+    };
   }
 
   /** {@inheritDoc} */
@@ -1416,6 +1436,305 @@ public class BigDecimalColumn extends NumberColumn<BigDecimalColumn, BigDecimal>
       }
     }
     return this;
+  }
+
+  /**
+   * Returns a new column with the element-wise difference of this column and the given column.
+   * <p>This overloads the {@code -} operator in Groovy.
+   *
+   * @param column the column to subtract
+   * @return a new column containing the difference
+   * @throws IllegalArgumentException if the columns have different sizes
+   */
+  public BigDecimalColumn minus(BigDecimalColumn column) {
+    return subtract(column);
+  }
+
+  /**
+   * Returns a new column with the element-wise quotient of this column and the given column,
+   * using {@link MathContext#DECIMAL64}. This overloads the {@code /} operator in Groovy.
+   *
+   * @param column the column to divide by
+   * @return a new column containing the quotient
+   * @throws IllegalArgumentException if the columns have different sizes
+   * @throws ArithmeticException if a divisor is zero
+   */
+  public BigDecimalColumn div(BigDecimalColumn column) {
+    return divide(column);
+  }
+
+  /**
+   * Returns a new column with every value negated. This overloads unary {@code -} in Groovy.
+   *
+   * @return a new column; missing values stay missing
+   */
+  public BigDecimalColumn negative() {
+    return combine(BigDecimal.ZERO, (value, zero) -> value.negate(), "-" + name());
+  }
+
+  /**
+   * Returns a new column with the number added to every value. This overloads {@code +} in Groovy.
+   *
+   * @param number the number to add; {@code null} and NaN give an all-missing column
+   * @return a new column; missing values stay missing
+   * @throws IllegalArgumentException if the number is infinite
+   */
+  public BigDecimalColumn plus(Number number) {
+    return combine(toBigDecimal(number), BigDecimal::add, name() + " + " + number);
+  }
+
+  /**
+   * Returns a new column with the number subtracted from every value. This overloads {@code -} in
+   * Groovy.
+   *
+   * @param number the number to subtract; {@code null} and NaN give an all-missing column
+   * @return a new column; missing values stay missing
+   * @throws IllegalArgumentException if the number is infinite
+   */
+  public BigDecimalColumn minus(Number number) {
+    return combine(toBigDecimal(number), BigDecimal::subtract, name() + " - " + number);
+  }
+
+  /**
+   * Returns a new column with every value divided by the number, using
+   * {@link MathContext#DECIMAL64}. This overloads {@code /} in Groovy.
+   *
+   * @param number the divisor; {@code null} and NaN give an all-missing column
+   * @return a new column; missing values stay missing
+   * @throws IllegalArgumentException if the number is infinite
+   * @throws ArithmeticException if the divisor is zero and a value is present
+   */
+  public BigDecimalColumn div(Number number) {
+    return combine(toBigDecimal(number),
+        (value, divisor) -> value.divide(divisor, MathContext.DECIMAL64), name() + " / " + number);
+  }
+
+  /**
+   * Applies {@code +} element-wise with a column whose static type is {@code NumericColumn}. A
+   * {@code BigDecimalColumn} gets BigDecimal arithmetic and a {@code BigDecimalColumn} result; other types
+   * use Tablesaw's {@code double} arithmetic. Without this overload Groovy would treat the columns as
+   * collections.
+   *
+   * @param column the right-hand column; dynamic Groovy also sends an uncast {@code null} here
+   * @return a new {@code BigDecimalColumn} for a {@code BigDecimalColumn} or {@code null} argument,
+   *     otherwise a {@code DoubleColumn}
+   * @throws IllegalArgumentException if the columns have different sizes
+   */
+  public NumericColumn<?> plus(NumericColumn<?> column) {
+    if (column == null) {
+      return plus((Number) null);
+    }
+    if (column instanceof BigDecimalColumn exact) {
+      return plus(exact);
+    }
+    return add(column);
+  }
+
+  /**
+   * Applies {@code -} element-wise with a column whose static type is {@code NumericColumn}. A
+   * {@code BigDecimalColumn} gets BigDecimal arithmetic and a {@code BigDecimalColumn} result; other types
+   * use Tablesaw's {@code double} arithmetic. Without this overload Groovy would treat the columns as
+   * collections.
+   *
+   * @param column the right-hand column; dynamic Groovy also sends an uncast {@code null} here
+   * @return a new {@code BigDecimalColumn} for a {@code BigDecimalColumn} or {@code null} argument,
+   *     otherwise a {@code DoubleColumn}
+   * @throws IllegalArgumentException if the columns have different sizes
+   */
+  public NumericColumn<?> minus(NumericColumn<?> column) {
+    if (column == null) {
+      return minus((Number) null);
+    }
+    if (column instanceof BigDecimalColumn exact) {
+      return minus(exact);
+    }
+    return subtract(column);
+  }
+
+  /**
+   * Applies {@code /} element-wise with a column whose static type is {@code NumericColumn}. A
+   * {@code BigDecimalColumn} gets BigDecimal arithmetic and a {@code BigDecimalColumn} result; other types
+   * use Tablesaw's {@code double} arithmetic. Without this overload Groovy would treat the columns as
+   * collections.
+   *
+   * @param column the right-hand column; dynamic Groovy also sends an uncast {@code null} here
+   * @return a new {@code BigDecimalColumn} for a {@code BigDecimalColumn} or {@code null} argument,
+   *     otherwise a {@code DoubleColumn}
+   * @throws IllegalArgumentException if the columns have different sizes
+   * @throws ArithmeticException if the argument is a {@code BigDecimalColumn} holding a zero divisor
+   */
+  public NumericColumn<?> div(NumericColumn<?> column) {
+    if (column == null) {
+      return div((Number) null);
+    }
+    if (column instanceof BigDecimalColumn exact) {
+      return div(exact);
+    }
+    return divide(column);
+  }
+
+  /**
+   * Exists only for Groovy's {@code +} operator, which would otherwise send {@code column + null}
+   * to its collection methods. A Java caller passing an {@code Object}-typed value gets the same
+   * result. A non-null value needs Groovy on the runtime classpath.
+   *
+   * @param other {@code null}, or a value to append to a list of this column's values
+   * @return an all-missing {@code BigDecimalColumn} for {@code null}, otherwise the collection that
+   *     Groovy's {@code plus} returns
+   */
+  // The cast is safe because Groovy copies the elements into a new collection.
+  @SuppressWarnings("unchecked")
+  public Object plus(Object other) {
+    if (other == null) {
+      return plus((Number) null);
+    }
+    return DefaultGroovyMethods.<Object>plus((Iterable<Object>) (Iterable<?>) this, other);
+  }
+
+  /**
+   * Exists only for Groovy's {@code -} operator, which would otherwise send {@code column - null}
+   * to its collection methods. A Java caller passing an {@code Object}-typed value gets the same
+   * result. A non-null value needs Groovy on the runtime classpath.
+   *
+   * @param other {@code null}, or a value to remove from a list of this column's values
+   * @return an all-missing {@code BigDecimalColumn} for {@code null}, otherwise the collection that
+   *     Groovy's {@code minus} returns
+   */
+  public Object minus(Object other) {
+    if (other == null) {
+      return minus((Number) null);
+    }
+    return DefaultGroovyMethods.minus(this, other);
+  }
+
+  /**
+   * Returns a new column with every value multiplied by a {@code Byte}.
+   *
+   * @param number the factor; {@code null} gives an all-missing column
+   * @return a new column; missing values stay missing
+   */
+  public BigDecimalColumn multiply(Byte number) {
+    return combine(toBigDecimal(number), BigDecimal::multiply, name() + " * " + number);
+  }
+
+  /**
+   * Returns a new column with every value multiplied by a {@code Short}.
+   *
+   * @param number the factor; {@code null} gives an all-missing column
+   * @return a new column; missing values stay missing
+   */
+  public BigDecimalColumn multiply(Short number) {
+    return combine(toBigDecimal(number), BigDecimal::multiply, name() + " * " + number);
+  }
+
+  /**
+   * Returns a new column with every value multiplied by an {@code Integer}.
+   *
+   * @param number the factor; {@code null} gives an all-missing column
+   * @return a new column; missing values stay missing
+   */
+  public BigDecimalColumn multiply(Integer number) {
+    return combine(toBigDecimal(number), BigDecimal::multiply, name() + " * " + number);
+  }
+
+  /**
+   * Returns a new column with every value multiplied by a {@code Long}.
+   *
+   * @param number the factor; {@code null} gives an all-missing column
+   * @return a new column; missing values stay missing
+   */
+  public BigDecimalColumn multiply(Long number) {
+    return combine(toBigDecimal(number), BigDecimal::multiply, name() + " * " + number);
+  }
+
+  /**
+   * Returns a new column with every value multiplied by a {@code Float}.
+   *
+   * @param number the factor; {@code null} and NaN give an all-missing column
+   * @return a new column; missing values stay missing
+   * @throws IllegalArgumentException if the number is infinite
+   */
+  public BigDecimalColumn multiply(Float number) {
+    return combine(toBigDecimal(number), BigDecimal::multiply, name() + " * " + number);
+  }
+
+  /**
+   * Returns a new column with every value multiplied by a {@code Double}.
+   *
+   * @param number the factor; {@code null} and NaN give an all-missing column
+   * @return a new column; missing values stay missing
+   * @throws IllegalArgumentException if the number is infinite
+   */
+  public BigDecimalColumn multiply(Double number) {
+    return combine(toBigDecimal(number), BigDecimal::multiply, name() + " * " + number);
+  }
+
+  /**
+   * Returns a new column with every value multiplied by a {@code BigInteger}.
+   *
+   * @param number the factor; {@code null} gives an all-missing column
+   * @return a new column; missing values stay missing
+   */
+  public BigDecimalColumn multiply(BigInteger number) {
+    return combine(toBigDecimal(number), BigDecimal::multiply, name() + " * " + number);
+  }
+
+  /**
+   * Returns a new column with every value multiplied by a {@code BigDecimal}.
+   *
+   * @param number the factor; {@code null} gives an all-missing column
+   * @return a new column; missing values stay missing
+   */
+  public BigDecimalColumn multiply(BigDecimal number) {
+    return combine(toBigDecimal(number), BigDecimal::multiply, name() + " * " + number);
+  }
+
+  /**
+   * Multiplies by a value whose static type is {@code Number}. Unlike the overloads for concrete
+   * number types this keeps Tablesaw's {@code double} arithmetic and returns a
+   * {@link DoubleColumn}.
+   *
+   * @param number the factor; {@code null} gives an all-missing column
+   * @return a new double column
+   */
+  @Override
+  public DoubleColumn multiply(Number number) {
+    if (number == null) {
+      return DoubleColumn.create(name() + " * null", size());
+    }
+    return super.multiply(number);
+  }
+
+  /**
+   * Multiplies by a column whose static type is {@code NumericColumn}, using Tablesaw's
+   * {@code double} arithmetic even when it is a {@code BigDecimalColumn}, since the inherited
+   * return type is {@code DoubleColumn}. Use {@link #multiply(BigDecimalColumn)} for an exact
+   * product. Dynamic Groovy also sends an uncast {@code column * null} here.
+   *
+   * @param column the column to multiply by
+   * @return a new double column
+   * @throws IllegalArgumentException if the column is {@code null} or has a different size
+   */
+  @Override
+  public DoubleColumn multiply(NumericColumn<?> column) {
+    checkArgument(column != null,
+        "Cannot multiply column %s by null; use multiply((Number) null) for an all-missing column", name());
+    return super.multiply(column);
+  }
+
+  /** Applies the operation to every present value; a null operand makes every result missing. */
+  private BigDecimalColumn combine(BigDecimal operand, BinaryOperator<BigDecimal> operation, String resultName) {
+    BigDecimalColumn result = emptyCopy();
+    result.setName(resultName);
+    for (int i = 0; i < size(); i++) {
+      BigDecimal value = getBigDecimal(i);
+      if (value == null || operand == null) {
+        result.appendMissing();
+      } else {
+        result.append(operation.apply(value, operand));
+      }
+    }
+    return result;
   }
 
   /**

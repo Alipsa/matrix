@@ -11,6 +11,7 @@ import tech.tablesaw.io.DataWriter;
 import tech.tablesaw.io.Destination;
 import tech.tablesaw.io.RuntimeIOException;
 import tech.tablesaw.io.WriterRegistry;
+import tech.tablesaw.io.XmlCharacters;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -86,9 +87,12 @@ public class XmlWriter implements DataWriter<XmlWriteOptions> {
    * @param table the table to write
    * @param options the write options specifying the destination
    * @throws RuntimeIOException if an I/O error occurs during writing
+   * @throws IllegalArgumentException if the table name, a column name or a value holds a character
+   *     that XML 1.0 cannot represent; nothing is written in that case
    */
   @Override
   public void write(Table table, XmlWriteOptions options) {
+    XmlCharacters.validate(table);
     Document doc = DocumentHelper.createDocument();
     Element root = doc.addElement("table");
     root.addAttribute("name", table.name());

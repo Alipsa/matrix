@@ -4,7 +4,50 @@
 - Preserve nested row typing and melt options for Groovy 6.0.1, including null as false.
 - Built with Groovy 6.0.2. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.
 - Upgrade dependencies:
-  - org.apache.poi:poi-ooxml 5.5.1 -> 6.0.0
+  - org.apache.poi:poi-ooxml 5.5.1 -> 6.0.1
+  - com.github.miachm.sods:SODS 1.10.1 -> 1.11.0 (fixes an XXE vulnerability when loading macros from a crafted .ods file)
+
+### New
+- `BigDecimalColumn` supports `column - column`, `column / column`, unary minus, and `+`, `-`, `/` with a number.
+  `*` with a concrete number type now returns a `BigDecimalColumn`.
+  `+`, `-` and `/` also work element-wise with other numeric columns, returning a `DoubleColumn`.
+- `XmlReadOptions.Builder.charset(Charset)` sets the encoding of File, InputStream and URL sources.
+- `Gtable` row-selecting, sorting, sampling and pivot methods are declared to return `Gtable`.
+
+### Bug fixes
+- `a - b` on two `BigDecimalColumn`s silently returned wrong values and `a / b` threw.
+- `a + 1` silently appended 1 as a new element, and `a - 1` removed matching elements, returning a List.
+- `a + intColumn` concatenated the two columns, `a - intColumn` returned `a` unchanged and
+  `a / intColumn` threw.
+- Table sorts on a BigDecimal column now compare exact values instead of their `double` form.
+- `BigDecimalColumn.lag(n)` with an offset larger than the column no longer throws.
+- Writing an ODS file from a table without a name no longer throws.
+- An ODS sheet holding only a header row keeps its columns.
+- XML byte sources are read with the encoding the document declares.
+- XML writing no longer produces unreadable files for values holding characters XML cannot represent.
+- `Gtable.create` no longer throws for `GString` values or for a mix of numeric types such as `[1, 2.5]`.
+
+### Breaking changes
+- `multiply` with a concrete number type returns `BigDecimalColumn`, so `DoubleColumn d = column.multiply(2)`
+  no longer compiles in Java.
+- `multiply` with an infinite value of a concrete type, such as `Double` or `Float`, now throws;
+  a value typed `Number` does not.
+- `column * null` throws `IllegalArgumentException` instead of `NullPointerException`.
+- XML and ODS writing reject characters that XML 1.0 cannot hold with `IllegalArgumentException`.
+- SODS 1.11.0 preserves spaces, tabs and line breaks in ODS text, so values read back can differ
+  from earlier versions.
+- SODS 1.11.0 no longer loads embedded objects as sheets, so `sheetIndex` can point at a different
+  sheet in files that contain them.
+- XML byte sources without a declared encoding are read as UTF-8 (or UTF-16 by byte-order mark);
+  use `charset(...)` for other encodings.
+- XML read through `url(...)` no longer applies the HTTP `Content-Type` charset (RFC 7303 gives it
+  precedence); for such responses use `XmlReadOptions.builder(url).charset(...)`.
+- Blank ODS table names now write `Sheet1`, and header-only ODS sheets now return columns.
+- Inferred `Gtable` column types may differ from earlier versions, and some inputs that used to throw now load.
+
+### Known limitations
+- An ungrouped `table.summarize(...).apply()` of a BigDecimal column throws `ClassCastException`; use
+  `.by(...)` or call the aggregate function on the column.
 
 ## v0.4.0, 2026-09-22
 
