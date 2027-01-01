@@ -97,6 +97,9 @@ Notes on scalar operands (since 0.5.0):
 - A scalar result is named after the operation, such as `price * 2`, so it can be added to the same table.
 - `+`, `-`, `*` and `/` with a numeric column of another type, such as an `IntColumn`, are element-wise
   with `double` arithmetic and return a `DoubleColumn`.
+- Java and `@CompileStatic` code pick the overload from the declared type. A `BigDecimalColumn` held as
+  a `NumericColumn<?>` still gets BigDecimal arithmetic with `+`, `-` and `/` (division rounds to
+  `DECIMAL64` as usual), but `*` uses `double`; cast it to `BigDecimalColumn` for an exact product.
 - Adding or removing anything that is not a number, such as `col + 'x'`, treats the column as a
   collection, as Groovy does, and returns a `List`.
 

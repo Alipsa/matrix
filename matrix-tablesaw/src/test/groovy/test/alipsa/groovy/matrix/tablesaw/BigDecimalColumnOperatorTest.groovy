@@ -157,6 +157,17 @@ class BigDecimalColumnOperatorTest {
   }
 
   @Test
+  @CompileStatic
+  void bigDecimalColumnsHeldAsNumericColumnStayExact() {
+    BigDecimalColumn a = col(10000000000000000001G)
+    NumericColumn<?> other = col(1.0)
+    assert (a.plus(other) as BigDecimalColumn).get(0) == 10000000000000000002G
+    assert (a.minus(other) as BigDecimalColumn).get(0) == 10000000000000000000G
+    // Division rounds to DECIMAL64, but must still be the BigDecimal division
+    assert (a.div(other) as BigDecimalColumn).get(0) == a.divide(other as BigDecimalColumn).get(0)
+  }
+
+  @Test
   void supportedSummaryFormsKeepPrecision() {
     BigDecimal big = 10000000000000000001G
     def values = col(big, 1.0)

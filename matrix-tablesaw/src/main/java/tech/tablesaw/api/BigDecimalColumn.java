@@ -1510,46 +1510,65 @@ public class BigDecimalColumn extends NumberColumn<BigDecimalColumn, BigDecimal>
   }
 
   /**
-   * Applies {@code +} element-wise with a numeric column of another type, using Tablesaw's
-   * {@code double} arithmetic. Without this overload Groovy would treat the columns as collections.
+   * Applies {@code +} element-wise with a column whose static type is {@code NumericColumn}. A
+   * {@code BigDecimalColumn} gets BigDecimal arithmetic and a {@code BigDecimalColumn} result; other types
+   * use Tablesaw's {@code double} arithmetic. Without this overload Groovy would treat the columns as
+   * collections.
    *
    * @param column the right-hand column; dynamic Groovy also sends an uncast {@code null} here
-   * @return a new {@code DoubleColumn}, or an all-missing {@code BigDecimalColumn} for {@code null}
+   * @return a new {@code BigDecimalColumn} for a {@code BigDecimalColumn} or {@code null} argument,
+   *     otherwise a {@code DoubleColumn}
    * @throws IllegalArgumentException if the columns have different sizes
    */
   public NumericColumn<?> plus(NumericColumn<?> column) {
     if (column == null) {
       return plus((Number) null);
     }
+    if (column instanceof BigDecimalColumn exact) {
+      return plus(exact);
+    }
     return add(column);
   }
 
   /**
-   * Applies {@code -} element-wise with a numeric column of another type, using Tablesaw's
-   * {@code double} arithmetic. Without this overload Groovy would treat the columns as collections.
+   * Applies {@code -} element-wise with a column whose static type is {@code NumericColumn}. A
+   * {@code BigDecimalColumn} gets BigDecimal arithmetic and a {@code BigDecimalColumn} result; other types
+   * use Tablesaw's {@code double} arithmetic. Without this overload Groovy would treat the columns as
+   * collections.
    *
    * @param column the right-hand column; dynamic Groovy also sends an uncast {@code null} here
-   * @return a new {@code DoubleColumn}, or an all-missing {@code BigDecimalColumn} for {@code null}
+   * @return a new {@code BigDecimalColumn} for a {@code BigDecimalColumn} or {@code null} argument,
+   *     otherwise a {@code DoubleColumn}
    * @throws IllegalArgumentException if the columns have different sizes
    */
   public NumericColumn<?> minus(NumericColumn<?> column) {
     if (column == null) {
       return minus((Number) null);
     }
+    if (column instanceof BigDecimalColumn exact) {
+      return minus(exact);
+    }
     return subtract(column);
   }
 
   /**
-   * Applies {@code /} element-wise with a numeric column of another type, using Tablesaw's
-   * {@code double} arithmetic. Without this overload Groovy would treat the columns as collections.
+   * Applies {@code /} element-wise with a column whose static type is {@code NumericColumn}. A
+   * {@code BigDecimalColumn} gets BigDecimal arithmetic and a {@code BigDecimalColumn} result; other types
+   * use Tablesaw's {@code double} arithmetic. Without this overload Groovy would treat the columns as
+   * collections.
    *
    * @param column the right-hand column; dynamic Groovy also sends an uncast {@code null} here
-   * @return a new {@code DoubleColumn}, or an all-missing {@code BigDecimalColumn} for {@code null}
+   * @return a new {@code BigDecimalColumn} for a {@code BigDecimalColumn} or {@code null} argument,
+   *     otherwise a {@code DoubleColumn}
    * @throws IllegalArgumentException if the columns have different sizes
+   * @throws ArithmeticException if the argument is a {@code BigDecimalColumn} holding a zero divisor
    */
   public NumericColumn<?> div(NumericColumn<?> column) {
     if (column == null) {
       return div((Number) null);
+    }
+    if (column instanceof BigDecimalColumn exact) {
+      return div(exact);
     }
     return divide(column);
   }
@@ -1687,8 +1706,10 @@ public class BigDecimalColumn extends NumberColumn<BigDecimalColumn, BigDecimal>
   }
 
   /**
-   * Multiplies by a numeric column using Tablesaw's {@code double} arithmetic. Dynamic Groovy
-   * also sends an uncast {@code column * null} here.
+   * Multiplies by a column whose static type is {@code NumericColumn}, using Tablesaw's
+   * {@code double} arithmetic even when it is a {@code BigDecimalColumn}, since the inherited
+   * return type is {@code DoubleColumn}. Use {@link #multiply(BigDecimalColumn)} for an exact
+   * product. Dynamic Groovy also sends an uncast {@code column * null} here.
    *
    * @param column the column to multiply by
    * @return a new double column
