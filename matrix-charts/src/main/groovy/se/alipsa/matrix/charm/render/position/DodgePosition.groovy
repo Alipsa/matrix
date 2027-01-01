@@ -1,5 +1,6 @@
 package se.alipsa.matrix.charm.render.position
 
+import se.alipsa.matrix.charm.CharmGeomType
 import se.alipsa.matrix.charm.LayerSpec
 import se.alipsa.matrix.charm.Scale
 import se.alipsa.matrix.charm.ScaleType
@@ -80,7 +81,9 @@ class DodgePosition {
         updated.meta.dodgeCount = nGroups
         updated.meta.dodgeWidth = width
         BigDecimal xNum = ScaleUtils.coerceStrictNumber(datum.x)
-        if (xNum != null && xScaleSpec?.type != ScaleType.DISCRETE) {
+        // Histograms dodge within the bin's pixel width, so shifting x would only distort the domain.
+        boolean binned = layer.geomType == CharmGeomType.HISTOGRAM && datum.meta.binStart != null
+        if (xNum != null && !binned && xScaleSpec?.type != ScaleType.DISCRETE) {
           BigDecimal offset = (-width / 2) + (groupWidth / 2) + (index * groupWidth)
           updated.x = xNum + offset
         }

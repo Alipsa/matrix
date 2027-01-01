@@ -20,7 +20,7 @@ class JavafxSmokeTest {
     def failure = new AtomicReference<Throwable>()
     def image = new AtomicReference<Object>()
     def complete = new CountDownLatch(1)
-    Platform.startup {
+    Runnable export = {
       try {
         def svg = new Svg(100, 100)
         svg.addCircle().cx(50).cy(50).r(20).fill('#336699')
@@ -31,12 +31,14 @@ class JavafxSmokeTest {
         complete.countDown()
       }
     }
+    // The toolkit can be started once per JVM and never restarted, so it is reused and left running.
     try {
-      assert complete.await(20, TimeUnit.SECONDS)
-      assert failure.get() == null
-      assert image.get() != null && !image.get().children.empty
-    } finally {
-      Platform.exit()
+      Platform.startup(export)
+    } catch (IllegalStateException ignored) {
+      Platform.runLater(export)
     }
+    assert complete.await(20, TimeUnit.SECONDS)
+    assert failure.get() == null
+    assert image.get() != null && !image.get().children.empty
   }
 }

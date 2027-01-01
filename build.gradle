@@ -1,6 +1,7 @@
 plugins {
   id 'base'
   id 'codenarc'
+  id 'se.alipsa.javafx-platform-policy'
   alias(libs.plugins.benManesVersions) apply false
   alias(libs.plugins.spotless)
   alias(libs.plugins.alipsaMavenModule)
@@ -11,8 +12,6 @@ repositories {
   mavenCentral()
 }
 
-apply from: 'gradle/javafx-platform.gradle'
-
 codenarc {
   toolVersion = libs.versions.v.codenarc.get()
   configFile = file('config/codenarc/ruleset.groovy')
@@ -21,7 +20,8 @@ codenarc {
 }
 
 tasks.register('codenarcBuildScripts', CodeNarc) {
-  source = file('gradle/javafx-platform.gradle')
+  source = fileTree('build-logic/javafx-platform/src')
+  include '**/*.groovy', '**/*.gradle'
   configFile = file('config/codenarc/ruleset.groovy')
   reports {
     html.required = true
@@ -31,7 +31,8 @@ tasks.register('codenarcBuildScripts', CodeNarc) {
 
 spotless {
   groovyGradle {
-    target 'build.gradle', 'gradle/*.gradle'
+    target 'build.gradle', 'gradle/*.gradle', 'build-logic/javafx-platform/*.gradle',
+        'build-logic/javafx-platform/src/**/*.gradle', 'build-logic/javafx-platform/src/**/*.groovy'
     trimTrailingWhitespace()
     endWithNewline()
   }

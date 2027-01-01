@@ -1,7 +1,10 @@
 package se.alipsa.matrix.charm.geom
 
 import se.alipsa.matrix.charm.CharmGeomType
+import se.alipsa.matrix.charm.CharmPositionType
 import se.alipsa.matrix.charm.CharmStatType
+import se.alipsa.matrix.charm.PositionSpec
+import se.alipsa.matrix.charm.render.position.PositionEngine
 
 /**
  * Fluent builder for bar (count) layers.
@@ -19,6 +22,11 @@ import se.alipsa.matrix.charm.CharmStatType
  * }</pre>
  */
 class BarBuilder extends LayerBuilder {
+
+  /** Creates a builder that stacks multiple series unless a position is set. */
+  BarBuilder() {
+    positionSpec = PositionSpec.of(CharmPositionType.STACK, [(PositionEngine.MULTI_SERIES_ONLY): true])
+  }
 
   /**
    * Sets bar width.

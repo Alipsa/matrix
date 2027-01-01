@@ -86,8 +86,7 @@ class PolishStatTest {
     assert widthError.message.startsWith('Invalid binwidth: 0.0001 ') && widthError.message.contains('10000000000')
     def binsError = assertThrows(CharmValidationException) { bins([0, 1], [bins: 10_001]) }
     assert binsError.message.startsWith('Invalid bins: 10001 ')
-    def boundaryError = assertThrows(CharmValidationException) { bins([0, 10_000], [bins: 10_000, boundary: 0.5]) }
-    assert boundaryError.message.startsWith('Invalid boundary: 0.5 ')
+    assert bins([0, 10_000], [bins: 10_000, boundary: 0.5]).size() == 10_001
     assert bins([0, 1], [bins: 10_000]).size() == 10_000
     def data = (1..12).collect { new LayerData(x: it, group: it) }
     def rowError = assertThrows(CharmValidationException) { BinStat.compute(layer(CharmStatType.BIN, [bins: 10_000]), data) }

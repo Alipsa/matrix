@@ -21,7 +21,7 @@ class PolishBridgeTest {
       def rows = new CharmRenderer().computeLayerData(compilation.charmChart)[0].data
       assert rows*.group == ['a', 'b', 'a', 'b']
       assert rows*.ymin == [0, 1, 0, 1] && rows*.ymax == [1, 2, 1, 3]
-      assert rows.collect { it.fill }.toSet().size() == 2
+      assert rows*.fill.toSet().size() == 2
       assert gg.render() != null
     }
   }

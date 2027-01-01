@@ -10,7 +10,7 @@ import java.math.RoundingMode
 @SuppressWarnings('DuplicateNumberLiteral')
 class BinLayout {
 
-  /** Maximum supplied or derived bin count per layer. */
+  /** Maximum supplied or derived bin count per layer. Boundary alignment of a bins request may add one. */
   static final int MAX_BINS = 10_000
   /** Maximum bin-by-series output rows per layer. */
   static final int MAX_OUTPUT_ROWS = 100_000
@@ -86,7 +86,8 @@ class BinLayout {
         BigDecimal firstIndex = ((min - boundary) * count).divide(range, 0, RoundingMode.FLOOR)
         BigDecimal lastIndex = ((max - boundary) * count).divide(range, 0, RoundingMode.CEILING)
         layout.baseNumerator = boundary * count + firstIndex * range
-        layout.binCount = checkedBinCount(lastIndex - firstIndex, BOUNDARY, params.boundary)
+        // The span is at most requestedBins + 1, and requestedBins is already validated.
+        layout.binCount = (lastIndex - firstIndex).intValueExact()
       }
     }
     layout

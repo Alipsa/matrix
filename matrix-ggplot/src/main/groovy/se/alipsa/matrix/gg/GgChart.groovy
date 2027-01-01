@@ -119,7 +119,7 @@ class GgChart {
     Aes layerAes = null
     StatType statOverride = geom.defaultStat
     PositionType positionOverride = geom.defaultPosition
-    Map positionParams = [:]
+    Map positionParams = new LinkedHashMap<>(geom.defaultPositionParams)
     if (geom.params) {
       // Copy params that are relevant for stats
       STAT_PARAM_KEYS.each { key ->
@@ -137,6 +137,7 @@ class GgChart {
         Position positionSpec = parsePositionSpec(geom.params[PARAM_POSITION])
         if (positionSpec != null) {
           positionOverride = positionSpec.positionType
+          positionParams.clear()
           if (positionSpec.params) {
             positionParams.putAll(positionSpec.params)
           }
@@ -506,6 +507,7 @@ class GgChart {
         geom: geom,
         stat: stat.statType ?: StatType.IDENTITY,
         position: geom?.defaultPosition ?: PositionType.IDENTITY,
+        positionParams: new LinkedHashMap<>(geom?.defaultPositionParams ?: [:]),
         aes: layerAes,
         params: geom?.params ?: [:],
         statParams: statParams

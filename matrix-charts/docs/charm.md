@@ -261,7 +261,13 @@ values are dropped; `0`, `false`, and the empty string remain valid categories. 
 the total number of counted observations, excluding dropped rows.
 
 For COUNT and BIN statistics, an explicit `group` mapping controls series identity. Otherwise,
-the combination of mapped color and fill identifies each series. Explicit group values remain
+the combination of discrete color and fill mappings identifies each series. A mapping is discrete
+if its scale is discrete or it has non-numeric values, so numeric codes need `group` or a discrete
+scale such as `scale { fill = Scale.brewer() }` to be split into series.
+
+`geomBar()` and `geomHistogram()` stack multiple series by default. Use
+`position(CharmPositionType.DODGE)` to place them side by side, or
+`position(CharmPositionType.IDENTITY)` to overlap them. Explicit group values remain
 unchanged in `data-group` attributes and tooltip values; inferred series keys remain internal.
 Categories and series use their first valid appearance in the layer. The same series order is
 used at every category/bin for stacking; `reverse: true` reverses that order.
@@ -346,7 +352,7 @@ three input values.
 
 Stacked and normalized (`FILL`) geometries use their full lower/upper bounds. Two series with
 values `4` and `6` occupy `0–4` and `4–10`; FILL occupies `0–0.4` and `0.4–1`. Negative values
-accumulate separately below zero. Identity areas/histograms retain a zero baseline.
+accumulate separately below zero. Identity areas/histograms retain a zero baseline, also when `ymin`/`ymax` columns are mapped.
 
 `geomArea()` defaults to ALIGN, interpolating series onto shared x values before positioning.
 An explicit IDENTITY stat requires already aligned data; it does not interpolate missing x

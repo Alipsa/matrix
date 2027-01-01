@@ -1,6 +1,7 @@
 package se.alipsa.matrix.charm.render.stat
 
 import se.alipsa.matrix.charm.LayerSpec
+import se.alipsa.matrix.charm.Scale
 import se.alipsa.matrix.charm.render.LayerData
 import se.alipsa.matrix.charm.render.scale.ScaleUtils
 import se.alipsa.matrix.charm.render.scale.TemporalScaleUtil
@@ -17,12 +18,17 @@ import java.math.MathContext
 class BinStat {
 
   /**
-   * Computes counts/densities, preserving explicit public groups and one aesthetic pair per series.
+   * Computes counts/densities, preserving explicit public groups and one aesthetic pair per discrete series.
    * @param layer effective bins/binwidth/boundary/closed parameters
    * @param data mapped observations; only temporal and finite strictly numeric x values contribute
+   * @param colorScale explicit color scale, or null
+   * @param fillScale explicit fill scale, or null
    * @return bin-major rows with shared BigDecimal centers and interval metadata
    */
-  static List<LayerData> compute(LayerSpec layer, List<LayerData> data) {
+  static List<LayerData> compute(LayerSpec layer, List<LayerData> data,
+      Scale colorScale = layer.scales['color'], Scale fillScale = layer.scales['fill']) {
+    boolean splitByColor = AggregationSeriesKey.isDiscrete(data*.color, colorScale)
+    boolean splitByFill = AggregationSeriesKey.isDiscrete(data*.fill, fillScale)
     List<BigDecimal> values = data.collect { LayerData datum -> binValue(datum.x) }
     BigDecimal min
     BigDecimal max
@@ -39,7 +45,7 @@ class BinStat {
     Map<AggregationSeriesKey, LayerData> templates = [:]
     List<AggregationSeriesKey> keys = []
     data.eachWithIndex { LayerData datum, int index ->
-      AggregationSeriesKey key = values[index] == null ? null : AggregationSeriesKey.of(datum)
+      AggregationSeriesKey key = values[index] == null ? null : AggregationSeriesKey.of(datum, splitByColor, splitByFill)
       keys << key
       if (key != null && !templates.containsKey(key)) {
         templates[key] = datum

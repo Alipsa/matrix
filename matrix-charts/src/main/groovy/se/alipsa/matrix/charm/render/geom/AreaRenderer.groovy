@@ -1,6 +1,7 @@
 package se.alipsa.matrix.charm.render.geom
 
 import se.alipsa.groovy.svg.G
+import se.alipsa.matrix.charm.CharmPositionType
 import se.alipsa.matrix.charm.LayerSpec
 import se.alipsa.matrix.charm.render.LayerData
 import se.alipsa.matrix.charm.render.RenderContext
@@ -25,11 +26,13 @@ class AreaRenderer {
       baseline = panelHeight
     }
 
+    // Only stacking positions produce bands; mapped ymin/ymax columns do not change an area's shape.
+    boolean stacked = layer.positionType in [CharmPositionType.STACK, CharmPositionType.FILL]
     Map<Object, List<LayerData>> groups = GeomUtils.groupSeries(layerData)
     groups.each { Object key, List<LayerData> groupData ->
       List<LayerData> sorted = GeomUtils.sortByX(groupData)
       String pathD
-      if (sorted.any { LayerData datum -> datum.ymin != null && datum.ymax != null }) {
+      if (stacked && sorted.every { LayerData datum -> datum.ymin != null && datum.ymax != null }) {
         pathD = BoundedAreaPath.create(context, sorted)
         if (pathD == null) {
           return

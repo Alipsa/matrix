@@ -22,6 +22,9 @@ class Geom {
   /** Default position adjustment for this geom */
   PositionType defaultPosition = PositionType.IDENTITY
 
+  /** Params of the default position; not used when a position is given explicitly. */
+  Map defaultPositionParams = [:]
+
   /** Fixed aesthetic parameters (not mapped to data) */
   Map params = [:]
 

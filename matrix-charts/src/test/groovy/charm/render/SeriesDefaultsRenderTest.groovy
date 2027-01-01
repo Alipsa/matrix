@@ -1,0 +1,101 @@
+package charm.render
+
+import static se.alipsa.matrix.charm.Charts.plot
+
+import org.junit.jupiter.api.Test
+
+import se.alipsa.matrix.charm.*
+import se.alipsa.matrix.charm.render.CharmRenderer
+import se.alipsa.matrix.core.Matrix
+
+class SeriesDefaultsRenderTest {
+
+  private static final Matrix DATA = Matrix.builder().columnNames('x', 'g')
+      .rows([[0, 'a'], [0, 'a'], [0, 'a'], [0, 'b'], [1, 'a'], [1, 'b']]).build()
+
+  private static List rects(Chart chart, String cssClass = 'charm-histogram') {
+    chart.render().descendants().findAll { it.getAttribute('class')?.contains(cssClass) }
+  }
+
+  private static BigDecimal number(Object element, String attribute) {
+    element.getAttribute(attribute) as BigDecimal
+  }
+
+  @Test
+  void multipleHistogramSeriesStackByDefault() {
+    def chart = plot(DATA) {
+      mapping(x: 'x', fill: 'g')
+      layers { geomHistogram().bins(2) }
+    }.build()
+    def data = new CharmRenderer().computeLayerData(chart)[0].data
+    assert data*.ymin == [0, 3, 0, 1] && data*.ymax == [3, 4, 1, 2]
+  }
+
+  @Test
+  void singleSeriesAndExplicitIdentityAreNotStacked() {
+    def single = plot(DATA) {
+      mapping(x: 'x')
+      layers { geomHistogram().bins(2) }
+    }.build()
+    def identity = plot(DATA) {
+      mapping(x: 'x', fill: 'g')
+      layers { geomHistogram().bins(2).position(CharmPositionType.IDENTITY) }
+    }.build()
+    assert new CharmRenderer().computeLayerData(single)[0].data*.y == [4, 2]
+    assert new CharmRenderer().computeLayerData(identity)[0].data*.y == [3, 1, 1, 1]
+  }
+
+  @Test
+  void multipleBarSeriesStackByDefault() {
+    def chart = plot(Matrix.builder().data(x: ['A', 'A'], g: ['a', 'b']).build()) {
+      mapping(x: 'x', fill: 'g')
+      layers { geomBar() }
+    }.build()
+    assert new CharmRenderer().computeLayerData(chart)[0].data*.ymax == [1, 2]
+  }
+
+  @Test
+  void dodgedHistogramPlacesSeriesSideBySideWithoutWideningTheAxis() {
+    def dodged = rects(plot(DATA) {
+      mapping(x: 'x', fill: 'g')
+      layers { geomHistogram().bins(2).position(CharmPositionType.DODGE) }
+    }.build())
+    def pooled = rects(plot(DATA) {
+      mapping(x: 'x')
+      layers { geomHistogram().bins(2) }
+    }.build())
+    assert dodged.size() == 4
+    assert number(dodged[0], 'x') + number(dodged[0], 'width') <= number(dodged[1], 'x') + 0.001
+    assert number(dodged[1], 'x') + number(dodged[1], 'width') < number(dodged[2], 'x')
+    assert number(dodged[0], 'x') >= number(pooled[0], 'x')
+    assert number(dodged[3], 'x') + number(dodged[3], 'width') <= number(pooled[1], 'x') + number(pooled[1], 'width')
+  }
+
+  @Test
+  void continuousFillDoesNotCreateSeriesButDiscreteScaleDoes() {
+    def matrix = Matrix.builder().data(x: (0..<4000).toList(), f: (0..<4000).toList()).build()
+    def continuous = plot(matrix) {
+      mapping(x: 'x', fill: 'f', color: 'f')
+      layers { geomHistogram() }
+    }.build()
+    def discrete = plot(Matrix.builder().data(x: [0, 1], f: [1, 2]).build()) {
+      mapping(x: 'x', fill: 'f')
+      scale { fill = Scale.brewer() }
+      layers { geomHistogram().bins(2) }
+    }.build()
+    assert new CharmRenderer().computeLayerData(continuous)[0].data.size() == 30
+    assert new CharmRenderer().computeLayerData(discrete)[0].data.size() == 4
+  }
+
+  @Test
+  void identityAreaWithMappedBoundsStillStartsAtBaseline() {
+    def matrix = Matrix.builder().data(x: [0, 1], y: [2, 3], lo: [1, 1], hi: [5, 5]).build()
+    def path = { Map mapped ->
+      plot(matrix) {
+        mapping(mapped)
+        layers { geomArea() }
+      }.build().render().descendants().find { it.getAttribute('class')?.contains('charm-area') }.getAttribute('d')
+    }
+    assert path([x: 'x', y: 'y', ymin: 'lo', ymax: 'hi']).count('L') == 3
+  }
+}

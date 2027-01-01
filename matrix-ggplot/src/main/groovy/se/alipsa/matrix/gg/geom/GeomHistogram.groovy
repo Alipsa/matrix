@@ -1,7 +1,9 @@
 package se.alipsa.matrix.gg.geom
 
 
+import se.alipsa.matrix.charm.render.position.PositionEngine
 import se.alipsa.matrix.charm.util.ColorUtil
+import se.alipsa.matrix.gg.layer.PositionType
 import se.alipsa.matrix.gg.layer.StatType
 
 /**
@@ -38,6 +40,8 @@ class GeomHistogram extends Geom {
 
   GeomHistogram() {
     defaultStat = StatType.BIN
+    defaultPosition = PositionType.STACK
+    defaultPositionParams = [(PositionEngine.MULTI_SERIES_ONLY): true]
     requiredAes = ['x']
     defaultAes = [fill: '#595959', color: 'white', alpha: 1.0]
   }

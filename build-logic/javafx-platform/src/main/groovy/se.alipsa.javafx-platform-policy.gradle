@@ -1,0 +1,9 @@
+// Root project: checks the platform policy itself, independent of the modules applying it.
+boolean simulated = providers.gradleProperty('javafx.policyTest').orNull == 'true'
+boolean overrideMisuse = !simulated && ['javafx.osName', 'javafx.osArch'].any { providers.gradleProperty(it).present }
+
+tasks.register('verifyJavafxPlatformPolicy', VerifyJavafxPlatformPolicy) {
+  it.overrideMisuse = overrideMisuse
+  group = 'verification'
+  description = 'Checks the pure JavaFX JVM platform policy without using native libraries.'
+}

@@ -23,19 +23,20 @@ class BinLayoutTest {
 
   @Test
   void keysHaveJavaValueEqualityAndSurvivePositionCopies() {
-    def explicit = AggregationSeriesKey.of(new LayerData(group: 'A'))
-    def same = AggregationSeriesKey.of(new LayerData(group: 'A', fill: 'ignored'))
+    def explicit = AggregationSeriesKey.of(new LayerData(group: 'A'), true, true)
+    def same = AggregationSeriesKey.of(new LayerData(group: 'A', fill: 'ignored'), true, true)
     assert explicit == same && explicit.hashCode() == same.hashCode()
     assert [(explicit): true].containsKey(same)
-    def inferred = AggregationSeriesKey.of(new LayerData(color: 'A'))
-    def ungrouped = AggregationSeriesKey.of(new LayerData())
-    def sentinel = AggregationSeriesKey.of(new LayerData(group: '__all__'))
+    def inferred = AggregationSeriesKey.of(new LayerData(color: 'A'), true, true)
+    def ungrouped = AggregationSeriesKey.of(new LayerData(), true, true)
+    def sentinel = AggregationSeriesKey.of(new LayerData(group: '__all__'), true, true)
+    assert explicit.toString() == 'explicit[A]'
     assert [explicit, inferred, ungrouped, sentinel].toSet().size() == 4
     def datum = new LayerData(group: 'A', meta: [(AggregationSeriesKey.META_KEY): explicit])
     def copy = LayerDataUtil.copyDatum(datum)
     assert copy.group == 'A' && copy.meta[AggregationSeriesKey.META_KEY].is(explicit)
     assert !copy.meta.is(datum.meta)
-    def scaled = [1.0G, 1.00G].collect { AggregationSeriesKey.of(new LayerData(group: it)) }
+    def scaled = [1.0G, 1.00G].collect { AggregationSeriesKey.of(new LayerData(group: it), true, true) }
     assert scaled[0] != scaled[1]
   }
 }

@@ -34,7 +34,8 @@ On a supported JVM, run the standard validation:
 ./gradlew :matrix-charts:test :matrix-ggplot:test :matrix-pict:test -Pheadless=true
 ```
 
-The root owns CodeNarc and Spotless checks for `gradle/javafx-platform.gradle`. Root `check`
+The root owns CodeNarc and Spotless checks for `build-logic/javafx-platform`, the included build whose
+`se.alipsa.javafx-platform` convention plugin each chart module applies. Root `check`
 and `build` include those checks along with the module lifecycle tasks.
 
 ## Simulating a platform for guard tests
@@ -56,6 +57,9 @@ with `javafx.policyTest=true` and override either/both inputs:
 # Expected failure at verifyJavafxPlatform, including for headless tests.
 ./gradlew :matrix-charts:test -Pheadless=true -Pjavafx.policyTest=true -Pjavafx.osName=Windows -Pjavafx.osArch=aarch64 --console=plain --info
 ```
+
+Overrides only change what the guard sees. The JavaFX dependencies on the classpath always
+match the running JVM.
 
 Override inputs without the policyTest opt-in are ignored during configuration and rejected as
 misuse when a chart guard or the root policy-test task executes. They do not break `help` or

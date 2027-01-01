@@ -9,7 +9,7 @@ import se.alipsa.matrix.core.ValueConverter
 /**
  * Renders histogram geometry.
  */
-@SuppressWarnings('AbcMetric')
+@SuppressWarnings(['AbcMetric', 'CyclomaticComplexity', 'DuplicateNumberLiteral'])
 class HistogramRenderer {
 
   /**
@@ -39,6 +39,13 @@ class HistogramRenderer {
         }
         xLeft = [xStart, xEnd].min()
         width = (xEnd - xStart).abs()
+        Integer dodgeCount = datum.meta.dodgeCount as Integer
+        if (dodgeCount != null && dodgeCount > 1) {
+          BigDecimal total = width * (datum.meta.dodgeWidth as BigDecimal)
+          BigDecimal slot = total / dodgeCount
+          xLeft = xLeft + (width - total) / 2 + (datum.meta.dodgeIndex as int) * slot
+          width = slot
+        }
       } else {
         BigDecimal xCenter = context.xScaleForLayer(context.layerIndex).transform(datum.x)
         if (xCenter == null) {
