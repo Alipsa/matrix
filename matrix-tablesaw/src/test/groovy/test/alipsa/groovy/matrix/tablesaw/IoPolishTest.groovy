@@ -8,6 +8,7 @@ import tech.tablesaw.api.ColumnType
 import tech.tablesaw.api.IntColumn
 import tech.tablesaw.api.StringColumn
 import tech.tablesaw.api.Table
+import tech.tablesaw.io.RuntimeIOException
 import tech.tablesaw.io.ods.OdsReadOptions
 import tech.tablesaw.io.ods.OdsWriteOptions
 import tech.tablesaw.io.xml.XmlReadOptions
@@ -88,6 +89,21 @@ class IoPolishTest {
     bom.bytes = xml('\uFEFF', 'Åsa', 'UTF-8')
     assert firstValue(XmlReadOptions.builder(bom)) == 'Åsa'
     assert firstValue(XmlReadOptions.builder(bom).charset(StandardCharsets.UTF_8)) == 'Åsa'
+  }
+
+  @Test
+  void xmlCharsetOverrideRejectsMalformedBytes() {
+    // 0xC3 0x28 is not valid UTF-8, early in the document and far beyond the first decoder buffer
+    byte[] invalid = [0xC3 as byte, 0x28 as byte]
+    ['', 'x' * 100_000].each { padding ->
+      def bytes = new ByteArrayOutputStream()
+      bytes.write("<table><tr><td name=\"s\">$padding".toString().getBytes('UTF-8'))
+      bytes.write(invalid)
+      bytes.write('</td></tr></table>'.getBytes('UTF-8'))
+      def builder = XmlReadOptions.builder(new ByteArrayInputStream(bytes.toByteArray()))
+          .charset(StandardCharsets.UTF_8)
+      assertThrows(RuntimeIOException) { Table.read().usingOptions(builder.build()) }
+    }
   }
 
   @Test

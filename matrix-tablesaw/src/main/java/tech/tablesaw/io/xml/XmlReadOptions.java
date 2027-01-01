@@ -208,7 +208,8 @@ public class XmlReadOptions extends ReadOptions {
      * Sets the encoding of a File, InputStream or URL source, overriding the one the document
      * declares. Without it the declared encoding is used, or UTF-8/UTF-16 when there is none.
      * A charset held by a {@link Source} is ignored, including the HTTP {@code Content-Type}
-     * charset that {@code Table.read().url(...)} passes on. Cannot be used with a Reader source.
+     * charset that {@code Table.read().url(...)} passes on. Bytes that are not valid in this
+     * charset make the read fail. Cannot be used with a Reader source.
      *
      * @param charset the encoding of the bytes, or {@code null} to let the document decide
      * @return this builder

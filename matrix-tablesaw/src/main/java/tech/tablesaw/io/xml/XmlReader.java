@@ -156,7 +156,8 @@ public class XmlReader implements DataReader<XmlReadOptions> {
   }
 
   private static Reader withoutByteOrderMark(InputStream bytes, Charset charset) throws IOException {
-    PushbackReader characters = new PushbackReader(new InputStreamReader(bytes, charset));
+    // A decoder reports malformed input, while passing the Charset would replace it with U+FFFD
+    PushbackReader characters = new PushbackReader(new InputStreamReader(bytes, charset.newDecoder()));
     int first = characters.read();
     if (first != -1 && first != '\uFEFF') {
       characters.unread(first);
