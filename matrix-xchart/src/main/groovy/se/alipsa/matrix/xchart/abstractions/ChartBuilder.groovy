@@ -27,7 +27,7 @@ abstract class ChartBuilder<B extends ChartBuilder<B>> {
   protected String yLabel
 
   /**
-   * Value types XChart 4.0.4 can place on an X-axis: numbers plus the date/time types that
+   * Value types XChart 4.0.5 can place on an X-axis: numbers plus the date/time types that
    * {@code org.knowm.xchart.internal.Utils.toEpochMillis} converts.
    */
   static final List<Class> AXIS_VALUE_TYPES = [

@@ -109,14 +109,14 @@ class HeatmapChart extends AbstractChart<HeatmapChart, HeatMapChart, HeatMapStyl
     (0..<nRows).each { int r ->
       def tmpRow = []
       (0..<nCols).each { int c ->
-        heatData << [c, r, col[idx]].toArray(HeatmapSupport.HEAT_ARRAY_TYPE)
+        heatData << [c, r, requireNumber(col[idx], col.name, idx)].toArray(HeatmapSupport.HEAT_ARRAY_TYPE)
         tmpRow << col[idx]
         idx++
       }
       tmpRows << tmpRow
     }
-    heatMapMatrix = Matrix.builder().rows(tmpRows).build()
     xchart.addSeries(seriesName, 1..nCols, 1..nRows, heatData)
+    heatMapMatrix = Matrix.builder().rows(tmpRows).build()
     this
   }
 
@@ -155,13 +155,13 @@ class HeatmapChart extends AbstractChart<HeatmapChart, HeatMapChart, HeatMapStyl
     (0..<nRows).each { int r ->
       List tmpRow = []
       (0..<nCols).each { int c ->
-        heatData << [c, r, columns[c][r]].toArray(HeatmapSupport.HEAT_ARRAY_TYPE)
+        heatData << [c, r, requireNumber(columns[c][r], columns[c].name, r)].toArray(HeatmapSupport.HEAT_ARRAY_TYPE)
         tmpRow << columns[c][r]
       }
       tmpRows << tmpRow
     }
-    heatMapMatrix = Matrix.builder().rows(tmpRows).build()
     xchart.addSeries(seriesName, columnLabels, rowLabels, heatData)
+    heatMapMatrix = Matrix.builder().rows(tmpRows).build()
     this
   }
 
@@ -183,22 +183,29 @@ class HeatmapChart extends AbstractChart<HeatmapChart, HeatMapChart, HeatMapStyl
     }
     List<Number[]> heatData = []
     List<List> tmpRows = []
+    List<String> colNames = matrix.columnNames() - columnName
     matrix.rows().eachWithIndex { row, r ->
       List tmpRow = []
       List valueRow = (row as Row).minusColumn(byIdx)
       valueRow.eachWithIndex { Object entry, int c ->
-        heatData << [c, r, entry as Number].toArray(HeatmapSupport.HEAT_ARRAY_TYPE)
+        heatData << [c, r, requireNumber(entry, colNames[c], r)].toArray(HeatmapSupport.HEAT_ARRAY_TYPE)
         tmpRow << entry
       }
       tmpRows << tmpRow
     }
+    xchart.addSeries(matrix.matrixName, colNames, matrix[columnName], heatData)
     heatMapMatrix = Matrix.builder()
         .rows(tmpRows)
-        .columnNames(matrix.columnNames() - columnName)
+        .columnNames(colNames)
         .build()
-    List<String> colNames = matrix.columnNames() - columnName
-    xchart.addSeries(matrix.matrixName, colNames, matrix[columnName], heatData)
     this
+  }
+
+  private static Number requireNumber(Object value, String columnName, int row) {
+    if (!(value instanceof Number)) {
+      throw new IllegalArgumentException("Heatmap column '$columnName' has a ${value == null ? 'null' : 'non-numeric'} value at row $row")
+    }
+    value as Number
   }
 
   private static int validateVectorColumn(Column col, Integer columns) {

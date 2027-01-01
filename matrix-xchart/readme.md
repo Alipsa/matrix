@@ -10,8 +10,12 @@ To use it add the following to your gradle build script (or equivalent for maven
 ```groovy
 implementation(platform('se.alipsa.matrix:matrix-bom:2.6.0'))
 implementation 'org.apache.groovy:groovy:6.0.2'
+implementation 'se.alipsa.matrix:matrix-core'
+implementation 'se.alipsa.matrix:matrix-stats' // needed by CorrelationHeatmapChart
 implementation 'se.alipsa.matrix:matrix-xchart:0.4.0'
 ```
+`matrix-xchart` does not bring in `matrix-core` or `matrix-stats`, so declare them yourself.
+Behaviour marked "since 0.5.0" below is not in 0.4.0, the version BOM 2.6.0 provides.
 Here is an example usage for a Line Chart:
 
 ```groovy
@@ -51,7 +55,10 @@ objects. Dimensions are fixed when `build()` is called and can be further custom
 through `getXChart()` or `style`.
 
 ```groovy
-def chart = LineChart.builder(matrix)
+// matrix is the one from the example above
+import se.alipsa.matrix.xchart.Plot
+
+def lines = LineChart.builder(matrix)
     .title('Lines')
     .size(800, 600)
     .x('X1')
@@ -60,13 +67,26 @@ def chart = LineChart.builder(matrix)
     .yAxisTitle('Value')
     .build()
 
-Plot.png(chart, new File('lines.png'))
-Plot.svg(chart, new File('lines.svg'))
+Plot.png(lines, new File('lines.png'))
+Plot.svg(lines, new File('lines.svg'))
 ```
 
 Use the specialized mappings for non-XY data:
 
 ```groovy
+import se.alipsa.matrix.core.Matrix
+import se.alipsa.matrix.xchart.*
+import java.time.LocalDate
+
+Matrix scores = Matrix.builder().data(player: ['Ann', 'Bo'], speed: [0.8, 0.6], power: [0.5, 0.9], agility: [0.7, 0.4])
+    .types(String, Number, Number, Number).build()
+Matrix data = Matrix.builder().data(jan: [1, 2], feb: [3, 4], mar: [5, 7], x: [1, 2], y: [2, 5])
+    .types([Number] * 5).build()
+Matrix prices = Matrix.builder().data(
+    date: [LocalDate.of(2026, 1, 1), LocalDate.of(2026, 1, 2)],
+    open: [10, 11], high: [12, 13], low: [9, 10], close: [11, 12]
+).types(LocalDate, Number, Number, Number, Number).build()
+
 RadarChart.builder(scores).label('player').values('speed', 'power').build()
 HeatmapChart.builder(data).values(['jan', 'feb', 'mar']).build()
 CorrelationHeatmapChart.builder(data).seriesName('Correlation').columns('x', 'y').build()
@@ -74,12 +94,23 @@ OhlcChart.builder(prices).date('date').open('open').high('high').low('low').clos
 ```
 
 OHLC `date(...)` columns may contain numbers, `java.util.Date`, `Instant`, `ZonedDateTime`, `OffsetDateTime`, `LocalDateTime`, `LocalDate` or `LocalTime` (the types XChart can convert; `Year`/`YearMonth` are rejected).
+Since 0.5.0:
+- Histogram series in one chart share bins covering their combined range. An explicit bin count applies to all of them.
+- Correlation heatmaps use a fixed -1 (blue) to 1 (red) color scale. Assigning `style.theme` resets it to the XChart defaults.
+- Bar and stick charts accept `java.util.Date` and `java.time` x values. Unless you set `style.datePattern`, a suitable pattern is chosen. Labels do not show fractions of a second, a local time skipped by daylight saving is shown moved later, and assigning `style.theme` clears the pattern.
+- Exporting to a `File` writes exactly that path; include the extension in the name.
+
 The legacy `create(...).addSeries(...)` APIs remain available for incremental or advanced configuration.
 See the [tests](https://github.com/Alipsa/matrix/tree/main/matrix-xchart/src/test/groovy/test/alipsa/matrix/xchart) for more examples.
 
 You can easily export to png, svg, pdf or swing using one of the exportXXX methods (or the `Plot` facade) but if you need something else you can always get the underlying XChart and use one of the encoders. E.g:
 ```groovy
-VectorGraphicsEncoder.saveVectorGraphic(chart.getXChart(), file.absolutePath, VectorGraphicsEncoder.VectorGraphicsFormat.EPS)
+import org.knowm.xchart.ChartEncoder
+
+// chart is the one from the Line Chart example
+new File('lines.eps').withOutputStream { out ->
+  ChartEncoder.saveChart(chart.getXChart(), out, 'eps')
+}
 ```
 
 The Chart types supported are:

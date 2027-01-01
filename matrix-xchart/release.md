@@ -2,6 +2,14 @@
 
 ## v0.5.0 (unreleased)
 - Built with Groovy 6.0.2. A Groovy 6 runtime is now required; on Groovy 5 it fails with `IllegalStateException` (when `Matrix` is loaded) or `NoSuchMethodError`.
+- Upgrade org.knowm.xchart:xchart from 4.0.4 to 4.0.5. Visible changes: OHLC charts pad the x-axis so that edge candles are not clipped, logarithmic x-axis labels show data values, the x-axis line is no longer hidden by an `OutsideS` legend, the bar legend swatch is flipped when the axis max is zero, box plot quartiles change at whole-number ranks for the `NP` calculation method (not the default), and the xchart jar has its `Automatic-Module-Name` again.
+- PDFBox now resolves to 3.0.8.
+- Histogram series in one chart share bins covering their combined range. Previously they were drawn against the first series' x-axis. Adding a series with a different explicit bin count throws `IllegalArgumentException`.
+- Correlation heatmaps use a fixed -1 to 1 color scale with diverging blue, white and red colors. Assigning `style.theme` afterwards resets it.
+- breaking: file export writes exactly the given path. It no longer appends `.png`, `.svg` or `.pdf`, and no longer lowercases an existing extension.
+- Bar and stick charts accept `java.time` x values, `java.util.Date` x values now render (a default date pattern is set), and null x values throw `IllegalArgumentException`.
+- Histograms treat `NaN` as missing and reject infinite values.
+- Heatmaps reject null and non-numeric values with an `IllegalArgumentException` naming the column and row, and a rejected series no longer changes `heatMapMatrix`.
 
 ## v0.4.0, 2026-09-22
 - Add deferred Pict-like `builder(Matrix)` convenience APIs for Line, Area, Scatter, Bar, Stick, Box, Bubble, Histogram, Pie, Radar, Heatmap, CorrelationHeatmap, and OHLC charts.

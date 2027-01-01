@@ -136,6 +136,6 @@ Do not produce minimal stubs that require multiple rounds of refinement.
 
 - **Groovy**: 6.0.0 (groovy, groovy-sql, groovy-ginq)
 - **Testing**: JUnit Jupiter 6.0.3
-- **Charting**: gsvg 1.2.0, XChart 4.0.4, JavaFX 23.0.2
+- **Charting**: gsvg 1.2.0, XChart 4.0.5, JavaFX 23.0.2
 - **Statistics**: Smile 4.4.2, commons-math3
 - **Data formats**: Jackson, Apache POI, commons-csv

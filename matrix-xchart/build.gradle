@@ -34,6 +34,8 @@ dependencies {
     api libs.xchart
     api libs.vectorgraphics2d
     api libs.pdfbox.graphics2d
+    // pdfbox-graphics2d depends on an older PDFBox; use the catalog version
+    runtimeOnly libs.pdfbox
 
     testImplementation libs.junit.jupiter
     testImplementation libs.groovier.junit

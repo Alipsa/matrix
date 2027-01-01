@@ -12,6 +12,10 @@ import se.alipsa.matrix.xchart.abstractions.ChartBuilder
 /**
  * A HistogramChart is a visual representation of the distribution of quantitative data.
  * It is a type of bar chart that groups data into bins or intervals.
+ * <p>
+ * Since 0.5.0 all histogram series in a chart share one set of bins covering their combined range.
+ * An explicit bin count applies to every series; without one, Scott's rule is applied to the combined values.
+ * </p>
  * Sample usage:
  * <pre><code>
  * def hc = HistogramChart.create(Dataset.airquality())
@@ -25,6 +29,9 @@ class HistogramChart extends AbstractCategoryChart<HistogramChart> {
   private static final BigDecimal SCOTT_FACTOR = 3.49
   private static final int CUBE_ROOT_DENOMINATOR = 3
   private static final int FREEDMAN_DIACONIS_FACTOR = 2
+
+  private final Map<String, List<Number>> seriesValues = [:]
+  private Integer explicitBuckets
 
   private HistogramChart(Matrix matrix, Integer width = null, Integer height = null) {
     super(matrix, width, height, CategorySeries.CategorySeriesRenderStyle.Bar)
@@ -65,9 +72,7 @@ class HistogramChart extends AbstractCategoryChart<HistogramChart> {
    */
   HistogramChart addSeries(String columnName) {
     Column c = matrix.column(columnName)
-    List<Number> values = validatedValues(c)
-    BigDecimal range = validateRange(values)
-    addHistogramSeries(c.name, values, bucketCount(range, scottsRule(values)), false)
+    addHistogramSeries(c.name, validatedValues(c), null)
   }
 
   /**
@@ -92,15 +97,38 @@ class HistogramChart extends AbstractCategoryChart<HistogramChart> {
     addHistogramSeries(column.name, validatedValues(column), numBuckets)
   }
 
-  private HistogramChart addHistogramSeries(String seriesName, List<Number> values, int numBuckets, boolean validateDataRange = true) {
-    if (numBuckets <= 0) {
+  /**
+   * Add a series and rebin the existing ones so that all share the same bins. Everything is validated
+   * and computed before the chart is changed, so a rejected series leaves the chart as it was.
+   */
+  private HistogramChart addHistogramSeries(String seriesName, List<Number> values, Integer numBuckets) {
+    if (numBuckets != null && numBuckets <= 0) {
       throw new IllegalArgumentException("Histogram bucket count must be positive, got $numBuckets")
     }
-    if (validateDataRange) {
-      validateRange(values)
+    if (numBuckets != null && explicitBuckets != null && numBuckets != explicitBuckets) {
+      throw new IllegalArgumentException("All histogram series share the same bins; the bucket count is $explicitBuckets, got $numBuckets")
     }
-    Histogram h = new Histogram(values, numBuckets)
-    xchart.addSeries(seriesName, h.xAxisData, h.yAxisData)
+    Map<String, List<Number>> existing = seriesValues.findAll { String name, List<Number> v -> xchart.getSeries(name) != null }
+    List<Number> pooled = []
+    existing.values().each { List<Number> v -> pooled.addAll(v) }
+    pooled.addAll(values)
+    BigDecimal range = validateRange(pooled)
+    Integer requested = explicitBuckets ?: numBuckets
+    int buckets = requested ?: bucketCount(range, scottsRule(pooled))
+    List<Double> doubles = pooled*.doubleValue()
+    double min = doubles.min()
+    double max = doubles.max()
+
+    Histogram added = new Histogram(values, buckets, min, max)
+    Map<String, Histogram> rebinned = existing.collectEntries { String name, List<Number> v ->
+      [(name): new Histogram(v, buckets, min, max)]
+    } as Map<String, Histogram>
+    xchart.addSeries(seriesName, added.xAxisData, added.yAxisData)
+    rebinned.each { String name, Histogram h ->
+      xchart.updateCategorySeries(name, h.xAxisData, h.yAxisData, null)
+    }
+    seriesValues[seriesName] = values
+    explicitBuckets = requested
     this
   }
 
@@ -131,7 +159,17 @@ class HistogramChart extends AbstractCategoryChart<HistogramChart> {
       throw new IllegalArgumentException('Histogram column must contain at least one value')
     }
     List<Number> values = []
-    values.addAll(column.findAll { Number.isInstance(it) } as List<Number>)
+    column.each { Object value ->
+      if (value instanceof Number) {
+        double d = (value as Number).doubleValue()
+        if (Double.isInfinite(d)) {
+          throw new IllegalArgumentException("Histogram column '$column.name' contains an infinite value")
+        }
+        if (!Double.isNaN(d)) {
+          values << (value as Number)
+        }
+      }
+    }
     if (values.isEmpty()) {
       throw new IllegalArgumentException("Histogram column '$column.name' must contain at least one non-null numeric value")
     }
