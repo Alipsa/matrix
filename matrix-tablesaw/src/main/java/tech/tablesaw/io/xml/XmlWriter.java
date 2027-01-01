@@ -17,6 +17,7 @@ import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 /**
  * Writer for XML format using dom4j.
@@ -86,9 +87,12 @@ public class XmlWriter implements DataWriter<XmlWriteOptions> {
    * @param table the table to write
    * @param options the write options specifying the destination
    * @throws RuntimeIOException if an I/O error occurs during writing
+   * @throws IllegalArgumentException if the table name, a column name or a value holds a character
+   *     that XML 1.0 cannot represent; nothing is written in that case
    */
   @Override
   public void write(Table table, XmlWriteOptions options) {
+    validate(table);
     Document doc = DocumentHelper.createDocument();
     Element root = doc.addElement("table");
     root.addAttribute("name", table.name());
@@ -122,5 +126,36 @@ public class XmlWriter implements DataWriter<XmlWriteOptions> {
     } catch (IOException e) {
       throw new RuntimeIOException(e);
     }
+  }
+
+  private static void validate(Table table) {
+    if (!isXmlText(table.name())) {
+      throw invalidCharacter("the table name");
+    }
+    List<String> names = table.columnNames();
+    for (int i = 0; i < names.size(); i++) {
+      if (!isXmlText(names.get(i))) {
+        throw invalidCharacter("the name of column " + i);
+      }
+    }
+    for (Row row : table) {
+      for (String name : names) {
+        if (!row.isMissing(name) && !isXmlText(String.valueOf(row.getObject(name)))) {
+          throw invalidCharacter("column '" + name + "' at row " + row.getRowNumber());
+        }
+      }
+    }
+  }
+
+  private static boolean isXmlText(String text) {
+    return text == null || text.codePoints().allMatch(c ->
+        c == 0x9 || c == 0xA || c == 0xD
+            || (c >= 0x20 && c <= 0xD7FF)
+            || (c >= 0xE000 && c <= 0xFFFD)
+            || c >= 0x10000);
+  }
+
+  private static IllegalArgumentException invalidCharacter(String location) {
+    return new IllegalArgumentException("Invalid XML 1.0 character in " + location);
   }
 }

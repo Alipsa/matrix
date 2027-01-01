@@ -12,6 +12,9 @@ import tech.tablesaw.api.NumericColumn
 import tech.tablesaw.api.StringColumn
 import tech.tablesaw.api.Table
 
+// The operator methods are called by name where the operator would not compile or would bind elsewhere
+@SuppressWarnings(['ExplicitCallToMultiplyMethod', 'ExplicitCallToPlusMethod',
+    'ExplicitCallToMinusMethod', 'ExplicitCallToDivMethod'])
 class BigDecimalColumnOperatorTest {
 
   private static BigDecimalColumn col(Object... values) {

@@ -2,6 +2,7 @@ package tech.tablesaw.io.ods;
 
 import com.github.miachm.sods.Sheet;
 import com.github.miachm.sods.SpreadSheet;
+import tech.tablesaw.api.ColumnType;
 import tech.tablesaw.api.Table;
 import tech.tablesaw.io.*;
 
@@ -21,6 +22,9 @@ import java.util.Set;
  * This reader utilizes the 'sods' library to parse ODS files and convert them into a Tablesaw Table.
  * ODS is a binary (ZIP) format, so Reader-backed sources are rejected with
  * {@link IllegalArgumentException}.
+ * <p>
+ * A sheet holding only a header row gives a table with those columns and no rows. The columns are
+ * STRING unless the read options give their types.
  * <p>
  * Supported options include:
  * <ul>
@@ -138,10 +142,26 @@ public class OdsReader implements DataReader<OdsReadOptions> {
           dataRows.remove(dataRows.size() - 1);
         }
       }
+      boolean hasHeader = rawHeaders.stream().anyMatch(header -> header != null && !header.isBlank());
+      if (dataRows.isEmpty() && hasHeader) {
+        return emptyTable(columnNames, options);
+      }
       return TableBuildingUtils.build(columnNames, dataRows, options);
     } catch (IOException e) {
       throw new RuntimeIOException(e);
     }
+  }
+
+  /** Builds a table without rows; there are no values to detect types from, so STRING is used. */
+  private static Table emptyTable(List<String> columnNames, OdsReadOptions options) {
+    Table table = Table.create(options.tableName());
+    for (int i = 0; i < columnNames.size(); i++) {
+      ColumnType type = options.columnTypeReadOptions().columnType(i, columnNames.get(i)).orElse(ColumnType.STRING);
+      if (type != ColumnType.SKIP) {
+        table.addColumns(type.create(columnNames.get(i)));
+      }
+    }
+    return table;
   }
 
   /**

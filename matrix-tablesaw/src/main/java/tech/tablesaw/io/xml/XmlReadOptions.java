@@ -8,6 +8,7 @@ import java.io.*;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.nio.charset.Charset;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 import java.util.Map;
@@ -37,6 +38,18 @@ import java.util.function.Function;
  * @see ReadOptions
  */
 public class XmlReadOptions extends ReadOptions {
+
+  /** Overrides the encoding of byte sources; {@code null} means the document decides. */
+  private final Charset charset;
+
+  /**
+   * Returns the configured encoding override.
+   *
+   * @return the charset set with {@link Builder#charset(Charset)}, or {@code null}
+   */
+  public Charset charset() {
+    return charset;
+  }
 
   /**
    * Creates a builder with a File source.
@@ -129,6 +142,10 @@ public class XmlReadOptions extends ReadOptions {
    */
   protected XmlReadOptions(ReadOptions.Builder builder) {
     super(builder);
+    charset = builder instanceof Builder xmlBuilder ? xmlBuilder.charset : null;
+    if (charset != null && source().reader() != null) {
+      throw new IllegalArgumentException("charset(...) cannot be used with a Reader source, which is already decoded");
+    }
   }
 
   /**
@@ -138,6 +155,8 @@ public class XmlReadOptions extends ReadOptions {
    * column types, missing value indicators, and other parsing settings.
    */
   public static class Builder extends ReadOptions.Builder {
+
+    private Charset charset;
 
     /**
      * Constructs a builder with the specified source.
@@ -183,6 +202,20 @@ public class XmlReadOptions extends ReadOptions {
      */
     protected Builder(URL url) throws IOException {
       super(url);
+    }
+
+    /**
+     * Sets the encoding of a File, InputStream or URL source, overriding the one the document
+     * declares. Without it the declared encoding is used, or UTF-8/UTF-16 when there is none.
+     * A charset held by a {@link Source} is ignored, including the HTTP {@code Content-Type}
+     * charset that {@code Table.read().url(...)} passes on. Cannot be used with a Reader source.
+     *
+     * @param charset the encoding of the bytes, or {@code null} to let the document decide
+     * @return this builder
+     */
+    public Builder charset(Charset charset) {
+      this.charset = charset;
+      return this;
     }
 
     /**

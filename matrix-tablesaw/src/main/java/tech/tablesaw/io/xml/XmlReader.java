@@ -8,8 +8,13 @@ import org.xml.sax.SAXException;
 import tech.tablesaw.api.Table;
 import tech.tablesaw.io.*;
 
+import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.PushbackReader;
 import java.io.Reader;
+import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -37,6 +42,11 @@ import java.util.Set;
  *
  * <p>For security, documents containing a {@code DOCTYPE} are rejected and external entities are
  * disabled. The source reader or input stream is closed after every read, including failed reads.
+ *
+ * <p>File, InputStream and URL sources are decoded as the document declares (UTF-8, or UTF-16 by
+ * byte-order mark, when it declares nothing). Use
+ * {@link XmlReadOptions.Builder#charset(Charset)} to override this. A table with no rows is read
+ * without columns, since the format stores column names only on the cells.
  *
  * <p>The reader is automatically registered for the ".xml" extension and "application/xml"
  * MIME type in the default reader registry.
@@ -93,16 +103,7 @@ public class XmlReader implements DataReader<XmlReadOptions> {
    */
   @Override
   public Table read(XmlReadOptions options) {
-    SAXReader reader = secureReader();
-    Document document;
-
-    try (Reader sourceReader = options.source().createReader(null)) {
-      document = reader.read(sourceReader);
-    } catch (IOException e) {
-      throw new RuntimeIOException(e);
-    } catch (DocumentException e) {
-      throw new RuntimeIOException(new IOException("Failed to parse XML", e));
-    }
+    Document document = parse(options);
     Element root = document.getRootElement();
     boolean isFirstRow = true;
     List<String> columnNames = new ArrayList<>();
@@ -128,6 +129,39 @@ public class XmlReader implements DataReader<XmlReadOptions> {
       table.setName(rootName);
     }
     return table;
+  }
+
+  /**
+   * Parses the source. Byte sources go to the parser undecoded, so that it can apply the encoding
+   * the document declares, unless a charset is configured.
+   */
+  private static Document parse(XmlReadOptions options) {
+    SAXReader reader = secureReader();
+    Source source = options.source();
+    try {
+      if (source.reader() != null) {
+        try (Reader characters = source.reader()) {
+          return reader.read(characters);
+        }
+      }
+      try (InputStream bytes = source.file() != null ? new FileInputStream(source.file()) : source.inputStream()) {
+        Charset charset = options.charset();
+        return charset == null ? reader.read(bytes) : reader.read(withoutByteOrderMark(bytes, charset));
+      }
+    } catch (IOException e) {
+      throw new RuntimeIOException(e);
+    } catch (DocumentException e) {
+      throw new RuntimeIOException(new IOException("Failed to parse XML", e));
+    }
+  }
+
+  private static Reader withoutByteOrderMark(InputStream bytes, Charset charset) throws IOException {
+    PushbackReader characters = new PushbackReader(new InputStreamReader(bytes, charset));
+    int first = characters.read();
+    if (first != -1 && first != '\uFEFF') {
+      characters.unread(first);
+    }
+    return characters;
   }
 
   private static SAXReader secureReader() {
