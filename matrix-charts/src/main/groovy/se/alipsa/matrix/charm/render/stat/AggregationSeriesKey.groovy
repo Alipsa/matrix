@@ -50,7 +50,7 @@ final class AggregationSeriesKey {
    */
   static boolean isDiscrete(List<Object> values, Scale scale) {
     scale?.type == ScaleType.DISCRETE ||
-        values.any { Object value -> value != null && !ScaleUtils.isContinuousColorValue(value) }
+        values.any { Object value -> !ScaleUtils.isMissingColorValue(value) && !ScaleUtils.isContinuousColorValue(value) }
   }
 
   // Objects.equals avoids Groovy list equality, which compares numeric components without scale.

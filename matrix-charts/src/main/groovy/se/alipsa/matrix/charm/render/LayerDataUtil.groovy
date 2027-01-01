@@ -10,6 +10,8 @@ class LayerDataUtil {
 
   /** Meta key holding a datum's y value from before it was stacked. */
   static final String UNSTACKED_Y = '__unstackedY'
+  /** Counterpart of {@link #UNSTACKED_Y} once the coordinates are flipped. */
+  static final String UNSTACKED_X = '__unstackedX'
 
   private static final Set<CharmGeomType> ZERO_BASELINE_GEOMS =
       EnumSet.of(CharmGeomType.BAR, CharmGeomType.COL, CharmGeomType.HISTOGRAM)

@@ -584,9 +584,9 @@ class GeomUtils {
     if (datum == null) {
       return values
     }
-    values.x = datum.x
-    // Stacking moves y to the middle of the segment; tooltips report the value itself.
-    values.y = datum.meta?.containsKey(LayerDataUtil.UNSTACKED_Y) ? datum.meta[LayerDataUtil.UNSTACKED_Y] : datum.y
+    // Stacking moves the value to the middle of the segment; tooltips report the value itself.
+    values.x = unstacked(datum, LayerDataUtil.UNSTACKED_X, datum.x)
+    values.y = unstacked(datum, LayerDataUtil.UNSTACKED_Y, datum.y)
     values.color = datum.color
     values.fill = datum.fill
     values.xend = datum.xend
@@ -610,6 +610,10 @@ class GeomUtils {
       }
     }
     values
+  }
+
+  private static Object unstacked(LayerData datum, String key, Object position) {
+    datum.meta?.containsKey(key) ? datum.meta[key] : position
   }
 
   private static String valueToTooltip(Object value) {

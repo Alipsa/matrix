@@ -43,6 +43,9 @@ class FlipCoord {
       flipped.xmax = datum.ymax
       flipped.ymin = datum.xmin
       flipped.ymax = datum.xmax
+      if (flipped.meta.containsKey(LayerDataUtil.UNSTACKED_Y)) {
+        flipped.meta[LayerDataUtil.UNSTACKED_X] = flipped.meta.remove(LayerDataUtil.UNSTACKED_Y)
+      }
       result.add(flipped)
     }
 

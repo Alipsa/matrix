@@ -125,4 +125,37 @@ class SeriesDefaultsRenderTest {
     assert new CharmRenderer().computeLayerData(chart)[0].data*.fill == ['4', '6']
     assert rects(chart)*.getAttribute('fill').toSet().size() == 2
   }
+
+  @Test
+  void flippedStackedBarTooltipsKeepCategoryAndCount() {
+    def chart = plot(Matrix.builder().data(x: ['A', 'A', 'B'], g: ['a', 'b', 'a']).build()) {
+      mapping(x: 'x', fill: 'g')
+      coord { type = CharmCoordType.FLIP }
+      layers { geomBar().tooltip(true) }
+    }.build()
+    def titles = SvgWriter.toXml(chart.render()).findAll(/<title>[^<]*<\/title>/)
+    assert titles.size() == 3
+    assert titles.every { it.contains('x: 1, y: ') }
+    assert titles.count { it.contains('y: A,') } == 2 && titles.count { it.contains('y: B,') } == 1
+  }
+
+  @Test
+  void nonFiniteValuesDoNotMakeANumericFillDiscrete() {
+    [Double.NaN, Double.POSITIVE_INFINITY, Float.NaN].each { missing ->
+      List values = (0..<4000).collect { it * 1.5d }
+      values[7] = missing
+      Matrix matrix = Matrix.builder().data(x: (0..<4000).toList(), f: values).build()
+      def histogram = plot(matrix) {
+        mapping(x: 'x', fill: 'f', color: 'f')
+        layers { geomHistogram() }
+      }.build()
+      def points = plot(matrix) {
+        mapping(x: 'x', y: 'x', color: 'f')
+        layers { geomPoint() }
+      }.build()
+      assert new CharmRenderer().computeLayerData(histogram)[0].data.size() == 30
+      def fills = rects(points, 'charm-point')*.getAttribute('fill')
+      assert fills.size() == 4000 && fills.toSet().size() > 30
+    }
+  }
 }

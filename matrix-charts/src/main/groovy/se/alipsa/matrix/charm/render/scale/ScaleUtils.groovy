@@ -47,6 +47,17 @@ class ScaleUtils {
   }
 
   /**
+   * Tells whether a color or fill value is missing: null, NaN or infinite. Missing values say
+   * nothing about whether a column is continuous.
+   *
+   * @param value raw data value
+   * @return true if the value should be ignored when inferring the scale type
+   */
+  static boolean isMissingColorValue(Object value) {
+    value == null || ((value instanceof Double || value instanceof Float) && !Double.isFinite((value as Number).doubleValue()))
+  }
+
+  /**
    * Coerce a raw data value to BigDecimal using strict parsing.
    *
    * @param value raw data value
